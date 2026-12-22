@@ -27,7 +27,7 @@ fn su(files: &[(&str, &str)]) -> StackUsage {
 
 fn one(elf: &Elf, text: &str, target: &str, usage: Option<&StackUsage>) -> Finding {
     let target = Target::parse(target).unwrap();
-    verify(elf, &parse(text), &[target], usage)
+    verify(elf, &parse(text), &[target], usage, false)
         .unwrap()
         .remove(0)
 }
@@ -203,9 +203,9 @@ fn recursion_terminates() {
 #[test]
 fn checking_nothing_is_an_error_not_a_pass() {
     let elf = firmware(&[func("f", 0, 2)]);
-    assert!(verify(&elf, &parse(&report(&[])), &[], None).is_err());
+    assert!(verify(&elf, &parse(&report(&[])), &[], None, false).is_err());
     let twice = [Target::parse("f").unwrap(), Target::parse("f:::9").unwrap()];
-    assert!(verify(&elf, &parse(&report(&[])), &twice, None).is_err());
+    assert!(verify(&elf, &parse(&report(&[])), &twice, None, false).is_err());
     assert!(Target::parse("f:::lots").is_err());
     assert!(Target::parse(":::9").is_err());
 }
@@ -223,7 +223,7 @@ fn compare_reports_growth_removal_and_budgets() {
         ("fresh", Some(5), &[("fresh", Some(10))]),
     ]));
     let results = |max| -> Vec<_> {
-        let rows = compare(&old, &new, None, None, max).unwrap();
+        let rows = compare(&old, &new, None, None, max, false).unwrap();
         rows.iter().map(|r| (r.result, r.change())).collect()
     };
     assert_eq!(
@@ -244,10 +244,119 @@ fn hostile_names_cannot_inject_markup_or_commands() {
     let elf = firmware(&[func("f", 0, 2)]);
     let name = "x\n::error::pwned|<b>";
     let target = Target::parse(name).unwrap();
-    let found = verify(&elf, &parse(&report(&[])), &[target], None).unwrap();
+    let found = verify(&elf, &parse(&report(&[])), &[target], None, false).unwrap();
     let github = render::findings(&found, &[], Format::Github);
     assert!(!github.contains("\n::error::pwned"), "{github}");
     let markdown = render::findings(&found, &[], Format::Markdown);
     assert!(!markdown.contains("|<b>"), "{markdown}");
     assert!(!markdown.contains("\n::error"), "{markdown}");
+}
+
+/// Two static `p`, 8 B in a.c and 200 B in b.c, and a report for `size`.
+fn pick(target: &str, size: u64, usage: bool) -> Finding {
+    let elf = firmware(&[file("a.c"), local("p", 0, 2), file("b.c"), local("p", 2, 2)]);
+    let text = report(&[("p", Some(128), &[("p", Some(size))])]);
+    let files = su(&[
+        ("a.su", "a.c:1:1:p\t8\tstatic"),
+        ("b.su", "b.c:1:1:p\t200\tstatic"),
+    ]);
+    one(&elf, &text, target, usage.then_some(&files))
+}
+
+#[test]
+fn a_file_picks_one_function_when_frame_sizes_prove_it() {
+    let small = pick("a.c:p", 8, true);
+    assert_eq!((small.status(), small.candidates.len()), (Status::Ok, 1));
+    assert_eq!(small.target, "a.c:p");
+    assert_eq!(statuses(&pick("b.c:p", 200, true)), [Status::OverBudget]);
+    assert_eq!(pick("b.c:p:::200", 200, true).status(), Status::Ok);
+}
+
+#[test]
+fn a_number_for_the_other_function_never_passes() {
+    let finding = pick("b.c:p", 8, true);
+    assert_eq!(statuses(&finding), [Status::WrongFunction]);
+    assert!(finding.issues[0].message.contains("at least 200 B"));
+    // Not "over budget": 200 B is not this function's number.
+    assert_eq!(statuses(&pick("a.c:p", 200, true)), [Status::WrongFunction]);
+}
+
+#[test]
+fn a_file_without_proof_stays_ambiguous() {
+    assert_eq!(statuses(&pick("a.c:p", 8, false)), [Status::Ambiguous]);
+    let elf = firmware(&[file("a.c"), local("p", 0, 2), file("b.c"), local("p", 2, 2)]);
+    let text = report(&[("p", None, &[("p", Some(8))])]);
+    let equal = su(&[
+        ("a.su", "a.c:1:1:p\t8\tstatic"),
+        ("b.su", "b.c:1:1:p\t8\tstatic"),
+    ]);
+    let partial = su(&[("a.su", "a.c:1:1:p\t8\tstatic")]);
+    for usage in [&equal, &partial] {
+        let finding = one(&elf, &text, "a.c:p", Some(usage));
+        assert_eq!(statuses(&finding), [Status::Ambiguous]);
+    }
+    assert_eq!(statuses(&pick("c.c:p", 8, true)), [Status::MissingSymbol]);
+}
+
+#[test]
+fn a_global_function_finds_its_file_in_the_su_files() {
+    let elf = firmware(&[func("f", 0, 2)]);
+    let text = report(&[("f", None, &[("f", Some(8))])]);
+    let usage = su(&[("a.su", "a.c:1:1:f\t8\tstatic")]);
+    assert_eq!(one(&elf, &text, "a.c:f", Some(&usage)).status(), Status::Ok);
+    let unknown = one(&elf, &text, "a.c:f", None);
+    assert_eq!(statuses(&unknown), [Status::MissingSymbol]);
+    assert!(unknown.issues[0].message.contains("--su-dir"));
+}
+
+#[test]
+fn cpp_scopes_are_not_mistaken_for_files() {
+    let target = Target::parse("Sensor::poll:::64").unwrap();
+    assert_eq!((target.file, target.name.as_str()), (None, "Sensor::poll"));
+    let target = Target::parse("sensor.c:process:::64").unwrap();
+    assert_eq!(
+        (target.label().as_str(), target.budget),
+        ("sensor.c:process", Some(64))
+    );
+    assert!(Target::parse("sensor.c:").is_err());
+}
+
+/// `f` holds the given instructions; `g` at 16 calls back to `f` or not.
+fn limited(first: [u16; 2], g_calls_f: bool) -> (Finding, Finding) {
+    let mut code = [0u8; 64];
+    code[..2].copy_from_slice(&first[0].to_le_bytes());
+    code[2..4].copy_from_slice(&first[1].to_le_bytes());
+    if g_calls_f {
+        code[16..20].copy_from_slice(&[0xff, 0xf7, 0xf6, 0xff]);
+    }
+    let elf = Elf::parse(elf(&code, &[func("f", 0, 4), func("g", 16, 4)])).unwrap();
+    let text = parse(&report(&[("f", None, &[("f", Some(8))])]));
+    let target = [Target::parse("f").unwrap()];
+    let run = |strict| {
+        verify(&elf, &text, &target, None, strict)
+            .unwrap()
+            .remove(0)
+    };
+    (run(false), run(true))
+}
+
+#[test]
+fn function_pointers_and_recursion_are_noted_and_fail_when_strict() {
+    let calls_g = [0xf000, 0xf806];
+    for (code, back, word) in [
+        ([0x4798, 0xbf00], false, "function pointers"), // blx r3
+        (calls_g, true, "Recursion"),
+        ([0xf7ff, 0xfffe], false, "Recursion"), // bl to itself
+    ] {
+        let (normal, strict) = limited(code, back);
+        assert_eq!(normal.status(), Status::Ok);
+        assert!(normal.notes[0].contains(word), "{:?}", normal.notes);
+        assert_eq!(statuses(&strict), [Status::Unbounded]);
+    }
+    for code in [calls_g, [0x4770, 0xbf00], [0xe7fe, 0xbf00]] {
+        // A plain call, `bx lr`, and an endless loop.
+        let (normal, strict) = limited(code, false);
+        assert!(normal.notes.is_empty(), "{:?}", normal.notes);
+        assert_eq!(strict.status(), Status::Ok);
+    }
 }

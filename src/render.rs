@@ -85,7 +85,8 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
                 verdict(passed)
             );
             for f in findings {
-                let details: Vec<&str> = f.issues.iter().map(|i| i.message.as_str()).collect();
+                let messages = f.issues.iter().map(|i| &i.message);
+                let details: Vec<&str> = messages.chain(&f.notes).map(String::as_str).collect();
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {} | {} |",
@@ -127,6 +128,9 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
                 format!("{}: ", issue.status.code())
             };
             let _ = writeln!(out, "  {label}{}", clean(&issue.message));
+        }
+        for note in &f.notes {
+            let _ = writeln!(out, "  Note: {}", clean(note));
         }
     }
     for note in notes {
@@ -176,6 +180,7 @@ fn finding_json(f: &Finding) -> Value {
         ("budget_bytes", f.budget.into()),
         ("candidates", candidates.into()),
         ("issues", issues.into()),
+        ("notes", f.notes.clone().into()),
     ])
 }
 

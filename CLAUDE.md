@@ -6,6 +6,7 @@ docs/ROADMAP.md for what is next.
 
 ## Commands
 
+- `powershell -ExecutionPolicy Bypass -File tools\check.ps1` - everything below; `-Quick` skips outside tools
 - `cargo test` - fast tests, no outside tools
 - `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` - as in CI
 - `cargo test --test external -- --ignored` - real ARM GCC, Puncover and downloads.

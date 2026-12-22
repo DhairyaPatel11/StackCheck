@@ -71,6 +71,22 @@ already in the report are checked, so a missing one goes unnoticed.
 **Always pass `--su-dir` if you can.** Without it StackCheck cannot tell that a
 number under a unique name is wrong.
 
+### Several functions with the same name
+
+Put the source file in front to say which one you mean:
+
+```text
+stackcheck verify firmware.elf report.json --su-dir build --target sensor.c:process
+```
+
+This passes only if frame sizes prove that the report describes that function.
+If the report describes the other one, you get `WRONG_FUNCTION`.
+
+### What the report cannot see
+
+Function-pointer calls and recursion below a target are printed as notes. Add
+`--strict` to fail on them instead.
+
 ## Results
 
 | Result | Meaning | Needs |
@@ -78,6 +94,7 @@ number under a unique name is wrong.
 | `OK` | The selected checks passed | |
 | `MISSING_SYMBOL` | The function is not in the firmware | |
 | `MISSING_REPORT` | The function is not in the report | |
+| `WRONG_FUNCTION` | The number belongs to another function with that name | `FILE:NAME` target, `--su-dir` |
 | `AMBIGUOUS` | Several pieces of code share the name | |
 | `UNVERIFIED_NAME` | Display name and raw symbol differ (C++) | |
 | `STALE_REPORT` | Report and firmware come from different builds | `--stamp`, `--su-dir` or a newer Puncover |
@@ -85,6 +102,7 @@ number under a unique name is wrong.
 | `UNBOUNDED_FRAME` | A function allocates a variable amount of stack | `--su-dir` |
 | `AMBIGUOUS_FRAME` | Same-named source files have conflicting sizes | `--su-dir` |
 | `UNDERREPORTED` | The machine code reaches deeper than the report | `--su-dir` |
+| `UNBOUNDED` | Function-pointer calls or recursion below the target | `--strict` |
 | `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |
 
 `compare` adds `GREW` (more than `--max-growth`) and `REMOVED`.
@@ -121,6 +139,15 @@ Call decoding covers Thumb code, which is all Cortex-M runs. C++ functions
 are reported as `UNVERIFIED_NAME`.
 
 ## Development
+
+On Windows, one script runs every check, and installs Puncover into `.tools`
+the first time:
+
+```text
+powershell -ExecutionPolicy Bypass -File tools\check.ps1
+```
+
+The separate commands are:
 
 ```text
 cargo test

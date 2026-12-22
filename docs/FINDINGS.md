@@ -47,6 +47,10 @@ All 44 involve a compiler clone. One was checked by hand in the disassembly:
 `consumer -> xQueueReceive -> xTaskResumeAll -> xTaskIncrementTick.part.0` uses
 16 + 48 + 40 + 36 = 140 B, and Puncover reports 112 B.
 
+Puncover reads paths differently on Linux. Repeating the `-O2` build on Windows
+with Puncover's Linux path rule gave 43 underreported functions instead of 44,
+and the three example cases failed in the same way. No Linux machine was used.
+
 This is one application and one compiler. It does not show how often a real
 budget is affected.
 
@@ -61,6 +65,9 @@ budget is affected.
 In the Nordic image, `mem_alloc` also collides once suffixes are dropped.
 StackCheck decoded 3,541 direct branches there and all agree with GNU objdump.
 Objdump lists 11 more, inside assembly routines whose symbols have no size.
+
+Functions that call through a pointer: StackCheck finds 76 there and objdump 77.
+The missing one, `_isr_wrapper`, is also an assembly routine without a size.
 
 ## How `UNDERREPORTED` stays conservative
 

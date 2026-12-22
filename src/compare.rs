@@ -35,9 +35,10 @@ pub fn compare(
     elf: Option<&Elf>,
     usage: Option<&StackUsage>,
     max_growth: Option<u64>,
+    strict: bool,
 ) -> Result<Vec<Row>> {
     let findings: Vec<Finding> = match elf {
-        Some(elf) if !new.entries.is_empty() => verify(elf, new, &[], usage)?,
+        Some(elf) if !new.entries.is_empty() => verify(elf, new, &[], usage, strict)?,
         _ => Vec::new(),
     };
     let mut rows: Vec<Row> = new

@@ -11,8 +11,10 @@ Check the firmware named in: $ARGUMENTS
 2. Run `stackcheck verify ELF REPORT --su-dir DIR --target NAME ...`. Leave out
    `--su-dir` only if there are no `.su` files, and say the check was weaker.
    If `stackcheck` is not found, use `cargo run --release --` in this project.
+   For a name shared by several files, use `--target file.c:name`.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. The README lists every result.
-5. Never call a pass a safe stack size. Function pointers and interrupts are not
+5. Pass on any `Note:` lines: they name calls the report could not count.
+6. Never call a pass a safe stack size. Function pointers and interrupts are not
    covered.

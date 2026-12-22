@@ -16,10 +16,15 @@ USAGE
 
   stackcheck verify FIRMWARE.elf REPORT.json [options]
       Check a Puncover report against the firmware.
-      --target NAME[:::BYTES]  function that must be present and valid;
-                               repeatable. Without it, only entries already
-                               in the report are checked.
+      --target [FILE:]NAME[:::BYTES]
+                               function that must be present and valid;
+                               repeatable. FILE picks one of several with the
+                               same name, as in sensor.c:process. Without
+                               --target, only entries already in the report
+                               are checked.
       --su-dir DIR             also check against GCC .su files (recommended)
+      --strict                 also fail on function-pointer calls and
+                               recursion, which no report can bound
       --stamp FILE             fail if either file changed since `stamp`
       --tag TAG                report tag, if there are several
 
@@ -27,6 +32,7 @@ USAGE
       Show stack changes between two builds.
       --elf FIRMWARE.elf       also verify NEW against its firmware
       --su-dir DIR             with --elf, also check against .su files
+      --strict                 with --elf, as for verify
       --max-growth BYTES       fail if any function grows by more
       --old-tag TAG, --new-tag TAG
 
@@ -52,8 +58,8 @@ struct Args {
 }
 
 impl Args {
-    /// `allowed` lists options that take a value; `--json` is the only flag.
-    fn parse(args: &[String], names: &[&str], allowed: &[&str], json: bool) -> Result<Self> {
+    /// `allowed` lists options that take a value; `flags` those that do not.
+    fn parse(args: &[String], names: &[&str], allowed: &[&str], flags: &[&str]) -> Result<Self> {
         let mut parsed = Args {
             positional: Vec::new(),
             options: Vec::new(),
@@ -62,7 +68,7 @@ impl Args {
         while let Some(arg) = rest.next() {
             if arg == "--" {
                 parsed.positional.extend(rest.by_ref().cloned());
-            } else if arg == "--json" && json {
+            } else if flags.contains(&arg.as_str()) {
                 parsed.options.push((arg.clone(), String::new()));
             } else if arg.starts_with('-') && arg.len() > 1 {
                 let (name, inline) = match arg.split_once('=') {
@@ -130,7 +136,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
     match command.as_str() {
         "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
         "inspect" => {
-            let args = Args::parse(rest, &["FIRMWARE.elf"], &[], true)?;
+            let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
             let elf = Elf::read(&args.positional[0])?;
             ok(render::inspection(&elf, args.option("--json").is_some()))
         }
@@ -138,7 +144,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "compare" => run_compare(rest),
         "stamp" => {
             let names = ["FIRMWARE.elf", "REPORT.json"];
-            let args = Args::parse(rest, &names, &["--output"], false)?;
+            let args = Args::parse(rest, &names, &["--output"], &[])?;
             let Some(output) = args.option("--output") else {
                 return err("stamp needs --output FILE");
             };
@@ -169,7 +175,7 @@ fn run_verify(rest: &[String]) -> Result<Outcome> {
         rest,
         &["FIRMWARE.elf", "REPORT.json"],
         &["--target", "--tag", "--su-dir", "--stamp", "--format"],
-        true,
+        &["--json", "--strict"],
     )?;
     let format = args.format()?;
     let targets = args
@@ -186,7 +192,13 @@ fn run_verify(rest: &[String]) -> Result<Outcome> {
         Some(stamp) => digest::check_stamp(stamp, elf_path, report_path)?,
         None => Vec::new(),
     };
-    let findings = verify::verify(&elf, &report, &targets, usage.as_ref())?;
+    let findings = verify::verify(
+        &elf,
+        &report,
+        &targets,
+        usage.as_ref(),
+        args.option("--strict").is_some(),
+    )?;
     let passed = notes.is_empty() && findings.iter().all(|f| f.status() == Status::Ok);
     Ok(Outcome {
         stdout: render::findings(&findings, &notes, format),
@@ -206,7 +218,7 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
             "--new-tag",
             "--format",
         ],
-        true,
+        &["--json", "--strict"],
     )?;
     let format = args.format()?;
     let max_growth = match args.option("--max-growth").map(str::parse::<u64>) {
@@ -217,11 +229,15 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
     if args.option("--su-dir").is_some() && args.option("--elf").is_none() {
         return err("--su-dir needs --elf");
     }
+    let strict = args.option("--strict").is_some();
+    if strict && args.option("--elf").is_none() {
+        return err("--strict needs --elf");
+    }
     let old = Report::read(&args.positional[0], args.option("--old-tag"))?;
     let new = Report::read(&args.positional[1], args.option("--new-tag"))?;
     let elf = args.option("--elf").map(Elf::read).transpose()?;
     let usage = args.usage()?;
-    let rows = compare::compare(&old, &new, elf.as_ref(), usage.as_ref(), max_growth)?;
+    let rows = compare::compare(&old, &new, elf.as_ref(), usage.as_ref(), max_growth, strict)?;
     if rows.is_empty() {
         return err("nothing to compare: both stack reports are empty");
     }

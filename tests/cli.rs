@@ -67,6 +67,24 @@ fn acceptance_test_from_the_project_guide() {
 }
 
 #[test]
+fn a_file_name_picks_the_right_process_or_refuses() {
+    let su = example("name-collision");
+    // normal reports telemetry.c, reversed reports sensor.c.
+    for (build, target, code, status) in [
+        ("normal", "telemetry.c:process", 0, "OK"),
+        ("normal", "sensor.c:process", 1, "WRONG_FUNCTION"),
+        ("reversed", "sensor.c:process", 1, "OVER_BUDGET"),
+        ("reversed", "telemetry.c:process", 1, "WRONG_FUNCTION"),
+    ] {
+        let args = ["--target", target, "--su-dir", &su];
+        assert_eq!(
+            verify(&format!("name-collision/{build}"), &args),
+            (code, vec![pair(target, status)])
+        );
+    }
+}
+
+#[test]
 fn link_order_alone_flips_the_reported_number() {
     let read = |name: &str| {
         let path = example(&format!("name-collision/{name}.json"));
@@ -199,6 +217,8 @@ fn bad_input_exits_with_code_two_and_a_message() {
         &["verify", &elf, &report, "--su-dir", "no-such-dir"],
         &["compare", &report, &report, "--max-growth", "-1"],
         &["compare", &report, &report, "--su-dir", "x"],
+        &["compare", &report, &report, "--strict"],
+        &["inspect", &elf, "--strict"],
         &["stamp", &elf, &report],
     ];
     for args in cases {

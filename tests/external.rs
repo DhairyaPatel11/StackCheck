@@ -28,7 +28,7 @@ fn real_toolchain() {
     };
     let status = |scenario: &str, build: &str, target: &str| {
         let (elf, report, usage) = load(scenario, build);
-        let findings = verify(&elf, &report, &[], Some(&usage)).unwrap();
+        let findings = verify(&elf, &report, &[], Some(&usage), false).unwrap();
         let finding = findings.iter().find(|f| f.target == target).unwrap();
         (finding.status(), finding.reported.unwrap())
     };

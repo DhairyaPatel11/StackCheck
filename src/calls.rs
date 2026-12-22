@@ -6,7 +6,7 @@
 
 use crate::elf::{Elf, Function};
 use crate::su::StackUsage;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Branch {
@@ -73,10 +73,82 @@ struct Node<'a> {
     name: &'a str,
     frame: u64,
     branches: Vec<Branch>,
+    /// Contains `blx <register>`: a call through a function pointer.
+    indirect: bool,
+}
+
+impl Node<'_> {
+    fn targets(&self) -> impl Iterator<Item = u32> + '_ {
+        self.branches
+            .iter()
+            .map(|(Branch::Call(to) | Branch::Jump(to))| *to)
+    }
+}
+
+/// Functions in a cycle that contains at least one real call. A cycle made
+/// only of tail jumps reuses the same stack, so it does not count.
+fn call_cycles(nodes: &HashMap<u32, Node<'_>>) -> HashSet<u32> {
+    // Kosaraju's algorithm, iterative so that deep chains cannot overflow.
+    let mut order = Vec::new();
+    let mut seen = HashSet::new();
+    for start in nodes.keys().copied() {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut stack = vec![(start, nodes[&start].targets())];
+        while let Some((address, targets)) = stack.last_mut() {
+            match targets.next() {
+                Some(to) if seen.insert(to) => stack.push((to, nodes[&to].targets())),
+                Some(_) => {}
+                None => {
+                    order.push(*address);
+                    stack.pop();
+                }
+            }
+        }
+    }
+    let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (address, node) in nodes {
+        for to in node.targets() {
+            callers.entry(to).or_default().push(*address);
+        }
+    }
+    let mut group: HashMap<u32, u32> = HashMap::new();
+    for root in order.into_iter().rev() {
+        let mut queue = vec![root];
+        while let Some(address) = queue.pop() {
+            if group.contains_key(&address) {
+                continue;
+            }
+            group.insert(address, root);
+            queue.extend(callers.get(&address).into_iter().flatten());
+        }
+    }
+    let growing: HashSet<u32> = nodes
+        .iter()
+        .flat_map(|(from, node)| node.branches.iter().map(move |b| (from, b)))
+        .filter_map(|(from, branch)| match branch {
+            Branch::Call(to) if group[from] == group[to] => Some(group[from]),
+            _ => None,
+        })
+        .collect();
+    group
+        .into_iter()
+        .filter(|(_, root)| growing.contains(root))
+        .map(|(address, _)| address)
+        .collect()
 }
 
 pub struct CallGraph<'a> {
     nodes: HashMap<u32, Node<'a>>,
+    recursive: HashSet<u32>,
+}
+
+/// What the static analysis cannot bound below a function.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Limits {
+    pub indirect: BTreeSet<String>,
+    pub recursive: BTreeSet<String>,
 }
 
 impl<'a> CallGraph<'a> {
@@ -92,18 +164,24 @@ impl<'a> CallGraph<'a> {
                 }
                 Some(_) => {}
                 None => {
+                    let (branches, indirect) = scan(elf, function);
                     nodes.insert(
                         function.address,
                         Node {
                             name: &function.name,
                             frame: frame.unwrap_or(0),
-                            branches: branches(elf, function),
+                            branches,
+                            indirect,
                         },
                     );
                 }
             }
         }
+        let mut recursive = HashSet::new();
         for address in nodes.keys().copied().collect::<Vec<_>>() {
+            if nodes[&address].branches.contains(&Branch::Call(address)) {
+                recursive.insert(address);
+            }
             let kept = nodes[&address]
                 .branches
                 .iter()
@@ -116,7 +194,28 @@ impl<'a> CallGraph<'a> {
                 node.branches = kept;
             }
         }
-        Self { nodes }
+        recursive.extend(call_cycles(&nodes));
+        Self { nodes, recursive }
+    }
+
+    /// Function-pointer calls and recursion reachable from `start`.
+    pub fn limits(&self, start: u32) -> Limits {
+        let mut limits = Limits::default();
+        let mut seen = HashSet::from([start]);
+        let mut queue = vec![start];
+        while let Some(address) = queue.pop() {
+            let Some(node) = self.nodes.get(&address) else {
+                continue;
+            };
+            if node.indirect {
+                limits.indirect.insert(node.name.to_owned());
+            }
+            if self.recursive.contains(&address) {
+                limits.recursive.insert(node.name.to_owned());
+            }
+            queue.extend(node.targets().filter(|to| seen.insert(*to)));
+        }
+        limits
     }
 
     /// Deepest known stack use from `start` downwards. Recursion is cut, not
@@ -164,15 +263,17 @@ impl<'a> CallGraph<'a> {
     }
 }
 
-fn branches(elf: &Elf, function: &Function) -> Vec<Branch> {
+/// Direct branches in a function, and whether it calls through a pointer.
+fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
     let Some(code) = elf.code(function).filter(|_| function.thumb) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let half = |at: usize| {
         code.get(at..at + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]))
     };
     let mut found = Vec::new();
+    let mut indirect = false;
     let mut at = 0usize;
     while let Some(first) = half(at) {
         let address = function.address.wrapping_add(at as u32);
@@ -182,7 +283,8 @@ fn branches(elf: &Elf, function: &Function) -> Vec<Branch> {
         }
         let (length, branch) = decode(address, first, half(at + 2));
         found.extend(branch);
+        indirect |= first & 0xff87 == 0x4780;
         at += length as usize;
     }
-    found
+    (found, indirect)
 }

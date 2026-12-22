@@ -1,7 +1,7 @@
 //! The validation engine: compares a report with the firmware.
 
 use crate::calls::CallGraph;
-use crate::elf::Elf;
+use crate::elf::{Elf, Function};
 use crate::report::{Entry, Report};
 use crate::su::StackUsage;
 use crate::{err, Result};
@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 pub enum Status {
     MissingSymbol,
     MissingReport,
+    WrongFunction,
     Ambiguous,
     UnverifiedName,
     StaleReport,
@@ -20,6 +21,7 @@ pub enum Status {
     UnboundedFrame,
     AmbiguousFrame,
     Underreported,
+    Unbounded,
     OverBudget,
     Ok,
 }
@@ -29,6 +31,7 @@ impl Status {
         match self {
             Status::MissingSymbol => "MISSING_SYMBOL",
             Status::MissingReport => "MISSING_REPORT",
+            Status::WrongFunction => "WRONG_FUNCTION",
             Status::Ambiguous => "AMBIGUOUS",
             Status::UnverifiedName => "UNVERIFIED_NAME",
             Status::StaleReport => "STALE_REPORT",
@@ -36,6 +39,7 @@ impl Status {
             Status::UnboundedFrame => "UNBOUNDED_FRAME",
             Status::AmbiguousFrame => "AMBIGUOUS_FRAME",
             Status::Underreported => "UNDERREPORTED",
+            Status::Unbounded => "UNBOUNDED",
             Status::OverBudget => "OVER_BUDGET",
             Status::Ok => "OK",
         }
@@ -63,6 +67,8 @@ pub struct Finding {
     pub candidates: Vec<Candidate>,
     /// Sorted, most serious first. Empty means the checks passed.
     pub issues: Vec<Issue>,
+    /// Limits of the analysis. They do not fail the check unless asked to.
+    pub notes: Vec<String>,
 }
 
 impl Finding {
@@ -74,12 +80,14 @@ impl Finding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub name: String,
+    /// Source file, for `sensor.c:process`.
+    pub file: Option<String>,
     /// Overrides the limit stored in the report.
     pub budget: Option<u64>,
 }
 
 impl Target {
-    /// `name` or `name:::bytes`, the syntax Puncover uses.
+    /// `[file.c:]name[:::bytes]`; `:::` is the syntax Puncover uses.
     pub fn parse(text: &str) -> Result<Self> {
         let (name, budget) = match text.split_once(":::") {
             Some((name, limit)) => match limit.parse::<u64>() {
@@ -88,22 +96,40 @@ impl Target {
             },
             None => (text, None),
         };
+        // A dot tells `sensor.c:process` from the C++ name `Sensor::poll`.
+        let (file, name) = match name.split_once(':') {
+            Some((file, rest)) if file.contains('.') && !rest.starts_with(':') => {
+                (Some(file.to_owned()), rest)
+            }
+            _ => (None, name),
+        };
         if name.is_empty() {
             return err("a target needs a function name");
         }
         Ok(Self {
             name: name.to_owned(),
+            file,
             budget,
         })
+    }
+
+    /// How the target was written, without its budget.
+    pub fn label(&self) -> String {
+        match &self.file {
+            Some(file) => format!("{file}:{}", self.name),
+            None => self.name.clone(),
+        }
     }
 }
 
 /// Checks the given targets, or every report entry when there are none.
+/// `strict` also fails targets whose stack use cannot be bounded statically.
 pub fn verify(
     elf: &Elf,
     report: &Report,
     targets: &[Target],
     usage: Option<&StackUsage>,
+    strict: bool,
 ) -> Result<Vec<Finding>> {
     let every: Vec<Target>;
     let targets = if targets.is_empty() {
@@ -112,6 +138,7 @@ pub fn verify(
             .iter()
             .map(|e| Target {
                 name: e.name.clone(),
+                file: None,
                 budget: None,
             })
             .collect();
@@ -123,13 +150,14 @@ pub fn verify(
         return err("nothing to check: the stack_report is empty");
     }
     let mut seen = BTreeSet::new();
-    if let Some(twice) = targets.iter().find(|t| !seen.insert(&t.name)) {
-        return err(format!("target {:?} was given twice", twice.name));
+    if let Some(twice) = targets.iter().find(|t| !seen.insert(t.label())) {
+        return err(format!("target {:?} was given twice", twice.label()));
     }
-    let graph = usage.map(|usage| (usage, CallGraph::new(elf, usage)));
+    let nothing = StackUsage::default();
+    let graph = CallGraph::new(elf, usage.unwrap_or(&nothing));
     Ok(targets
         .iter()
-        .map(|target| check(elf, report, target, graph.as_ref()))
+        .map(|target| check(elf, report, target, usage, &graph, strict))
         .collect())
 }
 
@@ -137,25 +165,79 @@ fn check(
     elf: &Elf,
     report: &Report,
     target: &Target,
-    sources: Option<&(&StackUsage, CallGraph<'_>)>,
+    usage: Option<&StackUsage>,
+    graph: &CallGraph<'_>,
+    strict: bool,
 ) -> Finding {
-    let candidates = elf.candidates(&target.name);
+    let named = elf.candidates(&target.name);
+    let candidates = match &target.file {
+        Some(file) => in_file(&named, file, usage),
+        None => named.clone(),
+    };
     let entry = report.entry(&target.name);
     let budget = target.budget.or(entry.and_then(|e| e.limit));
     let mut issues = Vec::new();
+    let mut notes = Vec::new();
     let mut add = |status, message: String| issues.push(Issue { status, message });
+    // Whether the reported number can belong to the requested function.
+    let mut relevant = true;
 
-    match candidates.len() {
-        0 => add(
+    match (candidates.len(), &target.file) {
+        (0, Some(file)) if !named.is_empty() => {
+            let hint = if usage.is_none() && named.iter().any(|f| f.source.is_none()) {
+                " Functions that are not static need --su-dir to find their file."
+            } else {
+                ""
+            };
+            relevant = false;
+            add(
+                Status::MissingSymbol,
+                format!("The firmware has a {}, but none from {file}.{hint}", target.name),
+            );
+        }
+        (0, _) => add(
             Status::MissingSymbol,
             "No such function in the firmware. Check the spelling, and whether it was inlined or removed."
                 .into(),
         ),
-        1 => {}
+        (1, Some(file)) if named.len() > 1 => {
+            match entry.map(|entry| owner(entry, candidates[0], &named, usage)) {
+                None | Some(Owner::Requested) => {}
+                Some(Owner::Other) => {
+                    relevant = false;
+                    let needs = graph
+                        .depth(candidates[0].address)
+                        .map(|d| format!(" The one in {file} needs at least {} B.", d.bytes))
+                        .unwrap_or_default();
+                    add(
+                        Status::WrongFunction,
+                        format!(
+                            "The reported number belongs to a different {}.{needs}",
+                            target.name
+                        ),
+                    );
+                }
+                Some(Owner::Unclear) => {
+                    let hint = if usage.is_none() {
+                        " Pass --su-dir so frame sizes can tell them apart."
+                    } else {
+                        ""
+                    };
+                    add(
+                        Status::Ambiguous,
+                        format!(
+                            "Cannot tell whether the report describes the {} in {file}.{hint}",
+                            target.name
+                        ),
+                    );
+                }
+            }
+        }
+        (1, _) => {}
         _ => {
             let hint = entry
-                .zip(sources)
-                .and_then(|(entry, (usage, _))| described_file(entry, usage))
+                .zip(usage)
+                .and_then(|(entry, usage)| described_file(entry, usage))
                 .map(|file| format!(" The reported frame size matches the one in {file}."))
                 .unwrap_or_default();
             add(
@@ -169,9 +251,9 @@ fn check(
 
     if let Some(addresses) = &report.addresses {
         let moved = addresses.iter().any(|(name, address)| {
-            *name == target.name && !candidates.iter().any(|c| c.address == *address)
+            *name == target.name && !named.iter().any(|c| c.address == *address)
         });
-        if moved && !candidates.is_empty() {
+        if moved && !named.is_empty() {
             add(
                 Status::StaleReport,
                 "The report lists this function at an address the firmware does not. They come from different builds."
@@ -185,27 +267,12 @@ fn check(
             Status::MissingReport,
             "The report has no entry for this function, so nothing was checked.".into(),
         ),
-        Some(entry) => {
+        Some(entry) if relevant => {
             check_entry(entry, &mut add);
-            if let Some((usage, graph)) = sources {
+            if let Some(usage) = usage {
                 check_sources(entry, usage, &mut add);
                 if let [only] = candidates[..] {
-                    let reported = entry.frames[entry.position..]
-                        .iter()
-                        .filter_map(|f| f.size)
-                        .sum::<u64>();
-                    if let Some(depth) = graph.depth(only.address) {
-                        if depth.bytes > reported {
-                            add(
-                                Status::Underreported,
-                                format!(
-                                    "The report counts {reported} B from this function down, but the machine code and .su files give at least {} B: {}.",
-                                    depth.bytes,
-                                    depth.path.join(" -> ")
-                                ),
-                            );
-                        }
-                    }
+                    check_depth(entry, only, graph, &mut add);
                 }
             }
             if let Some(budget) = budget.filter(|b| entry.total > *b) {
@@ -215,11 +282,33 @@ fn check(
                 );
             }
         }
+        Some(_) => {}
+    }
+
+    if let [only] = candidates[..] {
+        let limits = graph.limits(only.address);
+        for (names, what) in [
+            (
+                limits.indirect,
+                "Calls through function pointers are not counted; found in",
+            ),
+            (limits.recursive, "Recursion is counted only once; found in"),
+        ] {
+            if names.is_empty() {
+                continue;
+            }
+            let message = format!("{what} {}.", shorten(&names));
+            if strict {
+                add(Status::Unbounded, message);
+            } else {
+                notes.push(message);
+            }
+        }
     }
 
     issues.sort_by_key(|issue| issue.status);
     Finding {
-        target: target.name.clone(),
+        target: target.label(),
         reported: entry.map(|e| e.total),
         budget,
         candidates: candidates
@@ -231,6 +320,102 @@ fn check(
             })
             .collect(),
         issues,
+        notes,
+    }
+}
+
+fn shorten(names: &BTreeSet<String>) -> String {
+    const SHOWN: usize = 5;
+    let mut text: Vec<&str> = names.iter().take(SHOWN).map(String::as_str).collect();
+    let more = format!("{} more", names.len().saturating_sub(SHOWN));
+    if names.len() > SHOWN {
+        text.push(&more);
+    }
+    text.join(", ")
+}
+
+/// Candidates defined in `file`. ELF names the file only for `static`
+/// functions, so global ones are looked up in the `.su` files.
+fn in_file<'a>(
+    named: &[&'a Function],
+    file: &str,
+    usage: Option<&StackUsage>,
+) -> Vec<&'a Function> {
+    let of = |wanted: bool| {
+        named
+            .iter()
+            .copied()
+            .filter(|f| match &f.source {
+                Some(source) => wanted && source == file,
+                None => !wanted && usage.is_some_and(|u| u.defines(file, f)),
+            })
+            .collect::<Vec<_>>()
+    };
+    let local = of(true);
+    if local.is_empty() {
+        of(false)
+    } else {
+        local
+    }
+}
+
+enum Owner {
+    Requested,
+    Other,
+    Unclear,
+}
+
+/// Decides which same-named function a report entry describes, by frame size.
+/// Anything short of proof is `Unclear`.
+fn owner(
+    entry: &Entry,
+    wanted: &Function,
+    named: &[&Function],
+    usage: Option<&StackUsage>,
+) -> Owner {
+    let (Some(usage), Some(size)) = (usage, entry.frames[entry.position].size) else {
+        return Owner::Unclear;
+    };
+    let files: Vec<&str> = named.iter().filter_map(|f| f.source.as_deref()).collect();
+    let mine = usage.sizes(wanted, &files);
+    let others: Vec<BTreeSet<u64>> = named
+        .iter()
+        .filter(|f| f.address != wanted.address)
+        .map(|f| usage.sizes(f, &files))
+        .collect();
+    if mine.is_empty() || others.iter().any(BTreeSet::is_empty) {
+        return Owner::Unclear;
+    }
+    let elsewhere = others.iter().any(|sizes| sizes.contains(&size));
+    match (mine.contains(&size), elsewhere) {
+        (true, false) if mine.len() == 1 => Owner::Requested,
+        (false, true) => Owner::Other,
+        _ => Owner::Unclear,
+    }
+}
+
+fn check_depth(
+    entry: &Entry,
+    function: &Function,
+    graph: &CallGraph<'_>,
+    add: &mut impl FnMut(Status, String),
+) {
+    let reported: u64 = entry.frames[entry.position..]
+        .iter()
+        .filter_map(|f| f.size)
+        .sum();
+    let Some(depth) = graph.depth(function.address) else {
+        return;
+    };
+    if depth.bytes > reported {
+        add(
+            Status::Underreported,
+            format!(
+                "The report counts {reported} B from this function down, but the machine code and .su files give at least {} B: {}.",
+                depth.bytes,
+                depth.path.join(" -> ")
+            ),
+        );
     }
 }
 

@@ -2,6 +2,7 @@
 
 use crate::elf::{puncover_name, Function};
 use crate::{err, Error, Result};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +94,28 @@ impl StackUsage {
             .filter(|u| function.source.as_ref().map_or(true, |s| *s == u.file))
             .map(|u| u.size)
             .min()
+    }
+
+    /// Every frame size recorded for this symbol outside the `excluded` files.
+    pub fn sizes(&self, function: &Function, excluded: &[&str]) -> BTreeSet<u64> {
+        let name = without_number(&function.name);
+        self.entries
+            .iter()
+            .filter(|u| without_number(&u.function) == name)
+            .filter(|u| match &function.source {
+                Some(source) => *source == u.file,
+                None => !excluded.contains(&u.file.as_str()),
+            })
+            .map(|u| u.size)
+            .collect()
+    }
+
+    /// Whether `file` defines a function with this symbol name.
+    pub fn defines(&self, file: &str, function: &Function) -> bool {
+        let name = without_number(&function.name);
+        self.entries
+            .iter()
+            .any(|u| u.file == file && without_number(&u.function) == name)
     }
 
     /// Another entry Puncover cannot tell apart from `usage`: it matches on
