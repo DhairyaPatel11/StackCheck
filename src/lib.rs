@@ -1,0 +1,33 @@
+//! StackCheck: can you trust this stack report?
+//!
+//! Compares a Puncover JSON stack report with the ARM firmware it describes,
+//! and optionally with the compiler's own `.su` files.
+
+pub mod calls;
+pub mod cli;
+pub mod compare;
+pub mod digest;
+pub mod elf;
+pub mod json;
+pub mod render;
+pub mod report;
+pub mod su;
+pub mod verify;
+
+/// Invalid or unsupported input. The CLI turns this into exit code 2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) fn err<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error(message.into()))
+}

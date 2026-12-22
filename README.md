@@ -1,0 +1,136 @@
+# StackCheck
+
+**Can you trust this stack report?**
+
+[Puncover](https://github.com/HBehrens/puncover) estimates how much stack your
+ARM firmware needs. StackCheck compares that report with the compiled firmware
+and fails when a number is ambiguous, incomplete, out of date or over budget.
+
+It is one offline program with no dependencies. No board is needed.
+
+## The problem
+
+Two C files may each have their own `static process()`. Puncover's stack report
+is keyed by function name, so one silently replaces the other. The same source,
+linked in two different orders, checked against a 128-byte budget:
+
+| Link order | Puncover 0.8.0 reports | Against 128 B |
+|---|---:|---|
+| sensor, telemetry | 80 B | within budget |
+| telemetry, sensor | 240 B | over budget |
+
+StackCheck fails both builds and says why:
+
+```text
+[AMBIGUOUS] process  0x800002C (sensor.c)  0x80000CC (telemetry.c)
+  Reported 80 B | budget 128 B
+  Multiple code addresses. Use a unique entry point and regenerate the report.
+FAIL
+```
+
+[docs/FINDINGS.md](docs/FINDINGS.md) covers this and two further cases where the
+reported number is too low.
+
+## Install
+
+You need [Rust](https://rustup.rs). From this folder:
+
+```text
+cargo install --path .
+```
+
+## Try it
+
+The example builds are included, so no compiler is needed.
+
+```text
+stackcheck inspect examples/build/name-collision/normal.elf
+stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target sensor_task
+stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target process
+stackcheck compare examples/build/name-collision/normal.json examples/build/name-collision/reversed.json --elf examples/build/name-collision/reversed.elf
+```
+
+## Use it on your firmware
+
+1. Compile with `-g -fstack-usage`, and keep the unstripped `.elf`.
+2. Export a report. `:::` sets a budget in bytes:
+
+   ```text
+   puncover firmware.elf --build-dir build --generate-report --non-interactive --report-filename report --report-max-static-stack-usage sensor_task:::1024
+   ```
+
+3. Check it:
+
+   ```text
+   stackcheck verify firmware.elf report.json --su-dir build --target sensor_task
+   ```
+
+Name every function you care about with `--target`. Without it, only entries
+already in the report are checked, so a missing one goes unnoticed.
+
+**Always pass `--su-dir` if you can.** Without it StackCheck cannot tell that a
+number under a unique name is wrong.
+
+## Results
+
+| Result | Meaning | Needs |
+|---|---|---|
+| `OK` | The selected checks passed | |
+| `MISSING_SYMBOL` | The function is not in the firmware | |
+| `MISSING_REPORT` | The function is not in the report | |
+| `AMBIGUOUS` | Several pieces of code share the name | |
+| `UNVERIFIED_NAME` | Display name and raw symbol differ (C++) | |
+| `STALE_REPORT` | Report and firmware come from different builds | `--stamp`, `--su-dir` or a newer Puncover |
+| `UNKNOWN_FRAME` | A frame has no size; Puncover counts it as 0 | |
+| `UNBOUNDED_FRAME` | A function allocates a variable amount of stack | `--su-dir` |
+| `AMBIGUOUS_FRAME` | Same-named source files have conflicting sizes | `--su-dir` |
+| `UNDERREPORTED` | The machine code reaches deeper than the report | `--su-dir` |
+| `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |
+
+`compare` adds `GREW` (more than `--max-growth`) and `REMOVED`.
+
+Exit codes: **0** passed, **1** validation failed, **2** invalid input.
+Use `--json` in scripts, `--format markdown` for summaries.
+
+## GitHub Actions
+
+```yaml
+- uses: YOUR-NAME/stackcheck@v0.1.0
+  with:
+    elf: build/firmware.elf
+    report: report.json
+    su-dir: build
+    targets: |
+      sensor_task
+      telemetry_task:::512
+```
+
+Failures appear as annotations and in the job summary.
+
+If the ELF and report travel between jobs, run
+`stackcheck stamp firmware.elf report.json --output report.stamp` right after
+Puncover, then verify with `--stamp report.stamp`.
+
+## What a pass does not mean
+
+A pass is not a safe stack size. Function pointers, interrupts, recursion and
+assembly can all use more stack than any of these files show.
+
+Supported: linked, unstripped, 32-bit little-endian ARM ELF files and C code.
+Call decoding covers Thumb code, which is all Cortex-M runs. C++ functions
+are reported as `UNVERIFIED_NAME`.
+
+## Development
+
+```text
+cargo test
+cargo test --test external -- --ignored
+cargo run --example generate
+```
+
+The second command compiles the examples with real tools and checks public
+firmware. It needs ARM GCC, Puncover 0.8.0 and internet access; see
+[examples/generate.rs](examples/generate.rs) for the two settings. The third
+rebuilds the included examples.
+
+MIT licensed.

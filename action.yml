@@ -1,0 +1,51 @@
+name: StackCheck
+description: Check a Puncover stack report against the ARM firmware it describes
+inputs:
+  elf:
+    description: Linked, unstripped firmware ELF
+    required: true
+  report:
+    description: Puncover JSON report from the same build
+    required: true
+  targets:
+    description: Functions to require, one per line, as name or name:::bytes
+    default: ""
+  su-dir:
+    description: Folder containing GCC .su files (recommended)
+    default: ""
+  tag:
+    description: Report tag, if there are several
+    default: ""
+  stamp:
+    description: Stamp file written by "stackcheck stamp"
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Build StackCheck
+      shell: bash
+      env:
+        SOURCE: ${{ github.action_path }}
+      run: cargo install --quiet --locked --path "$SOURCE" --root "$RUNNER_TEMP/stackcheck"
+    - name: Verify stack report
+      shell: bash
+      # Inputs go through the environment so they cannot inject shell code.
+      env:
+        ELF: ${{ inputs.elf }}
+        REPORT: ${{ inputs.report }}
+        TARGETS: ${{ inputs.targets }}
+        SU_DIR: ${{ inputs.su-dir }}
+        TAG: ${{ inputs.tag }}
+        STAMP: ${{ inputs.stamp }}
+      run: |
+        args=()
+        while IFS= read -r target; do
+          target="${target%$'\r'}"
+          if [ -n "$target" ]; then args+=(--target "$target"); fi
+        done <<< "$TARGETS"
+        if [ -n "$SU_DIR" ]; then args+=(--su-dir "$SU_DIR"); fi
+        if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
+        if [ -n "$STAMP" ]; then args+=(--stamp "$STAMP"); fi
+        tool="$RUNNER_TEMP/stackcheck/bin/stackcheck"
+        "$tool" verify "${args[@]}" --format markdown -- "$ELF" "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
+        "$tool" verify "${args[@]}" --format github -- "$ELF" "$REPORT"

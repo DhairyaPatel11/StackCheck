@@ -1,0 +1,21 @@
+[package]
+name = "stackcheck"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Checks whether a Puncover stack report can be trusted against the ARM firmware it describes"
+license = "MIT"
+readme = "README.md"
+keywords = ["embedded", "firmware", "stack", "elf", "puncover"]
+categories = ["command-line-utilities", "development-tools", "embedded"]
+exclude = [".github", ".claude", "CLAUDE.md"]
+
+# Deliberately empty: the tool uses only the Rust standard library.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = true
+strip = true

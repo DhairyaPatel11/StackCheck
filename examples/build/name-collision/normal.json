@@ -1,0 +1,49 @@
+{
+    "normal": {
+        "timestamp": "2026-12-22T12:30:35.346020",
+        "stack_report": {
+            "process": {
+                "max_static_stack_size": 80,
+                "call_stack": [
+                    {
+                        "function": "Reset_Handler",
+                        "name": "Reset_Handler",
+                        "stack_size": 8
+                    },
+                    {
+                        "function": "telemetry_task",
+                        "name": "telemetry_task",
+                        "stack_size": 16
+                    },
+                    {
+                        "function": "process",
+                        "name": "process",
+                        "stack_size": 56
+                    }
+                ],
+                "max_stack_size": 128
+            },
+            "sensor_task": {
+                "max_static_stack_size": 240,
+                "call_stack": [
+                    {
+                        "function": "Reset_Handler",
+                        "name": "Reset_Handler",
+                        "stack_size": 8
+                    },
+                    {
+                        "function": "sensor_task",
+                        "name": "sensor_task",
+                        "stack_size": 16
+                    },
+                    {
+                        "function": "process",
+                        "name": "process",
+                        "stack_size": 216
+                    }
+                ],
+                "max_stack_size": 1024
+            }
+        }
+    }
+}

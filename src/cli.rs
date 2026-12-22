@@ -1,0 +1,232 @@
+//! Command-line interface. Arguments in, text and exit code out.
+
+use crate::elf::Elf;
+use crate::render::{self, Format};
+use crate::report::Report;
+use crate::su::StackUsage;
+use crate::verify::{Status, Target};
+use crate::{compare, digest, err, verify, Error, Result};
+
+const HELP: &str = "\
+StackCheck - can you trust this stack report?
+
+USAGE
+  stackcheck inspect FIRMWARE.elf [--json]
+      List functions whose name does not identify one piece of code.
+
+  stackcheck verify FIRMWARE.elf REPORT.json [options]
+      Check a Puncover report against the firmware.
+      --target NAME[:::BYTES]  function that must be present and valid;
+                               repeatable. Without it, only entries already
+                               in the report are checked.
+      --su-dir DIR             also check against GCC .su files (recommended)
+      --stamp FILE             fail if either file changed since `stamp`
+      --tag TAG                report tag, if there are several
+
+  stackcheck compare OLD.json NEW.json [options]
+      Show stack changes between two builds.
+      --elf FIRMWARE.elf       also verify NEW against its firmware
+      --su-dir DIR             with --elf, also check against .su files
+      --max-growth BYTES       fail if any function grows by more
+      --old-tag TAG, --new-tag TAG
+
+  stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
+      Record which ELF and report belong together. Run it right after Puncover.
+
+OUTPUT (verify and compare)
+  --format text|json|markdown|github    (--json is short for --format json)
+
+EXIT CODES
+  0  checks passed    1  validation failed    2  invalid or unsupported input
+";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub stdout: String,
+    pub code: u8,
+}
+
+struct Args {
+    positional: Vec<String>,
+    options: Vec<(String, String)>,
+}
+
+impl Args {
+    /// `allowed` lists options that take a value; `--json` is the only flag.
+    fn parse(args: &[String], names: &[&str], allowed: &[&str], json: bool) -> Result<Self> {
+        let mut parsed = Args {
+            positional: Vec::new(),
+            options: Vec::new(),
+        };
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            if arg == "--" {
+                parsed.positional.extend(rest.by_ref().cloned());
+            } else if arg == "--json" && json {
+                parsed.options.push((arg.clone(), String::new()));
+            } else if arg.starts_with('-') && arg.len() > 1 {
+                let (name, inline) = match arg.split_once('=') {
+                    Some((name, value)) => (name, Some(value.to_owned())),
+                    None => (arg.as_str(), None),
+                };
+                if !allowed.contains(&name) {
+                    return err(format!("unknown option {name}; see stackcheck --help"));
+                }
+                let Some(value) = inline.or_else(|| rest.next().cloned()) else {
+                    return err(format!("{name} needs a value"));
+                };
+                if name != "--target" && parsed.option(name).is_some() {
+                    return err(format!("{name} was given twice"));
+                }
+                parsed.options.push((name.to_owned(), value));
+            } else {
+                parsed.positional.push(arg.clone());
+            }
+        }
+        if parsed.positional.len() != names.len() {
+            return err(format!(
+                "expected {}; see stackcheck --help",
+                names.join(" ")
+            ));
+        }
+        Ok(parsed)
+    }
+
+    fn option(&self, name: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn format(&self) -> Result<Format> {
+        let json = self.option("--json").is_some();
+        match self.option("--format") {
+            Some("json") => Ok(Format::Json),
+            Some(_) if json => err("--json conflicts with --format"),
+            None if json => Ok(Format::Json),
+            None | Some("text") => Ok(Format::Text),
+            Some("markdown") => Ok(Format::Markdown),
+            Some("github") => Ok(Format::Github),
+            Some(other) => err(format!("unknown format {other:?}")),
+        }
+    }
+
+    fn usage(&self) -> Result<Option<StackUsage>> {
+        self.option("--su-dir")
+            .map(StackUsage::read_dir)
+            .transpose()
+    }
+}
+
+pub fn run(args: &[String]) -> Result<Outcome> {
+    let ok = |stdout: String| Ok(Outcome { stdout, code: 0 });
+    let Some((command, rest)) = args.split_first() else {
+        return err(format!("no command given\n\n{HELP}"));
+    };
+    if args.iter().any(|a| a == "--help" || a == "-h") || command == "help" {
+        return ok(HELP.into());
+    }
+    match command.as_str() {
+        "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
+        "inspect" => {
+            let args = Args::parse(rest, &["FIRMWARE.elf"], &[], true)?;
+            let elf = Elf::read(&args.positional[0])?;
+            ok(render::inspection(&elf, args.option("--json").is_some()))
+        }
+        "verify" => run_verify(rest),
+        "compare" => run_compare(rest),
+        "stamp" => {
+            let names = ["FIRMWARE.elf", "REPORT.json"];
+            let args = Args::parse(rest, &names, &["--output"], false)?;
+            let Some(output) = args.option("--output") else {
+                return err("stamp needs --output FILE");
+            };
+            let (elf, report) = (&args.positional[0], &args.positional[1]);
+            Elf::read(elf)?;
+            crate::json::parse(
+                &std::fs::read(report).map_err(|e| Error(format!("cannot read {report}: {e}")))?,
+            )
+            .map_err(|e| Error(format!("{report}: {e}")))?;
+            let stamp = digest::stamp(elf, report)?;
+            // Never overwrite something that is not a stamp, such as the ELF.
+            if std::fs::read_to_string(output).map_or_else(
+                |e| e.kind() != std::io::ErrorKind::NotFound,
+                |old| !old.contains("\"stackcheck_stamp\""),
+            ) {
+                return err(format!("{output} exists and is not a stamp file"));
+            }
+            std::fs::write(output, stamp)
+                .map_err(|e| Error(format!("cannot write {output}: {e}")))?;
+            ok(format!("Wrote {output}\n"))
+        }
+        other => err(format!("unknown command {other:?}; see stackcheck --help")),
+    }
+}
+
+fn run_verify(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["FIRMWARE.elf", "REPORT.json"],
+        &["--target", "--tag", "--su-dir", "--stamp", "--format"],
+        true,
+    )?;
+    let format = args.format()?;
+    let targets = args
+        .options
+        .iter()
+        .filter(|(name, _)| name == "--target")
+        .map(|(_, value)| Target::parse(value))
+        .collect::<Result<Vec<_>>>()?;
+    let (elf_path, report_path) = (&args.positional[0], &args.positional[1]);
+    let elf = Elf::read(elf_path)?;
+    let report = Report::read(report_path, args.option("--tag"))?;
+    let usage = args.usage()?;
+    let notes = match args.option("--stamp") {
+        Some(stamp) => digest::check_stamp(stamp, elf_path, report_path)?,
+        None => Vec::new(),
+    };
+    let findings = verify::verify(&elf, &report, &targets, usage.as_ref())?;
+    let passed = notes.is_empty() && findings.iter().all(|f| f.status() == Status::Ok);
+    Ok(Outcome {
+        stdout: render::findings(&findings, &notes, format),
+        code: u8::from(!passed),
+    })
+}
+
+fn run_compare(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["OLD.json", "NEW.json"],
+        &[
+            "--elf",
+            "--su-dir",
+            "--max-growth",
+            "--old-tag",
+            "--new-tag",
+            "--format",
+        ],
+        true,
+    )?;
+    let format = args.format()?;
+    let max_growth = match args.option("--max-growth").map(str::parse::<u64>) {
+        Some(Err(_)) => return err("--max-growth must be a whole number of bytes"),
+        Some(Ok(n)) => Some(n),
+        None => None,
+    };
+    if args.option("--su-dir").is_some() && args.option("--elf").is_none() {
+        return err("--su-dir needs --elf");
+    }
+    let old = Report::read(&args.positional[0], args.option("--old-tag"))?;
+    let new = Report::read(&args.positional[1], args.option("--new-tag"))?;
+    let elf = args.option("--elf").map(Elf::read).transpose()?;
+    let usage = args.usage()?;
+    let rows = compare::compare(&old, &new, elf.as_ref(), usage.as_ref(), max_growth)?;
+    if rows.is_empty() {
+        return err("nothing to compare: both stack reports are empty");
+    }
+    Ok(Outcome {
+        code: u8::from(!rows.iter().all(compare::Row::passed)),
+        stdout: render::rows(&rows, format),
+    })
+}

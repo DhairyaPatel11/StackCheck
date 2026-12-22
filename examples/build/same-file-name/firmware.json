@@ -1,0 +1,44 @@
+{
+    "firmware": {
+        "timestamp": "2026-12-22T12:30:41.317834",
+        "stack_report": {
+            "a_task": {
+                "max_static_stack_size": 56,
+                "call_stack": [
+                    {
+                        "function": "Reset_Handler",
+                        "name": "Reset_Handler",
+                        "stack_size": 8
+                    },
+                    {
+                        "function": "a_task",
+                        "name": "a_task",
+                        "stack_size": 16
+                    },
+                    {
+                        "function": "work",
+                        "name": "work",
+                        "stack_size": 32
+                    }
+                ],
+                "max_stack_size": 128
+            },
+            "b_task": {
+                "max_static_stack_size": 8,
+                "call_stack": [
+                    {
+                        "function": "Reset_Handler",
+                        "name": "Reset_Handler",
+                        "stack_size": 8
+                    },
+                    {
+                        "function": "b_task",
+                        "name": "b_task",
+                        "stack_size": "???"
+                    }
+                ],
+                "max_stack_size": 128
+            }
+        }
+    }
+}

@@ -1,0 +1,2 @@
+a.c:2:38:work.constprop	200	static
+a.c:10:5:a_task	8	static

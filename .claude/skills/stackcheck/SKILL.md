@@ -1,0 +1,18 @@
+---
+name: stackcheck
+description: Check whether a Puncover stack report can be trusted for a firmware ELF, and explain the result. Use when asked to check stack usage, stack budgets or a Puncover report.
+argument-hint: "[firmware.elf] [report.json] [function...]"
+---
+
+Check the firmware named in: $ARGUMENTS
+
+1. If no files were given, look for a `.elf`, a Puncover `.json` report and `.su`
+   files, and say which you chose. For a demo use `examples/build/name-collision`.
+2. Run `stackcheck verify ELF REPORT --su-dir DIR --target NAME ...`. Leave out
+   `--su-dir` only if there are no `.su` files, and say the check was weaker.
+   If `stackcheck` is not found, use `cargo run --release --` in this project.
+3. Exit code 1 means a check failed; 2 means the input could not be read.
+4. Explain each failure in plain words: which function, why the number cannot be
+   trusted, and what to change. The README lists every result.
+5. Never call a pass a safe stack size. Function pointers and interrupts are not
+   covered.

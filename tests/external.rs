@@ -1,0 +1,105 @@
+//! Slower checks that need outside tools. Run them with
+//! `cargo test --test external -- --ignored`.
+
+use stackcheck::verify::{verify, Status};
+use stackcheck::{digest::sha256, elf::Elf, report::Report, su::StackUsage};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[path = "../examples/generate.rs"]
+mod generate;
+
+/// Compiles the examples now, with whatever GCC and Puncover are installed.
+#[test]
+#[ignore = "needs ARM GCC and Puncover; see examples/generate.rs"]
+fn real_toolchain() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("toolchain");
+    generate::generate(&dir).unwrap();
+    let load = |scenario: &str, build: &str| {
+        let path = |extension| {
+            let file = dir.join(scenario).join(format!("{build}.{extension}"));
+            file.to_str().unwrap().to_owned()
+        };
+        (
+            Elf::read(&path("elf")).unwrap(),
+            Report::read(&path("json"), None).unwrap(),
+            StackUsage::read_dir(dir.join(scenario).to_str().unwrap()).unwrap(),
+        )
+    };
+    let status = |scenario: &str, build: &str, target: &str| {
+        let (elf, report, usage) = load(scenario, build);
+        let findings = verify(&elf, &report, &[], Some(&usage)).unwrap();
+        let finding = findings.iter().find(|f| f.target == target).unwrap();
+        (finding.status(), finding.reported.unwrap())
+    };
+    let (normal, low) = status("name-collision", "normal", "process");
+    let (reversed, high) = status("name-collision", "reversed", "process");
+    assert_eq!((normal, reversed), (Status::Ambiguous, Status::Ambiguous));
+    assert!(
+        low <= 128 && high > 128,
+        "order flips the budget: {low}, {high}"
+    );
+    for build in ["normal", "reversed"] {
+        assert_eq!(status("name-collision", build, "sensor_task").0, Status::Ok);
+    }
+    // Which copy of util.c Puncover picks depends on directory order.
+    assert_ne!(status("same-file-name", "firmware", "a_task").0, Status::Ok);
+    assert_eq!(
+        status("dropped-callee", "firmware", "a_task").0,
+        Status::Underreported
+    );
+}
+
+/// Pinned public firmware: (URL, SHA-256, symbols, names, ambiguous names).
+const CORPUS: [(&str, &str, usize, usize, usize); 3] = [
+    (
+        "https://raw.githubusercontent.com/MOSAIC-LoPoW/nordic-nb-iot/0c877c1277ae14af1c18c14635621cec0a53e15f/serial_lte_modem/build/zephyr/zephyr.elf",
+        "25eab836d8409ac71f6744a5dfbf38a4c21e34b69b73ea4311d101eac594e890",
+        670, 663, 4,
+    ),
+    (
+        "https://raw.githubusercontent.com/pyocd/pyOCD/3d2ccfc7d005b37b4b3bfce7ebbfc7425d57449d/src/gdb_test_program/gdb_test.elf",
+        "00c22ff85cc9cb408b734de63e9ebbfe0b0cad00aea8eef6a62006e22eb2bb48",
+        6, 6, 0,
+    ),
+    (
+        "https://raw.githubusercontent.com/probe-rs/probe-rs/4dd8f6251a5f6e794c7059f56612797573469a3f/probe-rs-debug/tests/debug-unwind-tests/stm32f303_gcc-13.3.1/firmware.elf",
+        "1600c9de9c836a491cad6c719e373eabf3b567ad989e6e0544dc8f96ad54505f",
+        5, 5, 0,
+    ),
+];
+
+fn fetch(url: &str, digest: &str) -> Vec<u8> {
+    let cached = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{digest}.elf"));
+    if let Ok(data) = std::fs::read(&cached) {
+        if sha256(&data) == digest {
+            return data;
+        }
+    }
+    let output = Command::new("curl")
+        .args(["--fail", "--silent", "--show-error", "--location", url])
+        .output()
+        .expect("curl is needed to download the corpus");
+    assert!(output.status.success(), "{url}: {output:?}");
+    assert_eq!(sha256(&output.stdout), digest, "{url} changed");
+    std::fs::write(cached, &output.stdout).unwrap();
+    output.stdout
+}
+
+#[test]
+#[ignore = "downloads three public firmware files"]
+fn public_firmware() {
+    std::thread::scope(|scope| {
+        for (url, digest, symbols, names, ambiguous) in CORPUS {
+            scope.spawn(move || {
+                let elf = Elf::parse(fetch(url, digest)).unwrap();
+                let found = (
+                    elf.functions.len(),
+                    elf.distinct_names(),
+                    elf.ambiguous_names().len(),
+                );
+                assert_eq!(found, (symbols, names, ambiguous), "{url}");
+            });
+        }
+    });
+}

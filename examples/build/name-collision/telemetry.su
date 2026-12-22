@@ -1,0 +1,2 @@
+telemetry.c:4:43:process	56	static
+telemetry.c:19:10:telemetry_task	16	static
