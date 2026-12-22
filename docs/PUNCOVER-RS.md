@@ -32,6 +32,7 @@ Known differences, on purpose:
 - Pasted text on the "Analyze" page is escaped. The original inserts it as HTML,
   so a pasted snippet could run scripts.
 - The page header, footer and time stamp differ.
+- The pages refuse requests made under another website's name.
 
 All runs were on Windows. "Linux path rules" means the original with its Linux
 pattern, not a Linux computer. RISC-V support is untested on real firmware.
@@ -91,6 +92,11 @@ box. `--compat` leaves the sizes alone.
 
 In three programs with much of the C library, 754 library functions got a size
 and 13 did not.
+
+## Tasks
+
+`--report-tasks` adds the entry function of every FreeRTOS and Zephyr task to the
+report, for `stackcheck tasks`. See [the README](../README.md#check-every-task).
 
 ## Limits
 

@@ -3,7 +3,8 @@
 use crate::compare::Row;
 use crate::elf::{Elf, Function};
 use crate::json::{object, Value};
-use crate::verify::{Finding, Status};
+use crate::tasks;
+use crate::verify::{Finding, Issue, Status};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -40,7 +41,7 @@ fn cell(text: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if c.is_control() => out.push(' '),
+            c if is_unsafe(c) => out.push(' '),
             c => out.push(c),
         }
     }
@@ -50,7 +51,14 @@ fn cell(text: &str) -> String {
 /// Escapes a GitHub workflow command, so a name cannot inject another one.
 fn annotation(title: &str, message: &str) -> String {
     let escape = |text: &str| {
-        text.replace('%', "%25")
+        let shown = text.chars().map(|c| match c {
+            '\r' | '\n' => c,
+            c if is_unsafe(c) => '?',
+            c => c,
+        });
+        let text: String = shown.collect();
+        text.replace("##[", "## [")
+            .replace('%', "%25")
             .replace('\r', "%0D")
             .replace('\n', "%0A")
     };
@@ -58,11 +66,23 @@ fn annotation(title: &str, message: &str) -> String {
     format!("::error title={title}::{}\n", escape(message))
 }
 
-/// Control characters in a symbol name could rewrite the terminal.
-fn clean(text: &str) -> String {
+/// Control characters in a symbol name could rewrite the terminal, and
+/// direction marks could make it read as something else.
+pub fn clean(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| if is_unsafe(c) { '?' } else { c })
         .collect()
+}
+
+fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// The same for a message of several lines.
+pub fn clean_lines(text: &str) -> String {
+    let lines: Vec<String> = text.split('\n').map(clean).collect();
+    lines.join("\n")
 }
 
 pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> String {
@@ -138,6 +158,7 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
     }
     let _ = writeln!(out, "{}", verdict(passed));
     if format == Format::Github {
+        out = without_commands(&out);
         for note in notes {
             out += &annotation("StackCheck STALE_REPORT", note);
         }
@@ -163,16 +184,7 @@ fn finding_json(f: &Finding) -> Value {
             ])
         })
         .collect();
-    let issues: Vec<Value> = f
-        .issues
-        .iter()
-        .map(|i| {
-            object([
-                ("status", i.status.code().into()),
-                ("message", i.message.clone().into()),
-            ])
-        })
-        .collect();
+    let issues: Vec<Value> = f.issues.iter().map(issue_json).collect();
     object([
         ("target", f.target.clone().into()),
         ("status", f.status().code().into()),
@@ -265,6 +277,7 @@ pub fn rows(rows: &[Row], format: Format) -> String {
     }
     let _ = writeln!(out, "{}", verdict(passed));
     if format == Format::Github {
+        out = without_commands(&out);
         for r in rows.iter().filter(|r| !r.passed()) {
             let sizes = format!("{} -> {}", bytes(r.previous), bytes(r.current));
             out += &annotation(
@@ -338,5 +351,152 @@ pub fn inspection(elf: &Elf, json: bool) -> String {
         &clones,
         true,
     );
+    out
+}
+
+/// `checked` is false when there was no report, and so no verdict.
+pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Format) -> String {
+    let passed = rows.iter().all(|r| r.status() == Status::Ok) && notes.is_empty();
+    let verdict = if checked {
+        verdict(passed)
+    } else {
+        "not checked"
+    };
+    let result = |r: &tasks::Row| match r.status() {
+        Status::Ok if !checked => "NOT_CHECKED",
+        status => status.code(),
+    };
+    let name = |r: &tasks::Row| match r.entry.as_str() {
+        "" => format!("task created by {}", r.created_by),
+        entry => entry.to_owned(),
+    };
+    let left = |r: &tasks::Row| Some(r.stack? as i64 - r.needs()? as i64);
+    let mut out = String::new();
+    if format == Format::Json {
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                let issues: Vec<Value> = r.issues.iter().map(issue_json).collect();
+                object([
+                    (
+                        "entry",
+                        Some(r.entry.clone()).filter(|e| !e.is_empty()).into(),
+                    ),
+                    ("created_by", r.created_by.clone().into()),
+                    ("status", result(r).into()),
+                    ("stack_bytes", r.stack.into()),
+                    ("needed_bytes", r.needs().into()),
+                    ("call_bytes", r.calls.into()),
+                    ("task_switch_bytes", r.switch.into()),
+                    ("issues", issues.into()),
+                    ("notes", r.notes.clone().into()),
+                ])
+            })
+            .collect();
+        let value = object([
+            ("passed", checked.then_some(passed).into()),
+            ("stamp_problems", notes.to_vec().into()),
+            ("tasks", items.into()),
+        ]);
+        return format!("{value}\n");
+    }
+    if format == Format::Markdown {
+        let _ = writeln!(
+            out,
+            "### StackCheck tasks: {verdict}\n\n| Task | Stack | Needs | Left | Result | Details |\n|---|---:|---:|---:|---|---|"
+        );
+        for r in rows {
+            let messages = r.issues.iter().map(|i| &i.message);
+            let details: Vec<&str> = messages.chain(&r.notes).map(String::as_str).collect();
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} | {} |",
+                cell(&name(r)),
+                bytes(r.stack),
+                bytes(r.needs()),
+                left(r).map_or("-".into(), |n| format!("{n} B")),
+                result(r),
+                cell(&details.join(" "))
+            );
+        }
+        for note in notes {
+            let _ = writeln!(out, "\n**STALE_REPORT** {}", cell(note));
+        }
+        return out;
+    }
+    for r in rows {
+        let _ = writeln!(out, "[{}] {}", result(r), clean(&name(r)));
+        if let (Some(stack), Some(switch)) = (r.stack, r.switch) {
+            let _ = writeln!(
+                out,
+                "  Stack {stack} B, created by {}",
+                clean(&r.created_by)
+            );
+            if let (Some(calls), Some(needs)) = (r.calls, r.needs()) {
+                let _ = writeln!(
+                    out,
+                    "  Needs {needs} B: {calls} B for calls, {} B for being interrupted",
+                    switch + (needs - calls - switch)
+                );
+            }
+        }
+        for issue in &r.issues {
+            let label = if issue.status == r.status() {
+                String::new()
+            } else {
+                format!("{}: ", issue.status.code())
+            };
+            let _ = writeln!(out, "  {label}{}", clean(&issue.message));
+        }
+        for note in &r.notes {
+            let _ = writeln!(out, "  Note: {}", clean(note));
+        }
+    }
+    for note in notes {
+        let _ = writeln!(out, "[STALE_REPORT] {note}");
+    }
+    let _ = writeln!(
+        out,
+        "{}",
+        if checked {
+            verdict
+        } else {
+            "Only listed. Add a report to check them."
+        }
+    );
+    if format == Format::Github {
+        out = without_commands(&out);
+        for note in notes {
+            out += &annotation("StackCheck STALE_REPORT", note);
+        }
+        for r in rows.iter().filter(|_| checked) {
+            for issue in &r.issues {
+                let title = format!("StackCheck {}", issue.status.code());
+                out += &annotation(&title, &format!("{}: {}", name(r), issue.message));
+            }
+        }
+    }
+    out
+}
+
+fn issue_json(issue: &Issue) -> Value {
+    object([
+        ("status", issue.status.code().into()),
+        ("message", issue.message.clone().into()),
+    ])
+}
+
+/// GitHub runs commands found in the log: lines that start with `::`, and
+/// `##[` anywhere. A crafted symbol name could contain either.
+fn without_commands(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let line = line.replace("##[", "## [");
+        if line.trim_start().starts_with("::") {
+            out.push_str("| ");
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
     out
 }

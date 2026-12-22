@@ -10,6 +10,7 @@
 | v0.5 | puncover-rs: Puncover in Rust, same results, known mistakes fixed | done |
 | v0.5 | Stack size of library functions, from machine code | done for ARM |
 | v0.5 | C++ names | done for reports from puncover-rs |
+| v0.6 | Tasks and their stacks, found in the firmware | done for FreeRTOS and Zephyr on Cortex-M |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -32,8 +33,10 @@ since. `tests/cli.rs` checks the missed copy with a stored build.
 
 ## Ideas
 
-1. Report the three findings to Puncover with the example projects. A fix there
+1. Run the task example in a simulator (QEMU or Renode) and compare the measured
+   stack with the calculated one.
+2. Report the three findings to Puncover with the example projects. A fix there
    helps more people than a separate tool.
-2. Read global functions' source files from debug information.
-3. A Zephyr sample that runs puncover-rs and StackCheck from `west build`.
-4. RISC-V: test puncover-rs on real firmware, then add it to StackCheck.
+3. Read global functions' source files from debug information.
+4. A Zephyr sample that runs puncover-rs and StackCheck from `west build`.
+5. RISC-V: test puncover-rs on real firmware, then add it to StackCheck.

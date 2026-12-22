@@ -7,13 +7,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SHT_SYMTAB: u32 = 2;
 const SHT_NOBITS: u32 = 8;
+const SHT_ARM_ATTRIBUTES: u32 = 0x7000_0003;
+const SHF_WRITE: u32 = 1;
 const SHF_ALLOC: u32 = 2;
 const SHF_EXECINSTR: u32 = 4;
 const SHN_LORESERVE: u16 = 0xff00;
 const STT_NOTYPE: u8 = 0;
+const STT_OBJECT: u8 = 1;
 const STT_FUNC: u8 = 2;
 const STT_FILE: u8 = 4;
 const STB_LOCAL: u8 = 0;
+
+// Far more than real firmware has. A small crafted file can otherwise name one
+// long string, or one large piece of code, millions of times.
+const MAX_NAMES: usize = 256 << 20;
+const MAX_CODE: u64 = 256 << 20;
+
+/// Record that Zephyr's `K_THREAD_DEFINE(name, ...)` creates.
+const STATIC_THREAD: &str = "_k_thread_data_";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Function {
@@ -45,6 +56,12 @@ pub struct Elf {
     pub functions: Vec<Function>,
     /// `$t` / `$d` / `$a` mapping symbols: address -> "contains data".
     data_regions: BTreeMap<u32, bool>,
+    /// Name and address of Zephyr's static thread records.
+    pub static_threads: Vec<(String, u32)>,
+    /// Size of the table that holds them.
+    pub static_thread_bytes: u32,
+    /// `Tag_CPU_arch` and `Tag_CPU_arch_profile` of `.ARM.attributes`.
+    architecture: (u32, u32),
 }
 
 /// The name Puncover gives a symbol: compiler suffixes such as
@@ -75,6 +92,47 @@ fn string_at(table: &[u8], offset: u32) -> Option<String> {
     let tail = table.get(offset as usize..)?;
     let end = tail.iter().position(|b| *b == 0)?;
     Some(String::from_utf8_lossy(&tail[..end]).into_owned())
+}
+
+/// Reads `Tag_CPU_arch` (6) and `Tag_CPU_arch_profile` (7) from the first
+/// block of build attributes. Zero means not recorded.
+fn architecture(data: &[u8]) -> (u32, u32) {
+    let mut found = (0, 0);
+    let header = b"aeabi\0";
+    if data.first() != Some(&b'A') || data.get(5..11) != Some(header) || data.get(11) != Some(&1) {
+        return found;
+    }
+    let mut rest = data.get(16..).unwrap_or_default().iter();
+    let mut number = || {
+        let mut value = 0u32;
+        for shift in (0..32).step_by(7) {
+            let byte = *rest.next()?;
+            value |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    };
+    let mut text = false;
+    let mut tag = None;
+    while let Some(value) = number() {
+        // Strings end with a zero, and no character needs more than one byte
+        // in this encoding unless it is not ASCII.
+        if text {
+            text = value != 0;
+            continue;
+        }
+        match tag.take() {
+            None if matches!(value, 4 | 5) || value > 32 && value % 2 == 1 => text = true,
+            None => tag = Some(value),
+            Some(6) => found.0 = value,
+            Some(7) => found.1 = value,
+            Some(32) => text = true,
+            Some(_) => {}
+        }
+    }
+    found
 }
 
 impl Elf {
@@ -146,16 +204,33 @@ impl Elf {
         let mut functions = Vec::new();
         let mut data_regions = BTreeMap::new();
         let mut current_file: Option<String> = None;
+        let mut static_threads = Vec::new();
+        let mut table = (None, None);
+        let mut named = 0usize;
         for symbol in symbols.chunks_exact(16) {
             let value = u32_at(symbol, 4).ok_or_else(truncated)?;
             let size = u32_at(symbol, 8).ok_or_else(truncated)?;
             let section = u16_at(symbol, 14).ok_or_else(truncated)?;
             let (binding, kind) = (symbol[12] >> 4, symbol[12] & 0xf);
-            if !matches!(kind, STT_NOTYPE | STT_FUNC | STT_FILE) {
+            if !matches!(kind, STT_NOTYPE | STT_OBJECT | STT_FUNC | STT_FILE) {
                 continue;
             }
             let name =
                 string_at(names, u32_at(symbol, 0).ok_or_else(truncated)?).ok_or_else(truncated)?;
+            named = named.saturating_add(name.len());
+            if named > MAX_NAMES {
+                return err("corrupt ELF: the symbol names are too long");
+            }
+            if kind != STT_FILE && section != 0 {
+                let plain = name.trim_start_matches('_');
+                if let Some(thread) = name.strip_prefix(STATIC_THREAD) {
+                    static_threads.push((thread.to_owned(), value));
+                } else if plain == "static_thread_data_list_start" {
+                    table.0 = Some(value);
+                } else if plain == "static_thread_data_list_end" {
+                    table.1 = Some(value);
+                }
+            }
             match kind {
                 STT_FILE => current_file = (!name.is_empty()).then_some(name),
                 // Undefined functions have no code; reserved indices (such as
@@ -178,12 +253,40 @@ impl Elf {
         if functions.is_empty() {
             return err("no function symbols: StackCheck needs an unstripped ELF");
         }
-        Ok(Self {
+        let architecture = sections
+            .iter()
+            .find(|s| s.kind == SHT_ARM_ATTRIBUTES)
+            .and_then(|s| slice(&data, s.offset, s.size))
+            .map_or((0, 0), architecture);
+        let elf = Self {
             data,
             sections,
             functions,
             data_regions,
-        })
+            static_threads,
+            static_thread_bytes: match table {
+                (Some(start), Some(end)) => end.saturating_sub(start),
+                _ => 0,
+            },
+            architecture,
+        };
+        let sizes: BTreeMap<u32, u32> = elf.functions.iter().map(|f| (f.address, f.size)).collect();
+        let code: u64 = sizes.values().map(|size| u64::from(*size)).sum();
+        // Assembly symbols may have odd sizes, but then the code is not there.
+        if code > MAX_CODE && code > 8 * elf.data.len() as u64 {
+            return err("corrupt ELF: the functions overlap");
+        }
+        Ok(elf)
+    }
+
+    pub fn is_cortex_m(&self) -> bool {
+        // Armv6-M, Armv6S-M and Armv7E-M need no profile.
+        matches!(self.architecture.0, 11..=13) || self.architecture.1 == u32::from(b'M')
+    }
+
+    /// Armv8.1-M, which can sign return addresses.
+    pub fn has_pointer_authentication(&self) -> bool {
+        self.architecture.0 >= 21
     }
 
     /// Functions Puncover would report under `name`, one per code address.
@@ -255,14 +358,51 @@ impl Elf {
 
     /// The 32-bit value stored at `address`, for example in a constant table.
     pub fn word(&self, address: u32) -> Option<u32> {
+        self.stored(address, SHF_ALLOC)
+    }
+
+    /// The same, but only if the program cannot change it.
+    pub fn constant(&self, address: u32) -> Option<u32> {
+        self.stored(address, SHF_ALLOC | SHF_WRITE)
+            .is_none()
+            .then(|| self.word(address))
+            .flatten()
+    }
+
+    fn stored(&self, address: u32, flags: u32) -> Option<u32> {
         let section = self.sections.iter().find(|s| {
             s.kind != SHT_NOBITS
-                && s.flags & SHF_ALLOC != 0
+                && s.flags & flags == flags
                 && s.address <= address
                 && address - s.address < s.size
         })?;
         let bytes = slice(&self.data, section.offset, section.size)?;
         u32_at(bytes, (address - section.address) as usize)
+    }
+
+    /// Every address of code that is stored somewhere, such as in a jump table
+    /// or a constant pool. The Thumb bit is cleared.
+    pub fn stored_code_addresses(&self) -> BTreeSet<u32> {
+        let ranges = |wanted: u32| {
+            let found = self.sections.iter();
+            found.filter(move |s| s.kind != SHT_NOBITS && s.flags & wanted == wanted)
+        };
+        let is_code = |word: u32| {
+            ranges(SHF_ALLOC | SHF_EXECINSTR)
+                .any(|s| word >= s.address && word - s.address < s.size)
+        };
+        ranges(SHF_ALLOC)
+            .filter_map(|s| {
+                // Values are aligned by address, not by place in the file.
+                let skipped = s.address.wrapping_neg() & 3;
+                let start = s.offset.checked_add(skipped)?;
+                slice(&self.data, start, s.size.checked_sub(skipped)?)
+            })
+            .flat_map(|bytes| bytes.chunks_exact(4))
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .filter(|word| is_code(*word))
+            .map(|word| word & !1)
+            .collect()
     }
 
     /// Whether `address` lies in a literal pool rather than in instructions.

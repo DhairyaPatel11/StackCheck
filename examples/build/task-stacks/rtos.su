@@ -1,0 +1,2 @@
+rtos.c:6:5:xTaskCreate	0	static
+rtos.c:14:7:osThreadNew	0	static

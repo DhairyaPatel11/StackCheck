@@ -15,10 +15,11 @@ struct Scenario {
     optimize: &'static str,
     /// Output name and the order in which the objects are linked.
     builds: &'static [(&'static str, &'static [&'static str])],
+    /// Empty: report on the tasks, which only puncover-rs can do.
     targets: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 3] = [
+const SCENARIOS: [Scenario; 4] = [
     Scenario {
         name: "name-collision",
         optimize: "-O0",
@@ -39,6 +40,12 @@ const SCENARIOS: [Scenario; 3] = [
         optimize: "-O2",
         builds: &[("firmware", &["main", "a", "b"])],
         targets: &["a_task:::128", "work:::128"],
+    },
+    Scenario {
+        name: "task-stacks",
+        optimize: "-O2",
+        builds: &[("firmware", &["main", "rtos"])],
+        targets: &[],
     },
 ];
 
@@ -73,7 +80,10 @@ fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
     let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
     let puncover = env::var("STACKCHECK_PUNCOVER").unwrap_or_else(|_| "puncover".into());
     let io = |e: std::io::Error| e.to_string();
-    let cpu = ["-mcpu=cortex-m4", "-mthumb"];
+    let mut cpu = vec!["-mcpu=cortex-m4", "-mthumb"];
+    if scenario.targets.is_empty() {
+        cpu.extend(["-mfloat-abi=hard", "-mfpu=fpv4-sp-d16"]);
+    }
     // Keeps this machine's paths out of the files. Puncover's Windows build
     // only understands paths that start with a drive letter.
     let root = if cfg!(windows) {
@@ -94,7 +104,7 @@ fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
         fs::create_dir_all(object.parent().unwrap_or(&build)).map_err(io)?;
         run(Command::new(&gcc)
             .current_dir(&source)
-            .args(cpu)
+            .args(&cpu)
             .args([scenario.optimize, "-g", "-ffreestanding", "-fno-lto"])
             .arg("-fstack-usage")
             .arg(format!("-fdebug-prefix-map={}={root}", source.display()))
@@ -105,7 +115,7 @@ fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
         let elf = format!("{name}.elf");
         run(Command::new(&gcc)
             .current_dir(&build)
-            .args(cpu)
+            .args(&cpu)
             .args(["-nostdlib", "-Wl,-e,Reset_Handler"])
             .args(["-Wl,-Ttext=0x08000000", "-Wl,-z,max-page-size=4096"])
             .args(order.iter().map(|unit| format!("{unit}.o")))
@@ -115,6 +125,10 @@ fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
         let report = build.join(format!("{name}.json"));
         if report.exists() {
             fs::remove_file(&report).map_err(io)?;
+        }
+        if scenario.targets.is_empty() {
+            report_tasks(&build, name, prefix.as_deref())?;
+            continue;
         }
         let mut command = Command::new(&puncover);
         command.current_dir(&build);
@@ -131,6 +145,22 @@ fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
         run(&mut command)?;
     }
     Ok(())
+}
+
+fn report_tasks(build: &Path, name: &str, prefix: Option<&str>) -> Result<(), String> {
+    let path = |file: String| build.join(file).display().to_string();
+    let mut args = vec![
+        path(format!("{name}.elf")),
+        "--generate-report".into(),
+        "--report-tasks".into(),
+        "--non-interactive".into(),
+        format!("--build-dir={}", build.display()),
+        format!("--report-filename={}", path(name.into())),
+    ];
+    args.extend(prefix.map(|p| format!("--gcc-tools-base={p}")));
+    stackcheck::puncover::cli::run(&args)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[allow(dead_code)] // unused when the integration test includes this file

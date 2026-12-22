@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// one found becomes the headline status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
+    UnresolvedTask,
     MissingSymbol,
     MissingReport,
     WrongFunction,
@@ -24,12 +25,14 @@ pub enum Status {
     UnknownFrame,
     Unbounded,
     OverBudget,
+    StackTooSmall,
     Ok,
 }
 
 impl Status {
     pub fn code(self) -> &'static str {
         match self {
+            Status::UnresolvedTask => "UNRESOLVED_TASK",
             Status::MissingSymbol => "MISSING_SYMBOL",
             Status::MissingReport => "MISSING_REPORT",
             Status::WrongFunction => "WRONG_FUNCTION",
@@ -42,6 +45,7 @@ impl Status {
             Status::Underreported => "UNDERREPORTED",
             Status::Unbounded => "UNBOUNDED",
             Status::OverBudget => "OVER_BUDGET",
+            Status::StackTooSmall => "STACK_TOO_SMALL",
             Status::Ok => "OK",
         }
     }

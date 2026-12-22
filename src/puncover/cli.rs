@@ -3,8 +3,10 @@
 use super::collector::Collector;
 use super::tools::GccTools;
 use super::{export, server, Mode};
+use crate::elf::Elf;
 use crate::json::{self, Value};
-use crate::{err, Error, Result};
+use crate::render::clean;
+use crate::{err, tasks, Error, Result};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,6 +40,8 @@ REPORT
   --generate-report         write a JSON report
   --report-max-static-stack-usage [FILE:]NAME[:::BYTES]
                             function to include; repeatable
+  --report-tasks            also include the entry function of every FreeRTOS
+                            and Zephyr task, for `stackcheck tasks`
   --report-tag TAG          default no_tag
   --report-filename NAME    without .json; default report
   --report-type json
@@ -60,11 +64,12 @@ const VALUES: [&str; 11] = [
     "report-max-static-stack-usage",
     "add-dynamic-calls",
 ];
-const FLAGS: [&str; 5] = [
+const FLAGS: [&str; 6] = [
     "debug",
     "no-open-browser",
     "non-interactive",
     "generate-report",
+    "report-tasks",
     "compat",
 ];
 
@@ -116,14 +121,25 @@ impl Options {
             }
         }
         let standard = "puncover_config.yaml";
-        if config.is_none() && Path::new(standard).is_file() {
+        let found = config.is_none() && Path::new(standard).is_file();
+        if found {
             config = Some(standard.to_owned());
         }
+        let compat = values.iter().any(|(name, _)| name == "compat");
         if let Some(path) = config {
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| Error(format!("cannot read {path}: {e}")))?;
             let given: Vec<String> = values.iter().map(|(name, _)| name.clone()).collect();
             let extra = parse_config(&text).map_err(|e| Error(format!("{path}: {e}")))?;
+            // This file may have come with somebody else's project. It must not
+            // choose programs to run, or open the pages to the network.
+            let risky = |name: &str| ["gcc-tools-base", "host"].contains(&name);
+            let risk = extra.iter().find(|(name, _)| risky(name));
+            if let Some((name, _)) = risk.filter(|_| found && !compat) {
+                return err(format!(
+                    "{path} sets {name}. If you trust this file, pass it with -c {path}"
+                ));
+            }
             values.extend(extra.into_iter().filter(|(name, _)| !given.contains(name)));
         }
         Ok(Self { values })
@@ -253,6 +269,14 @@ pub fn run(args: &[String]) -> Result<String> {
         Some("posix") => Mode::Compat { windows: false },
         Some(_) => return err("--compat takes windows or posix"),
     };
+    if options.flag("report-tasks") {
+        if mode != Mode::Fixed {
+            return err("--report-tasks does not work with --compat");
+        }
+        if !options.flag("generate-report") {
+            return err("--report-tasks needs --generate-report");
+        }
+    }
     let mut calls = Vec::new();
     for call in options.all("add-dynamic-calls") {
         match call.split_once("->") {
@@ -285,7 +309,7 @@ pub fn run(args: &[String]) -> Result<String> {
             "{}.json",
             options.get("report-filename").unwrap_or("report")
         );
-        write_report(&model, &options, &path)?;
+        write_report(&model, &options, &elf, &path)?;
         if mode == Mode::Fixed {
             output = format!("Wrote {path}\n");
         }
@@ -321,7 +345,7 @@ pub fn run(args: &[String]) -> Result<String> {
     Ok(String::new())
 }
 
-fn write_report(collector: &Collector, options: &Options, path: &str) -> Result<()> {
+fn write_report(collector: &Collector, options: &Options, elf: &Path, path: &str) -> Result<()> {
     // Reports with different tags share one file.
     let mut root = match std::fs::read(path) {
         Ok(bytes) => match json::parse(&bytes).map_err(|e| Error(format!("{path}: {e}")))? {
@@ -338,10 +362,18 @@ fn write_report(collector: &Collector, options: &Options, path: &str) -> Result<
         body.push(("tool".to_owned(), tool.into()));
     }
     let requests = options.all("report-max-static-stack-usage");
-    if !requests.is_empty() {
-        let (report, warnings) = export::stack_report(collector, &requests)?;
+    let tasks = if options.flag("report-tasks") {
+        let Some(elf) = elf.to_str() else {
+            return err("--report-tasks needs a path that is valid Unicode");
+        };
+        tasks::find(&Elf::read(elf)?, &[])?.found
+    } else {
+        Vec::new()
+    };
+    if !requests.is_empty() || !tasks.is_empty() {
+        let (report, warnings) = export::stack_report(collector, &requests, &tasks)?;
         for warning in warnings {
-            eprintln!("WARNING: {warning}");
+            eprintln!("WARNING: {}", clean(&warning));
         }
         body.push(("stack_report".to_owned(), report));
     }

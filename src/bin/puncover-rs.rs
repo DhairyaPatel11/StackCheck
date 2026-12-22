@@ -12,7 +12,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("puncover-rs: {error}");
+            let text = stackcheck::render::clean_lines(&error.to_string());
+            eprintln!("puncover-rs: {text}");
             ExitCode::from(2)
         }
     }

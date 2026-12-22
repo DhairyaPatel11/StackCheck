@@ -57,6 +57,52 @@ and the three example cases failed in the same way. No Linux machine was used.
 This is one application and one compiler. It does not show how often a real
 budget is affected.
 
+## Tasks
+
+`stackcheck tasks` follows constants through the machine code to each call that
+creates a task. Where paths meet with different values, the value is unknown.
+Functions that pass on their own arguments are followed to their callers.
+
+| Firmware | Tasks | Read | Not readable |
+|---|---:|---:|---:|
+| Nordic Zephyr LTE modem | 6 | 6 | 0 |
+| FreeRTOS V11.1.0, `-O2` and `-O0` | 4 each | 4 each | 0 |
+
+The six Nordic stack sizes equal the `CONFIG_..._STACK_SIZE` values stored in that
+file. One of them passes through two other functions first.
+
+`examples/task-stacks/tricky.c` creates tasks in `switch` statements, loops and nested
+functions, some with sizes that vary. In 16 builds (Cortex-M0, M4, M4F and M33 at
+`-O0`, `-Os`, `-O2` and `-O3`) no size was wrong, and every varying one was reported
+as not readable. At `-O2` and `-O3` all 12 fixed tasks were found. At `-O0`, tasks
+created through a helper function are not readable, because arguments go through
+memory.
+
+What an interrupt saves on the stack of a task, at most:
+
+| | Without floating point | With |
+|---|---:|---:|
+| Pushed by the processor, with alignment | 36 B | 108 B |
+| Pushed by FreeRTOS at a task switch | 44 B | 108 B |
+| Pushed by Zephyr | 0 B | 0 B |
+| Lost to alignment or a guard word | 8 B | 8 B |
+
+The FreeRTOS numbers cover the kernel's CM0, CM3, CM4F, CM7 and CM33 ports, read from
+their source. Some ports save a little less. Armv8.1-M adds 16 B for signing keys.
+A task counts as using floating point if it can reach such an instruction, or if
+it calls through a pointer and other code uses floating point.
+
+Not tested: a real board or simulator, Zephyr's `K_THREAD_DEFINE` table in real
+firmware (only a synthetic one), and CMSIS-RTOS from a vendor's project.
+
+**Related tools.** A search on 22 December 2026 found tools that need the user to
+name tasks or budgets, or that belong to one project, such as Chromium's
+[stack analyzer](https://www.chromium.org/chromium-os/ec-development/stack-size-analyzer/)
+for its embedded controller. NuttX has a
+[script](https://nuttx.apache.org/docs/latest/debugging/stackusage.html) for call
+depth. None found reads FreeRTOS and Zephyr task stacks from any ELF file. That is
+not proof that none exists; commercial tools were not tested.
+
 ## Saved arguments
 
 GCC's `.su` size leaves out the argument registers that a function saves: those

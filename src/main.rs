@@ -20,7 +20,8 @@ fn main() -> ExitCode {
             ExitCode::from(outcome.code)
         }
         Err(error) => {
-            eprintln!("stackcheck: {error}");
+            let text = stackcheck::render::clean_lines(&error.to_string());
+            eprintln!("stackcheck: {text}");
             ExitCode::from(2)
         }
     }

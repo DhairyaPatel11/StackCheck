@@ -5,13 +5,19 @@ use super::estimate::ESTIMATED;
 use super::stack::Gaps;
 use super::Mode;
 use crate::json::{object, Value};
+use crate::tasks::Task;
 use crate::verify::Target;
 use crate::Result;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Report for the requested functions, and warnings to show the user.
-pub fn stack_report(collector: &Collector, requests: &[String]) -> Result<(Value, Vec<String>)> {
+/// The entry functions of `tasks` are added.
+pub fn stack_report(
+    collector: &Collector,
+    requests: &[String],
+    tasks: &[Task],
+) -> Result<(Value, Vec<String>)> {
     let targets = requests
         .iter()
         .map(|text| Target::parse(text))
@@ -21,13 +27,31 @@ pub fn stack_report(collector: &Collector, requests: &[String]) -> Result<(Value
     }
     let mut entries: Vec<(String, Value)> = Vec::new();
     let mut warnings = Vec::new();
-    for target in &targets {
+    let wanted = targets
+        .iter()
+        .map(|t| (t, collector.find_functions(&t.label())));
+    let known: Vec<(Target, Vec<usize>)> = tasks
+        .iter()
+        .map(|task| {
+            let target = Target {
+                name: task.entry.clone(),
+                file: task.file.clone(),
+                budget: None,
+            };
+            let id = collector.at_address(u64::from(task.address));
+            (target, id.into_iter().collect())
+        })
+        .collect();
+    for (target, found) in wanted.chain(known.iter().map(|(t, ids)| (t, ids.clone()))) {
         let label = target.label();
+        let task = known.iter().any(|(t, _)| std::ptr::eq(t, target));
         if entries.iter().any(|(name, _)| *name == label) {
-            warnings.push(format!("{label} was requested twice; using the first"));
+            // Several tasks may run the same function.
+            if !task {
+                warnings.push(format!("{label} was requested twice; using the first"));
+            }
             continue;
         }
-        let found = collector.find_functions(&label);
         // With several candidates, the largest is the only safe number.
         let Some(worst) = found
             .iter()

@@ -5,11 +5,15 @@ use super::html::{Pages, Sort};
 use crate::Result;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
+const MAX_CONNECTIONS: usize = 64;
+/// For one whole request, however slowly it arrives.
+const MAX_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
@@ -130,16 +134,35 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
     Response::error(404, "Not found")
 }
 
+/// Whether a `Host` header names this computer by address, or as localhost.
+///
+/// A web page can point its own domain at 127.0.0.1 and then read answers from
+/// a local server. Such a request carries the domain, so it is refused.
+pub fn is_local_host(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok()
+}
+
 /// Reads one request: method, target and body.
-fn read(stream: &mut TcpStream) -> std::io::Result<std::result::Result<[String; 3], u16>> {
+fn read(
+    stream: &mut TcpStream,
+    any_host: bool,
+) -> std::io::Result<std::result::Result<[String; 3], u16>> {
     let mut data = Vec::new();
     let mut chunk = [0; 4096];
+    let began = Instant::now();
+    let mut searched = 0usize;
     let end = loop {
-        if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-            break at + 4;
+        let end = data[searched..].windows(4).position(|w| w == b"\r\n\r\n");
+        if let Some(at) = end {
+            break searched + at + 4;
         }
+        searched = data.len().saturating_sub(3);
         let count = stream.read(&mut chunk)?;
-        if count == 0 || data.len() + count > MAX_HEAD {
+        if count == 0 || data.len() + count > MAX_HEAD || began.elapsed() > MAX_WAIT {
             return Ok(Err(400));
         }
         data.extend(&chunk[..count]);
@@ -149,11 +172,17 @@ fn read(stream: &mut TcpStream) -> std::io::Result<std::result::Result<[String; 
     let (Some(method), Some(target)) = (first.next(), first.next()) else {
         return Ok(Err(400));
     };
-    let length = head
-        .lines()
-        .filter_map(|l| l.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-        .map_or(Ok(0), |(_, value)| value.trim().parse::<usize>());
+    let header = |wanted: &str| {
+        head.lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.trim())
+    };
+    if !any_host && !header("host").is_some_and(is_local_host) {
+        return Ok(Err(403));
+    }
+    let length = header("content-length").map_or(Ok(0), str::parse::<usize>);
     let Ok(length) = length else {
         return Ok(Err(400));
     };
@@ -163,7 +192,7 @@ fn read(stream: &mut TcpStream) -> std::io::Result<std::result::Result<[String; 
     let mut body = data.split_off(end);
     while body.len() < length {
         let count = stream.read(&mut chunk)?;
-        if count == 0 {
+        if count == 0 || began.elapsed() > MAX_WAIT {
             return Ok(Err(400));
         }
         body.extend(&chunk[..count]);
@@ -189,7 +218,7 @@ fn write(stream: &mut TcpStream, response: &Response, head_only: bool) -> std::i
         stream,
         "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{location}\
          Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'\r\n\
-         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+         X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
         response.status,
         response.kind,
         response.body.len()
@@ -200,6 +229,15 @@ fn write(stream: &mut TcpStream, response: &Response, head_only: bool) -> std::i
     stream.flush()
 }
 
+/// Gives a connection's place back, also after a panic.
+struct Place<'a>(&'a AtomicUsize);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Serves pages until the program is stopped. `current` returns the model to
 /// show, rebuilt when the firmware changed.
 pub fn serve(
@@ -207,15 +245,26 @@ pub fn serve(
     current: impl FnMut() -> Result<Arc<Collector>> + Send,
 ) -> std::io::Result<()> {
     let current = Mutex::new(current);
+    // Behind another address, the user chose who can reach the pages.
+    let any_host = !listener.local_addr()?.ip().is_loopback();
+    let open = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for stream in listener.incoming() {
-            let mut stream = stream?;
-            let current = &current;
+            // One failed connection must not stop the server.
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                open.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
+            let (current, open) = (&current, &open);
             scope.spawn(move || {
+                let _place = Place(open);
                 // Browsers open spare connections; do not wait for them forever.
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-                let Ok(request) = read(&mut stream) else {
+                let Ok(request) = read(&mut stream, any_host) else {
                     return;
                 };
                 let (response, head) = match request {
@@ -229,6 +278,10 @@ pub fn serve(
                         };
                         (response, method == "HEAD")
                     }
+                    Err(403) => (
+                        Response::error(403, "Open this page as localhost or 127.0.0.1"),
+                        false,
+                    ),
                     Err(status) => (Response::error(status, "Bad request"), false),
                 };
                 let _ = write(&mut stream, &response, head);

@@ -5,7 +5,7 @@ use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
-use crate::{compare, digest, err, verify, Error, Result};
+use crate::{compare, digest, err, tasks, verify, Error, Result};
 
 const HELP: &str = "\
 StackCheck - can you trust this stack report?
@@ -28,6 +28,14 @@ USAGE
       --stamp FILE             fail if either file changed since `stamp`
       --tag TAG                report tag, if there are several
 
+  stackcheck tasks FIRMWARE.elf [REPORT.json] [options]
+      Find every FreeRTOS and Zephyr task in the firmware, with the stack it
+      was given, and check that the stack is large enough. Create the report
+      with puncover-rs --report-tasks. Without a report, only lists the tasks.
+      --su-dir, --strict, --stamp, --tag   as for verify
+      --skip FUNCTION          leave out tasks that FUNCTION creates;
+                               repeatable
+
   stackcheck compare OLD.json NEW.json [options]
       Show stack changes between two builds.
       --elf FIRMWARE.elf       also verify NEW against its firmware
@@ -39,7 +47,7 @@ USAGE
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (verify and compare)
+OUTPUT (verify, tasks and compare)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -81,7 +89,7 @@ impl Args {
                 let Some(value) = inline.or_else(|| rest.next().cloned()) else {
                     return err(format!("{name} needs a value"));
                 };
-                if name != "--target" && parsed.option(name).is_some() {
+                if !["--target", "--skip"].contains(&name) && parsed.option(name).is_some() {
                     return err(format!("{name} was given twice"));
                 }
                 parsed.options.push((name.to_owned(), value));
@@ -89,7 +97,8 @@ impl Args {
                 parsed.positional.push(arg.clone());
             }
         }
-        if parsed.positional.len() != names.len() {
+        let needed = names.iter().filter(|n| !n.starts_with('[')).count();
+        if !(needed..=names.len()).contains(&parsed.positional.len()) {
             return err(format!(
                 "expected {}; see stackcheck --help",
                 names.join(" ")
@@ -141,6 +150,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
             ok(render::inspection(&elf, args.option("--json").is_some()))
         }
         "verify" => run_verify(rest),
+        "tasks" => run_tasks(rest),
         "compare" => run_compare(rest),
         "stamp" => {
             let names = ["FIRMWARE.elf", "REPORT.json"];
@@ -203,6 +213,44 @@ fn run_verify(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::findings(&findings, &notes, format),
         code: u8::from(!passed),
+    })
+}
+
+fn run_tasks(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["FIRMWARE.elf", "[REPORT.json]"],
+        &["--skip", "--tag", "--su-dir", "--stamp", "--format"],
+        &["--json", "--strict"],
+    )?;
+    let format = args.format()?;
+    let elf_path = &args.positional[0];
+    let report_path = args.positional.get(1);
+    if report_path.is_none() {
+        for name in ["--tag", "--su-dir", "--stamp", "--strict"] {
+            if args.option(name).is_some() {
+                return err(format!("{name} needs a report"));
+            }
+        }
+    }
+    let skipped = args.options.iter().filter(|(name, _)| name == "--skip");
+    let skipped: Vec<String> = skipped.map(|(_, value)| value.clone()).collect();
+    let elf = Elf::read(elf_path)?;
+    let found = tasks::find(&elf, &skipped)?;
+    let report = report_path
+        .map(|path| Report::read(path, args.option("--tag")))
+        .transpose()?;
+    let usage = args.usage()?;
+    let notes = match (args.option("--stamp"), report_path) {
+        (Some(stamp), Some(report)) => digest::check_stamp(stamp, elf_path, report)?,
+        _ => Vec::new(),
+    };
+    let strict = args.option("--strict").is_some();
+    let rows = tasks::check(&elf, &found, report.as_ref(), usage.as_ref(), strict)?;
+    let passed = notes.is_empty() && rows.iter().all(|r| r.status() == Status::Ok);
+    Ok(Outcome {
+        stdout: render::tasks(&rows, &notes, report.is_some(), format),
+        code: u8::from(!passed && report.is_some()),
     })
 }
 

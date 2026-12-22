@@ -11,7 +11,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -20,7 +22,9 @@ jobs:
   real-toolchain:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
       - run: pipx install puncover==0.8.0
       - run: cargo test --locked --test external -- --ignored
@@ -28,7 +32,9 @@ jobs:
   action:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: ./
         with:
           elf: examples/build/name-collision/normal.elf
@@ -36,3 +42,14 @@ jobs:
           su-dir: examples/build/name-collision
           targets: |
             sensor_task
+      - name: The tasks input must find the task with the small stack
+        id: tasks
+        continue-on-error: true
+        uses: ./
+        with:
+          elf: examples/build/task-stacks/firmware.elf
+          report: examples/build/task-stacks/firmware.json
+          su-dir: examples/build/task-stacks
+          tasks: true
+      - if: steps.tasks.outcome != 'failure'
+        run: exit 1

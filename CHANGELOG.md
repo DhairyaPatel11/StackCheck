@@ -2,6 +2,13 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck tasks` finds every FreeRTOS and Zephyr task in the firmware and checks
+  its stack, including what an interrupt saves there. `puncover-rs --report-tasks`
+  makes the report for it.
+- Security: puncover-rs answers only requests for this computer, limits connections,
+  and refuses a found `puncover_config.yaml` that sets `gcc-tools-base` or `host`.
+  Crafted names can no longer add GitHub commands or terminal codes, and a small
+  crafted ELF can no longer use up the memory.
 - `puncover-rs`: a Rust port of Puncover 0.8.0 with web pages and reports.
   `--compat` matches the original; the default fixes its known mistakes.
 - puncover-rs works out stack sizes of library functions such as `memcpy` from

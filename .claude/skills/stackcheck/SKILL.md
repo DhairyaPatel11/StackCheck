@@ -14,6 +14,9 @@ Check the firmware named in: $ARGUMENTS
    For a name shared by several files, use `--target file.c:name`.
    If there is no report yet, make one with `puncover-rs ELF --build-dir DIR
    --generate-report --non-interactive --report-max-static-stack-usage NAME`.
+   For RTOS firmware, also make the report with `--report-tasks` and run
+   `stackcheck tasks ELF REPORT --su-dir DIR`. It finds the tasks itself. Never
+   suggest `--skip` before the user has checked that task.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. The README lists every result.

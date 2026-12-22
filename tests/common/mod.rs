@@ -114,3 +114,33 @@ pub fn report(entries: &[(&str, Option<u64>, &[Frame])]) -> String {
         entries.join(",")
     )
 }
+
+/// Adds build attributes that name a processor: `Tag_CPU_arch` and the profile.
+pub fn with_processor(mut elf: Vec<u8>, architecture: u8, profile: u8) -> Vec<u8> {
+    let word = |elf: &[u8], at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let headers = word(&elf, 32) as usize;
+    let table = elf[headers..headers + 160].to_vec();
+    // CPU name (a string), architecture, profile
+    let tags = [5, b'x', 0, 6, architecture, 7, profile];
+    let mut data = b"A".to_vec();
+    data.extend((4 + 6 + 5 + tags.len() as u32).to_le_bytes());
+    data.extend(b"aeabi\0");
+    data.push(1);
+    data.extend((5 + tags.len() as u32).to_le_bytes());
+    data.extend(tags);
+    let at = elf.len() as u32;
+    elf.extend(&data);
+    let new_headers = elf.len() as u32;
+    elf.extend(table);
+    for field in [0, 0x7000_0003, 0, 0, at, data.len() as u32, 0, 0, 1, 0u32] {
+        elf.extend(field.to_le_bytes());
+    }
+    elf[32..36].copy_from_slice(&new_headers.to_le_bytes());
+    elf[48] = 5;
+    elf
+}
+
+/// Bytes of 16-bit instructions.
+pub fn halves(code: &[u16]) -> Vec<u8> {
+    code.iter().flat_map(|h| h.to_le_bytes()).collect()
+}

@@ -7,6 +7,7 @@
 pub mod calls;
 pub mod cli;
 pub mod compare;
+mod constants;
 pub mod digest;
 pub mod elf;
 pub mod graph;
@@ -16,6 +17,7 @@ pub mod puncover;
 pub mod render;
 pub mod report;
 pub mod su;
+pub mod tasks;
 pub mod verify;
 
 /// Invalid or unsupported input. The CLI turns this into exit code 2.

@@ -6,13 +6,45 @@
 ARM firmware needs. StackCheck compares that report with the compiled firmware
 and fails when a number is ambiguous, incomplete, out of date or over budget.
 
+It also finds every FreeRTOS and Zephyr task inside the firmware and checks that
+each one's stack is large enough. You do not have to list tasks or budgets.
+
 It is one offline program with no dependencies. No board is needed.
 
 This project also contains **puncover-rs**, Puncover itself in Rust: the same
 pages and reports, with the mistakes below fixed.
 See [docs/PUNCOVER-RS.md](docs/PUNCOVER-RS.md).
 
-## The problem
+## Check every task
+
+```text
+puncover-rs firmware.elf --build-dir build --generate-report --report-tasks --non-interactive
+stackcheck tasks firmware.elf report.json --su-dir build
+```
+
+The included example has a task with 200 B of data on a 256 B stack:
+
+```text
+[STACK_TOO_SMALL] logger_task
+  Stack 256 B, created by Reset_Handler
+  Needs 288 B: 200 B for calls, 88 B for being interrupted
+  The stack is 32 B too small.
+```
+
+The report alone says 200 B, which seems to fit. But when a task is interrupted, its
+registers are saved on the same stack, and a report of function calls does not
+include that. Tasks that use floating point need far more: 224 B instead of 88 B.
+
+The stack sizes come from the machine code that creates the tasks:
+`xTaskCreate`, `xTaskCreateStatic`, `osThreadNew`, `k_thread_create` and
+`K_THREAD_DEFINE`, also when your own function calls them. If a value is only known
+while the program runs, you get `UNRESOLVED_TASK`, never a guess. Check that task by
+hand, then leave it out with `--skip FUNCTION`.
+
+`stackcheck tasks firmware.elf` without a report just lists the tasks.
+[How it works and what was tested](docs/FINDINGS.md#tasks).
+
+## Reports you cannot trust
 
 Two C files may each have their own `static process()`. Puncover's stack report
 is keyed by function name, so one silently replaces the other. The same source,
@@ -51,6 +83,7 @@ The example builds are included, so no compiler is needed.
 stackcheck inspect examples/build/name-collision/normal.elf
 stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target sensor_task
 stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target process
+stackcheck tasks examples/build/task-stacks/firmware.elf examples/build/task-stacks/firmware.json --su-dir examples/build/task-stacks
 stackcheck compare examples/build/name-collision/normal.json examples/build/name-collision/reversed.json --elf examples/build/name-collision/reversed.elf
 ```
 
@@ -113,6 +146,8 @@ always fails the check, even when the reported path does not go through it.
 | `AMBIGUOUS_FRAME` | Same-named source files have conflicting sizes | `--su-dir` |
 | `UNDERREPORTED` | The machine code reaches deeper than the report | `--su-dir` |
 | `UNBOUNDED` | Function-pointer calls, recursion or ARM-mode code below the target | `--strict` |
+| `STACK_TOO_SMALL` | A task needs more than its stack | `tasks` |
+| `UNRESOLVED_TASK` | A task's entry or stack size could not be read | `tasks` |
 | `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |
 
 `compare` adds `GREW` (more than `--max-growth`) and `REMOVED`.
@@ -131,7 +166,10 @@ Use `--json` in scripts, `--format markdown` for summaries.
     targets: |
       sensor_task
       telemetry_task:::512
+    tasks: true
 ```
+
+`tasks: true` also checks every task; make the report with `--report-tasks`.
 
 Failures appear as annotations and in the job summary.
 
@@ -142,11 +180,15 @@ Puncover, then verify with `--stamp report.stamp`.
 ## What a pass does not mean
 
 A pass is not a safe stack size. Function pointers, interrupts, recursion and
-assembly can all use more stack than any of these files show.
+assembly can all use more stack than any of these files show. `tasks` counts what
+an interrupt saves on the task's stack, but not the separate stack that Cortex-M
+interrupt handlers run on. Tasks created from inlined or renamed kernel
+functions are not found, so compare the list with your source once.
 
 Supported: linked, unstripped, 32-bit little-endian ARM ELF files and C code.
 Call decoding covers Thumb code, which is all Cortex-M runs. C++ functions
-are reported as `UNVERIFIED_NAME`.
+are reported as `UNVERIFIED_NAME` unless the report comes from puncover-rs.
+`tasks` needs Cortex-M firmware.
 
 ## Development
 
@@ -170,4 +212,7 @@ firmware. It needs ARM GCC, Puncover 0.8.0 and internet access; see
 [examples/generate.rs](examples/generate.rs) for the two settings. The third
 rebuilds the included examples.
 
-MIT licensed.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+MIT licensed. puncover-rs is based on Puncover by Heiko Behrens; see
+[THIRD-PARTY.md](THIRD-PARTY.md).

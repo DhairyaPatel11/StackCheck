@@ -1,0 +1,332 @@
+{
+  "no_tag": {
+    "timestamp": "2026-12-22T12:33:02+00:00",
+    "tool": "puncover-rs 0.1.0",
+    "stack_report": {
+      "control_task": {
+        "max_static_stack_size": 0,
+        "call_stack": [
+          {
+            "function": "control_task",
+            "name": "control_task",
+            "stack_size": 0,
+            "address": 134217824,
+            "file": "C_stackcheck/main.c"
+          }
+        ],
+        "address": 134217824,
+        "file": "C_stackcheck/main.c",
+        "gaps": {
+          "unknown_stack": [],
+          "indirect_calls": [],
+          "dynamic_stack": [],
+          "recursion": [],
+          "estimated_stack": [],
+          "corrected_stack": []
+        }
+      },
+      "filter_task": {
+        "max_static_stack_size": 0,
+        "call_stack": [
+          {
+            "function": "filter_task",
+            "name": "filter_task",
+            "stack_size": 0,
+            "address": 134217784,
+            "file": "C_stackcheck/main.c"
+          }
+        ],
+        "address": 134217784,
+        "file": "C_stackcheck/main.c",
+        "gaps": {
+          "unknown_stack": [],
+          "indirect_calls": [],
+          "dynamic_stack": [],
+          "recursion": [],
+          "estimated_stack": [],
+          "corrected_stack": []
+        }
+      },
+      "logger_task": {
+        "max_static_stack_size": 200,
+        "call_stack": [
+          {
+            "function": "logger_task",
+            "name": "logger_task",
+            "stack_size": 200,
+            "address": 134217728,
+            "file": "C_stackcheck/main.c"
+          }
+        ],
+        "address": 134217728,
+        "file": "C_stackcheck/main.c",
+        "gaps": {
+          "unknown_stack": [],
+          "indirect_calls": [],
+          "dynamic_stack": [],
+          "recursion": [],
+          "estimated_stack": [],
+          "corrected_stack": []
+        }
+      }
+    },
+    "functions": [
+      {
+        "name": "logger_task",
+        "file": "/C_stackcheck/main.c",
+        "address": 134217728,
+        "size": 56,
+        "line": 9,
+        "callees": [],
+        "called_from_other_file": false,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 200,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "logger_task():",
+          " 8000000:\u0009480b      \u0009ldr\u0009r0, [pc, #44]\u0009; (8000030 <logger_task+0x30>)",
+          " 8000002:\u00094d0c      \u0009ldr\u0009r5, [pc, #48]\u0009; (8000034 <logger_task+0x34>)",
+          " 8000004:\u0009b0b2      \u0009sub\u0009sp, #200\u0009; 0xc8",
+          " 8000006:\u0009f04f 0cc8 \u0009mov.w\u0009ip, #200\u0009; 0xc8",
+          " 800000a:\u00097803      \u0009ldrb\u0009r3, [r0, #0]",
+          " 800000c:\u00097802      \u0009ldrb\u0009r2, [r0, #0]",
+          " 800000e:\u0009b2db      \u0009uxtb\u0009r3, r3",
+          " 8000010:\u0009fba5 4103 \u0009umull\u0009r4, r1, r5, r3",
+          " 8000014:\u00090989      \u0009lsrs\u0009r1, r1, #6",
+          " 8000016:\u0009fb0c 3311 \u0009mls\u0009r3, ip, r1, r3",
+          " 800001a:\u0009a932      \u0009add\u0009r1, sp, #200\u0009; 0xc8",
+          " 800001c:\u0009fa51 f383 \u0009uxtab\u0009r3, r1, r3",
+          " 8000020:\u0009b2d2      \u0009uxtb\u0009r2, r2",
+          " 8000022:\u0009f803 2cc8 \u0009strb.w\u0009r2, [r3, #-200]",
+          " 8000026:\u0009f89d 3000 \u0009ldrb.w\u0009r3, [sp]",
+          " 800002a:\u0009b2db      \u0009uxtb\u0009r3, r3",
+          " 800002c:\u00097003      \u0009strb\u0009r3, [r0, #0]",
+          " 800002e:\u0009e7ec      \u0009b.n\u0009800000a <logger_task+0xa>",
+          " 8000030:\u000908001134 \u0009.word\u00090x08001134",
+          " 8000034:\u000951eb851f \u0009.word\u00090x51eb851f"
+        ]
+      },
+      {
+        "name": "filter_task",
+        "file": "/C_stackcheck/main.c",
+        "address": 134217784,
+        "size": 40,
+        "line": 19,
+        "callees": [],
+        "called_from_other_file": false,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 0,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "filter_task():",
+          " 8000038:\u00094b06      \u0009ldr\u0009r3, [pc, #24]\u0009; (8000054 <filter_task+0x1c>)",
+          " 800003a:\u0009ed9f 6a07 \u0009vldr\u0009s12, [pc, #28]\u0009; 8000058 <filter_task+0x20>",
+          " 800003e:\u0009eddf 6a07 \u0009vldr\u0009s13, [pc, #28]\u0009; 800005c <filter_task+0x24>",
+          " 8000042:\u0009ed93 7a01 \u0009vldr\u0009s14, [r3, #4]",
+          " 8000046:\u0009eef0 7a66 \u0009vmov.f32\u0009s15, s13",
+          " 800004a:\u0009eee7 7a06 \u0009vfma.f32\u0009s15, s14, s12",
+          " 800004e:\u0009edc3 7a01 \u0009vstr\u0009s15, [r3, #4]",
+          " 8000052:\u0009e7f6      \u0009b.n\u00098000042 <filter_task+0xa>",
+          " 8000054:\u000908001134 \u0009.word\u00090x08001134",
+          " 8000058:\u00093f666666 \u0009.word\u00090x3f666666",
+          " 800005c:\u00093dcccccd \u0009.word\u00090x3dcccccd"
+        ]
+      },
+      {
+        "name": "control_task",
+        "file": "/C_stackcheck/main.c",
+        "address": 134217824,
+        "size": 16,
+        "line": 25,
+        "callees": [],
+        "called_from_other_file": false,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 0,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "control_task():",
+          " 8000060:\u00094a02      \u0009ldr\u0009r2, [pc, #8]\u0009; (800006c <control_task+0xc>)",
+          " 8000062:\u00097813      \u0009ldrb\u0009r3, [r2, #0]",
+          " 8000064:\u00093301      \u0009adds\u0009r3, #1",
+          " 8000066:\u0009b2db      \u0009uxtb\u0009r3, r3",
+          " 8000068:\u00097013      \u0009strb\u0009r3, [r2, #0]",
+          " 800006a:\u0009e7fa      \u0009b.n\u00098000062 <control_task+0x2>",
+          " 800006c:\u000908001134 \u0009.word\u00090x08001134"
+        ]
+      },
+      {
+        "name": "start.constprop.0",
+        "file": "/C_stackcheck/main.c",
+        "address": 134217840,
+        "size": 56,
+        "line": 32,
+        "callees": [
+          {
+            "from": 134217840,
+            "to": 134217952,
+            "dynamic": false
+          }
+        ],
+        "called_from_other_file": false,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 16,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "start():",
+          " 8000070:\u0009b510      \u0009push\u0009{r4, lr}",
+          " 8000072:\u00094c0a      \u0009ldr\u0009r4, [pc, #40]\u0009; (800009c <start.constprop.0+0x2c>)",
+          " 8000074:\u0009490a      \u0009ldr\u0009r1, [pc, #40]\u0009; (80000a0 <start.constprop.0+0x30>)",
+          " 8000076:\u0009f894 c000 \u0009ldrb.w\u0009ip, [r4]",
+          " 800007a:\u0009480a      \u0009ldr\u0009r0, [pc, #40]\u0009; (80000a4 <start.constprop.0+0x34>)",
+          " 800007c:\u00092201      \u0009movs\u0009r2, #1",
+          " 800007e:\u0009b082      \u0009sub\u0009sp, #8",
+          " 8000080:\u00092300      \u0009movs\u0009r3, #0",
+          " 8000082:\u00094494      \u0009add\u0009ip, r2",
+          " 8000084:\u0009e9cd 2300 \u0009strd\u0009r2, r3, [sp]",
+          " 8000088:\u0009fa5f fc8c \u0009uxtb.w\u0009ip, ip",
+          " 800008c:\u00092280      \u0009movs\u0009r2, #128\u0009; 0x80",
+          " 800008e:\u0009f884 c000 \u0009strb.w\u0009ip, [r4]",
+          " 8000092:\u0009f000 f825 \u0009bl\u000980000e0 <xTaskCreate>",
+          " 8000096:\u0009b002      \u0009add\u0009sp, #8",
+          " 8000098:\u0009bd10      \u0009pop\u0009{r4, pc}",
+          " 800009a:\u0009bf00      \u0009nop",
+          " 800009c:\u000908001134 \u0009.word\u00090x08001134",
+          " 80000a0:\u000908000100 \u0009.word\u00090x08000100",
+          " 80000a4:\u000908000039 \u0009.word\u00090x08000039"
+        ]
+      },
+      {
+        "name": "Reset_Handler",
+        "file": "/C_stackcheck/main.c",
+        "address": 134217896,
+        "size": 56,
+        "line": 44,
+        "callees": [
+          {
+            "from": 134217896,
+            "to": 134217952,
+            "dynamic": false
+          },
+          {
+            "from": 134217896,
+            "to": 134217840,
+            "dynamic": false
+          },
+          {
+            "from": 134217896,
+            "to": 134217968,
+            "dynamic": false
+          }
+        ],
+        "called_from_other_file": false,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 16,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "Reset_Handler():",
+          " 80000a8:\u0009b500      \u0009push\u0009{lr}",
+          " 80000aa:\u00092400      \u0009movs\u0009r4, #0",
+          " 80000ac:\u0009b083      \u0009sub\u0009sp, #12",
+          " 80000ae:\u00092001      \u0009movs\u0009r0, #1",
+          " 80000b0:\u00094907      \u0009ldr\u0009r1, [pc, #28]\u0009; (80000d0 <Reset_Handler+0x28>)",
+          " 80000b2:\u00092240      \u0009movs\u0009r2, #64\u0009; 0x40",
+          " 80000b4:\u0009e9cd 0400 \u0009strd\u0009r0, r4, [sp]",
+          " 80000b8:\u00094623      \u0009mov\u0009r3, r4",
+          " 80000ba:\u00094806      \u0009ldr\u0009r0, [pc, #24]\u0009; (80000d4 <Reset_Handler+0x2c>)",
+          " 80000bc:\u0009f000 f810 \u0009bl\u000980000e0 <xTaskCreate>",
+          " 80000c0:\u0009f7ff ffd6 \u0009bl\u00098000070 <start.constprop.0>",
+          " 80000c4:\u00094a04      \u0009ldr\u0009r2, [pc, #16]\u0009; (80000d8 <Reset_Handler+0x30>)",
+          " 80000c6:\u00094805      \u0009ldr\u0009r0, [pc, #20]\u0009; (80000dc <Reset_Handler+0x34>)",
+          " 80000c8:\u00094621      \u0009mov\u0009r1, r4",
+          " 80000ca:\u0009f000 f811 \u0009bl\u000980000f0 <osThreadNew>",
+          " 80000ce:\u0009e7fe      \u0009b.n\u000980000ce <Reset_Handler+0x26>",
+          " 80000d0:\u000908000108 \u0009.word\u00090x08000108",
+          " 80000d4:\u000908000001 \u0009.word\u00090x08000001",
+          " 80000d8:\u000908000118 \u0009.word\u00090x08000118",
+          " 80000dc:\u000908000061 \u0009.word\u00090x08000061"
+        ]
+      },
+      {
+        "name": "xTaskCreate",
+        "file": "/C_stackcheck/rtos.c",
+        "address": 134217952,
+        "size": 16,
+        "line": 6,
+        "callees": [],
+        "called_from_other_file": true,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 0,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "xTaskCreate():",
+          " 80000e0:\u00094b02      \u0009ldr\u0009r3, [pc, #8]\u0009; (80000ec <xTaskCreate+0xc>)",
+          " 80000e2:\u00096018      \u0009str\u0009r0, [r3, #0]",
+          " 80000e4:\u00092001      \u0009movs\u0009r0, #1",
+          " 80000e6:\u0009605a      \u0009str\u0009r2, [r3, #4]",
+          " 80000e8:\u00094770      \u0009bx\u0009lr",
+          " 80000ea:\u0009bf00      \u0009nop",
+          " 80000ec:\u00090800113c \u0009.word\u00090x0800113c"
+        ]
+      },
+      {
+        "name": "osThreadNew",
+        "file": "/C_stackcheck/rtos.c",
+        "address": 134217968,
+        "size": 16,
+        "line": 14,
+        "callees": [],
+        "called_from_other_file": true,
+        "calls_float_function": false,
+        "performs_indirect_call": false,
+        "stack_size": 0,
+        "stack_qualifiers": "static",
+        "disasm": [
+          "osThreadNew():",
+          " 80000f0:\u00094b02      \u0009ldr\u0009r3, [pc, #8]\u0009; (80000fc <osThreadNew+0xc>)",
+          " 80000f2:\u00096952      \u0009ldr\u0009r2, [r2, #20]",
+          " 80000f4:\u00096098      \u0009str\u0009r0, [r3, #8]",
+          " 80000f6:\u00092000      \u0009movs\u0009r0, #0",
+          " 80000f8:\u000960da      \u0009str\u0009r2, [r3, #12]",
+          " 80000fa:\u00094770      \u0009bx\u0009lr",
+          " 80000fc:\u00090800113c \u0009.word\u00090x0800113c"
+        ]
+      }
+    ],
+    "variables": [
+      {
+        "name": "control_attributes",
+        "file": "/C_stackcheck/main.c",
+        "address": 134218008,
+        "size": 28,
+        "line": 38
+      },
+      {
+        "name": "created",
+        "file": "/C_stackcheck/rtos.c",
+        "address": 134222140,
+        "size": 16,
+        "line": 4
+      },
+      {
+        "name": "level",
+        "file": "/C_stackcheck/main.c",
+        "address": 134222136,
+        "size": 4,
+        "line": 5
+      },
+      {
+        "name": "port",
+        "file": "/C_stackcheck/main.c",
+        "address": 134222132,
+        "size": 1,
+        "line": 4
+      }
+    ]
+  }
+}

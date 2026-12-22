@@ -79,7 +79,7 @@ fn same_names(mode: Mode, test: &str) -> Collector {
 
 fn report(collector: &Collector, requests: &[&str]) -> (Value, Vec<String>) {
     let requests: Vec<String> = requests.iter().map(|r| (*r).to_owned()).collect();
-    export::stack_report(collector, &requests).unwrap()
+    export::stack_report(collector, &requests, &[]).unwrap()
 }
 
 fn total(report: &Value, name: &str) -> u64 {
@@ -403,6 +403,17 @@ fn pages_link_to_the_right_function_and_escape_names() {
     assert_eq!(get("/static/../Cargo.toml").0, 404);
     assert_eq!(get("/path/%ff%zz%/").0, 404);
     assert_eq!(server::respond(&c, "DELETE", "/", "").status, 405);
+    for local in ["localhost:5000", "127.0.0.1", "[::1]:80", "LocalHost"] {
+        assert!(server::is_local_host(local), "{local}");
+    }
+    for other in [
+        "evil.example:5000",
+        "127.0.0.1.evil.example",
+        "localhost.evil",
+        "",
+    ] {
+        assert!(!server::is_local_host(other), "{other}");
+    }
     let redirect = server::respond(&c, "GET", "/symbol/main", "");
     assert_eq!(redirect.location.as_deref(), Some("/path/main.c/main/"));
 }

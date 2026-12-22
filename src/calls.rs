@@ -241,6 +241,22 @@ impl<'a> CallGraph<'a> {
         limits
     }
 
+    /// Every function called from `start`, and whether that is all of them.
+    pub fn reachable(&self, start: u32) -> (HashSet<u32>, bool) {
+        let mut closed = true;
+        let mut seen = HashSet::from([start]);
+        let mut queue = vec![start];
+        while let Some(address) = queue.pop() {
+            let Some(node) = self.nodes.get(&address) else {
+                closed = false;
+                continue;
+            };
+            closed &= !node.indirect && node.readable && node.unnamed.is_empty();
+            queue.extend(node.targets().filter(|to| seen.insert(*to)));
+        }
+        (seen, closed)
+    }
+
     /// Deepest known stack use from `start` downwards. Recursion is cut, not
     /// multiplied. Iterative, because call chains come from an untrusted file.
     pub fn depth(&self, start: u32) -> Option<Depth> {
@@ -322,7 +338,7 @@ fn entry_growth(elf: &Elf, function: &Function) -> u64 {
 }
 
 /// The constant of `sub.w` (encoded) or `subw` (plain 12 bits).
-fn wide_immediate(first: u16, second: u16) -> u64 {
+pub(crate) fn wide_immediate(first: u16, second: u16) -> u64 {
     let (first, second) = (u32::from(first), u32::from(second));
     let low = second & 0xff;
     let value = (first >> 10 & 1) << 11 | (second >> 12 & 7) << 8 | low;
@@ -339,7 +355,7 @@ fn wide_immediate(first: u16, second: u16) -> u64 {
 }
 
 /// Destination of `ldr.w pc, [pc, #n]`.
-fn long_jump(elf: &Elf, address: u32, first: u16, second: u16) -> Option<u32> {
+pub(crate) fn long_jump(elf: &Elf, address: u32, first: u16, second: u16) -> Option<u32> {
     let base = address.checked_add(4)? & !3;
     let offset = u32::from(second & 0xfff);
     let at = if first & 0x80 != 0 {

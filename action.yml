@@ -16,6 +16,9 @@ inputs:
   tag:
     description: Report tag, if there are several
     default: ""
+  tasks:
+    description: Set to true to also check the stack of every RTOS task
+    default: ""
   stamp:
     description: Stamp file written by "stackcheck stamp"
     default: ""
@@ -37,15 +40,23 @@ runs:
         SU_DIR: ${{ inputs.su-dir }}
         TAG: ${{ inputs.tag }}
         STAMP: ${{ inputs.stamp }}
+        TASKS: ${{ inputs.tasks }}
       run: |
         args=()
+        shared=()
         while IFS= read -r target; do
           target="${target%$'\r'}"
           if [ -n "$target" ]; then args+=(--target "$target"); fi
         done <<< "$TARGETS"
-        if [ -n "$SU_DIR" ]; then args+=(--su-dir "$SU_DIR"); fi
-        if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
-        if [ -n "$STAMP" ]; then args+=(--stamp "$STAMP"); fi
+        if [ -n "$SU_DIR" ]; then shared+=(--su-dir "$SU_DIR"); fi
+        if [ -n "$TAG" ]; then shared+=(--tag "$TAG"); fi
+        if [ -n "$STAMP" ]; then shared+=(--stamp "$STAMP"); fi
         tool="$RUNNER_TEMP/stackcheck/bin/stackcheck"
-        "$tool" verify "${args[@]}" --format markdown -- "$ELF" "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
-        "$tool" verify "${args[@]}" --format github -- "$ELF" "$REPORT"
+        result=0
+        check() {
+          "$tool" "$@" --format markdown -- "$ELF" "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
+          "$tool" "$@" --format github -- "$ELF" "$REPORT" || result=$?
+        }
+        check verify "${args[@]}" "${shared[@]}"
+        if [ "$TASKS" = true ]; then check tasks "${shared[@]}"; fi
+        exit "$result"

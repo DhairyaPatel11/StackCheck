@@ -7,6 +7,7 @@ use stackcheck::puncover::{
     tools::GccTools,
     Mode,
 };
+use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Status};
 use stackcheck::{digest::sha256, elf::Elf, report::Report, su::StackUsage};
 use std::path::{Path, PathBuf};
@@ -61,6 +62,79 @@ fn real_toolchain() {
     assert_eq!(dropped, expected, "Puncover reported {bytes} B");
 }
 
+/// Tasks of `examples/task-stacks/tricky.c`. The others there depend on values
+/// that only exist while the program runs.
+const TRICKY: [(&str, u64); 12] = [
+    ("plain", 100),
+    ("in_switch_a", 101),
+    ("in_switch_b", 102),
+    ("in_switch_c", 103),
+    ("in_switch_d", 104),
+    ("after_switch", 105),
+    ("large", 0x4321),
+    ("two_layers", 106),
+    ("in_loop", 109),
+    // The compiler knows the only entry of this table.
+    ("in_table", 77),
+    ("at_end", 110),
+    ("last", 111),
+];
+
+/// Every task must be found with the right stack, or reported as unreadable.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn tasks_are_right_or_reported() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/task-stacks");
+    let check = |index: usize, processor: &str, level: &str| {
+        let place = format!("{processor} {level}");
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("tasks{index}{level}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut gcc = Command::new(format!("{prefix}gcc"));
+        gcc.arg("-mthumb").args(processor.split(' ')).arg(level);
+        gcc.args(["-ffreestanding", "-nostdlib", "-Wl,-eReset_Handler"]);
+        gcc.args(["tricky.c", "rtos.c"].map(|f| source.join(f)));
+        // Cortex-M0 reads jump tables with a helper from this library.
+        gcc.args(processor.contains("m0").then_some("-lgcc"));
+        gcc.args(["-o", "tricky.elf"]).current_dir(&dir);
+        let output = gcc.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let elf = Elf::read(dir.join("tricky.elf").to_str().unwrap()).unwrap();
+        let tasks = find(&elf, &[]).unwrap();
+        for task in &tasks.found {
+            let known = TRICKY.iter().find(|(name, _)| *name == task.entry);
+            assert_eq!(
+                known.map(|k| k.1 * 4),
+                Some(task.stack),
+                "{place}: {task:?}"
+            );
+        }
+        // A size, an entry and attributes that are only known at run time
+        assert!(tasks.unresolved.len() >= 4, "{place}: {tasks:?}");
+        let found = tasks.found.len();
+        // GCC joins equal calls at -Os, and stores arguments at -O0.
+        let expected = match (level, processor) {
+            ("-O0", _) => 10,
+            ("-Os", "-mcpu=cortex-m0") => 1,
+            ("-Os", _) => 9,
+            _ => TRICKY.len(),
+        };
+        assert!(found >= expected, "{place}: {found} {:?}", tasks.unresolved);
+    };
+    let processors = [
+        "-mcpu=cortex-m0",
+        "-mcpu=cortex-m4",
+        "-mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16",
+        "-mcpu=cortex-m33",
+    ];
+    std::thread::scope(|scope| {
+        for (index, processor) in processors.into_iter().enumerate() {
+            let check = &check;
+            scope.spawn(move || ["-O0", "-Os", "-O2", "-O3"].map(|l| check(index, processor, l)));
+        }
+    });
+}
+
 /// Pinned public firmware: (URL, SHA-256, symbols, names, ambiguous names).
 const CORPUS: [(&str, &str, usize, usize, usize); 3] = [
     (
@@ -110,6 +184,23 @@ fn public_firmware() {
                     elf.ambiguous_names().len(),
                 );
                 assert_eq!(found, (symbols, names, ambiguous), "{url}");
+                if symbols < 100 {
+                    assert!(find(&elf, &[]).is_err(), "{url} has no RTOS");
+                    return;
+                }
+                let tasks = find(&elf, &[]).unwrap();
+                let sizes = tasks.found.iter().map(|t| (t.entry.as_str(), t.stack));
+                // The same numbers as the CONFIG_..._STACK_SIZE symbols
+                let expected = [
+                    ("bg_thread_main", 4096),
+                    ("gps_thread_fn", 1024),
+                    ("idle", 320),
+                    ("log_process_thread_func", 768),
+                    ("socket_thread_fn", 1024),
+                    ("z_work_q_main", 8192),
+                ];
+                assert_eq!(sizes.collect::<Vec<_>>(), expected);
+                assert_eq!(tasks.unresolved, []);
             });
         }
     });
