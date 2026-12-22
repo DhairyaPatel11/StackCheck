@@ -31,8 +31,6 @@ The cause is not known; the job log has the error.
 
 1. Report the three findings to Puncover with the example projects. A fix there
    helps more people than a separate tool.
-2. Count the up to 16 B that `.su` files leave out for functions with variable
-   arguments (docs/PUNCOVER-RS.md, "Library functions").
-3. Read global functions' source files from debug information.
-4. A Zephyr sample that runs puncover-rs and StackCheck from `west build`.
-5. RISC-V: test puncover-rs on real firmware, then add it to StackCheck.
+2. Read global functions' source files from debug information.
+3. A Zephyr sample that runs puncover-rs and StackCheck from `west build`.
+4. RISC-V: test puncover-rs on real firmware, then add it to StackCheck.

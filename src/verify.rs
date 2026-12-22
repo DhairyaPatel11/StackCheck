@@ -449,7 +449,7 @@ fn owner(
     named: &[&Function],
     usage: Option<&StackUsage>,
 ) -> Owner {
-    let (Some(usage), Some(size)) = (usage, entry.frames[entry.position].size) else {
+    let (Some(usage), Some(size)) = (usage, entry.frames[entry.position].compiler_size()) else {
         return Owner::Unclear;
     };
     let files: Vec<&str> = named.iter().filter_map(|f| f.source.as_deref()).collect();
@@ -509,7 +509,7 @@ fn settled(frame: &Frame, known: &[&Usage]) -> bool {
     let score = |u: &Usage| shared(&u.origin, file);
     let best = known.iter().map(|u| score(u)).max().unwrap_or(0);
     let mut nearest = known.iter().filter(|u| score(u) == best);
-    best > 1 && nearest.all(|u| Some(u.size) == frame.size)
+    best > 1 && nearest.all(|u| Some(u.size) == frame.compiler_size())
 }
 
 fn check_depth(
@@ -566,7 +566,9 @@ fn check_sources(entry: &Entry, usage: &StackUsage, add: &mut impl FnMut(Status,
     let mut seen = BTreeSet::new();
     for frame in entry.frames.iter().filter(|f| seen.insert(&f.name)) {
         let known: Vec<_> = usage.named(&frame.name).collect();
-        let Some(size) = frame.size else { continue };
+        let Some(size) = frame.compiler_size() else {
+            continue;
+        };
         if known.is_empty() {
             continue;
         }
@@ -608,7 +610,7 @@ fn described_file<'a>(entry: &'a Entry, usage: &'a StackUsage) -> Option<&'a str
     let frame = &entry.frames[entry.position];
     let mut matching = usage
         .named(&frame.name)
-        .filter(|u| Some(u.size) == frame.size);
+        .filter(|u| Some(u.size) == frame.compiler_size());
     let first = matching.next()?;
     matching.next().is_none().then_some(first.file.as_str())
 }

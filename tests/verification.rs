@@ -477,3 +477,57 @@ fn an_estimated_frame_is_mentioned_but_does_not_fail() {
     assert_eq!(finding.status(), Status::Ok);
     assert!(finding.notes[0].contains("no stack size for f"));
 }
+
+fn thumb(code: &[u16], size: u32) -> Elf {
+    let mut bytes: Vec<u8> = code.iter().flat_map(|h| h.to_le_bytes()).collect();
+    bytes.resize(64, 0);
+    Elf::parse(elf(&bytes, &[func("f", 0, size)])).unwrap()
+}
+
+#[test]
+fn saved_arguments_missing_from_su_files_are_found() {
+    let usage = su(&[("a.su", "a.c:1:1:f\t16\tstatic\n")]);
+    let text = report(&[("f", Some(16), &[("f", Some(16))])]);
+    let check = |code: &[u16]| {
+        let elf = thumb(code, 2 * code.len() as u32);
+        let finding = one(&elf, &text, "f", Some(&usage));
+        let message = finding.issues.first().map(|i| i.message.clone());
+        (finding.status(), message.unwrap_or_default())
+    };
+    let low = |code: &[u16], bytes: u64| {
+        let (status, message) = check(code);
+        assert_eq!(status, Status::Underreported);
+        assert!(
+            message.contains(&format!("at least {bytes} B")),
+            "{message}"
+        );
+    };
+    // push {r0-r3}; push {r7, lr}; sub sp, #8
+    low(&[0xb40f, 0xb580, 0xb082, 0x4770], 32);
+    // push {lr}; sub.w sp, sp, #4992
+    low(&[0xb500, 0xf5ad, 0x5d9c, 0x4770], 4996);
+    // stmdb sp!, {r4-r8, lr}; subw sp, sp, #1028
+    low(&[0xe92d, 0x41f0, 0xf2ad, 0x4d04, 0x4770], 1052);
+    // push {r7, lr}; sub sp, #8 is what the .su file says.
+    assert_eq!(check(&[0xb580, 0xb082, 0x4770]).0, Status::Ok);
+    // Only certain growth counts: after a pop, a branch or `it eq`, stop.
+    assert_eq!(check(&[0xb580, 0xbd80, 0xb084, 0xb084]).0, Status::Ok);
+    assert_eq!(check(&[0xb580, 0xd000, 0xb084, 0x4770]).0, Status::Ok);
+    assert_eq!(check(&[0xb580, 0xbf08, 0xb084, 0x4770]).0, Status::Ok);
+}
+
+#[test]
+fn a_corrected_frame_is_matched_by_its_su_size() {
+    let elf = thumb(&[0xb40f, 0xb580, 0xb082, 0x4770], 8);
+    let usage = su(&[("out/a.su", "a.c:1:1:f\t16\tstatic\n")]);
+    let plain = exact("f", &[("f", 0x0800_0000, "src/a.c", 32)]);
+    let with = |field: &str| plain.replace(r#""file""#, &format!(r#"{field}"file""#));
+    let status = |text: &str| one(&elf, text, "f", Some(&usage)).status();
+    assert_eq!(status(&with(r#""su_size":16,"#)), Status::Ok);
+    assert_eq!(status(&with(r#""su_size":12,"#)), Status::StaleReport);
+    assert_eq!(status(&plain), Status::StaleReport);
+    // It can only be lower than the size.
+    for bad in [r#""su_size":32,"#, r#""su_size":"x","#] {
+        assert!(Report::parse(with(bad).as_bytes(), None).is_err());
+    }
+}

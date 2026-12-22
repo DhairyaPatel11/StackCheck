@@ -18,6 +18,8 @@ pub struct Gaps {
     pub recursion: Vec<usize>,
     /// Worked out from machine code. These do not make the total too low.
     pub estimated: Vec<usize>,
+    /// The `.su` size was too low and has been corrected.
+    pub corrected: Vec<usize>,
 }
 
 /// How well a `.su` line fits a symbol; larger is better. A matching name
@@ -382,6 +384,7 @@ impl Collector {
             dynamic_stack: list(&all, &|s| s.stack_qualifiers == "dynamic"),
             recursion: list(&all, &|s| s.calls_itself || !s.cycle.is_empty()),
             estimated: list(&all, &|s| s.stack_qualifiers == ESTIMATED),
+            corrected: list(&all, &|s| s.su_size.is_some()),
         }
     }
 }

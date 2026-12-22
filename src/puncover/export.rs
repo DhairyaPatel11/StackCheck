@@ -128,6 +128,9 @@ fn entry(collector: &Collector, id: usize, limit: Option<u64>) -> Value {
                 if symbol.stack_qualifiers == ESTIMATED {
                     members.push(("estimated".into(), true.into()));
                 }
+                if let Some(size) = symbol.su_size {
+                    members.push(("su_size".into(), size.into()));
+                }
             }
             Value::Object(members)
         })
@@ -159,6 +162,7 @@ fn gaps_value(collector: &Collector, gaps: &Gaps) -> Value {
         ("dynamic_stack", names(&gaps.dynamic_stack)),
         ("recursion", names(&gaps.recursion)),
         ("estimated_stack", names(&gaps.estimated)),
+        ("corrected_stack", names(&gaps.corrected)),
     ])
 }
 

@@ -1,7 +1,12 @@
 //! Slower checks that need outside tools. Run them with
 //! `cargo test --test external -- --ignored`.
 
-use stackcheck::puncover::{collector::Collector, estimate::ESTIMATED, tools::GccTools, Mode};
+use stackcheck::puncover::{
+    collector::{Collector, Symbol},
+    estimate::ESTIMATED,
+    tools::GccTools,
+    Mode,
+};
 use stackcheck::verify::{verify, Status};
 use stackcheck::{digest::sha256, elf::Elf, report::Report, su::StackUsage};
 use std::path::{Path, PathBuf};
@@ -153,6 +158,11 @@ fn puncover_rs_on_the_examples() {
     assert!(found[0].1 > 200 && found[1].1 > 200, "{found:?}");
 }
 
+/// `work` for `work.constprop.0`
+fn original(symbol: &Symbol) -> &str {
+    symbol.name.split('.').next().unwrap()
+}
+
 /// Estimates of functions whose size GCC knows must never be lower.
 #[test]
 #[ignore = "needs ARM GCC"]
@@ -198,14 +208,27 @@ fn estimates_are_never_below_the_compiler() {
             let Some(found) = c.estimate(id).map(|e| e.size) else {
                 continue;
             };
+            let known = symbol.su_size.unwrap_or(known);
             let place = format!("{} {processor} {level}: {found} {known}", symbol.name);
             assert!(found >= known, "{place}");
-            // GCC does not count the arguments that these save.
+            // Only these save arguments, which GCC does not count.
             assert!(
-                found == known || symbol.name.starts_with("variadic"),
+                found == known || ["variadic", "split"].contains(&original(symbol)),
                 "{place}"
             );
             equal += usize::from(found == known);
+        }
+        for (function, saved) in [("variadic", 16), ("split", 8), ("small", 0), ("leaf", 0)] {
+            let copies = c.functions().into_iter().map(|id| &c.symbols[id]);
+            for symbol in copies.filter(|s| original(s) == function) {
+                let added = symbol
+                    .su_size
+                    .map_or(0, |su| symbol.stack_size.unwrap() - su);
+                // An optimised copy may have fewer arguments left to save.
+                let copy = symbol.name != function && added < saved;
+                let place = format!("{} {processor} {level}", symbol.name);
+                assert!(added == saved || copy, "{place}: {added}");
+            }
         }
         assert!(
             level == "-O0" || equal >= 14,

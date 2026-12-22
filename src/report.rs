@@ -16,6 +16,15 @@ pub struct Frame {
     pub file: Option<String>,
     /// The size is an upper limit that puncover-rs read from machine code.
     pub estimated: bool,
+    /// The compiler's size, where puncover-rs corrected it upwards.
+    pub su_size: Option<u64>,
+}
+
+impl Frame {
+    /// The size to look for in `.su` files.
+    pub fn compiler_size(&self) -> Option<u64> {
+        self.su_size.or(self.size)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,7 +152,13 @@ fn frame(value: &Value) -> Result<Frame> {
         Some(size) if size.as_u64().is_some() => size.as_u64(),
         _ => return err("a frame's stack_size must be a non-negative integer or \"???\""),
     };
+    let su_size = match value.get("su_size").map(Value::as_u64) {
+        None => None,
+        Some(Some(su)) if size.is_some_and(|size| su < size) => Some(su),
+        Some(_) => return err("a frame's su_size must be a number below its stack_size"),
+    };
     Ok(Frame {
+        su_size,
         function: text("function")?,
         name: text("name")?,
         size,

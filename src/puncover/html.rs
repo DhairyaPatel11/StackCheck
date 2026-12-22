@@ -695,6 +695,11 @@ impl Pages<'_> {
                 high,
                 "No size from the compiler; upper limit worked out from the machine code",
             ),
+            (
+                &gaps.corrected,
+                high,
+                "The compiler's size leaves out saved arguments; they are added here",
+            ),
         ] {
             if !ids.is_empty() {
                 let links: Vec<String> = ids

@@ -662,3 +662,33 @@ fn estimates_fill_gaps_and_say_so() {
     let page = page("/path/a.c/top/");
     assert!(page.contains("alert-info") && !page.contains("alert-warning"));
 }
+
+#[test]
+fn saved_arguments_are_added_to_the_compiler_size() {
+    // `mov sp, r7` hides the full path, as in unoptimised code.
+    let size = |lines: &[(&str, &str)]| {
+        let mut text = "00000100 <f>:\n".to_owned();
+        for (index, (name, operands)) in lines.iter().enumerate() {
+            text += &format!(
+                " {:x}:\tbf00      \t{name}\t{operands}\n",
+                0x100 + 2 * index
+            );
+        }
+        let mut c = build(Mode::Fixed, &text, "");
+        c.symbols[0].stack_size = Some(16);
+        c.count_saved_arguments();
+        (c.symbols[0].stack_size.unwrap(), c.symbols[0].su_size)
+    };
+    let (push, lost, end) = (("push", "{r7, lr}"), ("mov", "sp, r7"), ("bx", "lr"));
+    let all = ("push", "{r0, r1, r2, r3}");
+    assert_eq!(size(&[all, push, lost, end]), (32, Some(16)));
+    assert_eq!(size(&[("push", "{r3}"), push, lost, end]), (20, Some(16)));
+    assert_eq!(size(&[("sub", "sp, #8"), push, lost, end]), (24, Some(16)));
+    // Ordinary frames
+    assert_eq!(size(&[push, all, lost, end]), (16, None));
+    assert_eq!(size(&[("sub", "sp, #8"), lost, end]), (16, None));
+    assert_eq!(size(&[("push", "{r3, lr}"), lost, end]), (16, None));
+    // A path that can be followed needs no guess.
+    assert_eq!(size(&[all, ("sub", "sp, #8"), end]), (24, Some(16)));
+    assert_eq!(size(&[push, end]), (16, None));
+}

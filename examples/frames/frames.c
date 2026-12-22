@@ -26,6 +26,10 @@ KEEP int variadic(int n, ...) {
     va_end(list);
     return sum;
 }
+struct big { int a[6]; };
+// Half of `s` arrives in registers and is saved next to the other half.
+KEEP int split(int a, int b, struct big s) { use(&s); return s.a[1] + a + b; }
+KEEP int calls_split(int a) { struct big s = {{a}}; return split(a, 2, s); }
 KEEP int calls_variadic(int a) { return variadic(5, a, 2, 3, 4, 5); }
 KEEP float floats(float a, float b) {
     float c = a * b, d = a + b;
@@ -73,7 +77,7 @@ KEEP __attribute__((naked)) void no_frame(void) { __asm__("bx lr"); }
 int main(void) {
     fsink = floats(1, 2);
     dsink = doubles(1, 2);
-    sink = wide(sink, 3) + choose(sink) + calls_variadic(1) + huge(2) + dynamic(3) + recursive(4) + library(5);
+    sink = wide(sink, 3) + choose(sink) + calls_variadic(1) + huge(2) + dynamic(3) + recursive(4) + library(5) + calls_split(6);
     aligned();
     no_frame();
     return 0;

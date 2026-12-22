@@ -124,7 +124,10 @@ impl<'a> CallGraph<'a> {
     pub fn new(elf: &'a Elf, usage: &StackUsage) -> Self {
         let mut nodes: HashMap<u32, Node<'a>> = HashMap::new();
         for function in &elf.functions {
-            let frame = usage.frame(function);
+            // `.su` sizes leave out saved arguments, so the code can prove more.
+            let frame = usage
+                .frame(function)
+                .map(|size| size.max(entry_growth(elf, function)));
             match nodes.get_mut(&function.address) {
                 // Aliases share code; keep whichever name has a known frame.
                 Some(node) if node.frame == 0 && frame.is_some() => {
@@ -230,6 +233,58 @@ impl<'a> CallGraph<'a> {
             path,
         })
     }
+}
+
+/// Bytes that the first instructions of a function certainly put on the stack.
+/// Stops at the first instruction that is not known to be harmless.
+fn entry_growth(elf: &Elf, function: &Function) -> u64 {
+    let Some(code) = elf.code(function).filter(|_| function.thumb) else {
+        return 0;
+    };
+    let mut halves = code
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let mut bytes = 0;
+    while let Some(first) = halves.next() {
+        bytes += match first {
+            // push {...}
+            0xb400..=0xb5ff => 4 * u64::from((first & 0x1ff).count_ones()),
+            // sub sp, #n
+            0xb080..=0xb0ff => 4 * u64::from(first & 0x7f),
+            // Moves, shifts and arithmetic on r0 to r7, loads, stores, and
+            // `add r0, sp, #n`: none can write sp.
+            0x0000..=0x43ff | 0x4800..=0x9fff | 0xa800..=0xafff => 0,
+            // stmdb sp!, {...}
+            0xe92d => match halves.next() {
+                Some(list) => 4 * u64::from(list.count_ones()),
+                None => break,
+            },
+            // sub.w sp, sp, #n and subw sp, sp, #n
+            0xf1ad | 0xf5ad | 0xf2ad | 0xf6ad => match halves.next() {
+                Some(second) if second & 0x8f00 == 0x0d00 => wide_immediate(first, second),
+                _ => break,
+            },
+            _ => break,
+        };
+    }
+    bytes
+}
+
+/// The constant of `sub.w` (encoded) or `subw` (plain 12 bits).
+fn wide_immediate(first: u16, second: u16) -> u64 {
+    let (first, second) = (u32::from(first), u32::from(second));
+    let low = second & 0xff;
+    let value = (first >> 10 & 1) << 11 | (second >> 12 & 7) << 8 | low;
+    if first & 0x0200 != 0 {
+        return u64::from(value);
+    }
+    u64::from(match value >> 8 {
+        0 => low,
+        1 => low << 16 | low,
+        2 => low << 24 | low << 8,
+        3 => low << 24 | low << 16 | low << 8 | low,
+        _ => (0x80 | low & 0x7f).rotate_right(value >> 7),
+    })
 }
 
 /// Direct branches in a function, and whether it calls through a pointer.

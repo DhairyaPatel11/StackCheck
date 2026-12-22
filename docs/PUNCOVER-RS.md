@@ -50,6 +50,7 @@ Without `--compat`:
 | Function-pointer calls are not counted | Still not, but listed; `--add-dynamic-calls "caller->callee"` counts them |
 | `.cc` and `.cxx` sources have no stack sizes | They do |
 | Library functions such as `memcpy` have no size, because they come without `.su` files | Worked out from the machine code (below) |
+| `.su` sizes leave out the argument registers that functions like `printf` save (up to 16 B) | Added from the machine code (below) |
 | Files outside any folder are missing from the start page | Listed |
 | On Windows, functions without line information are dropped | Kept |
 
@@ -82,8 +83,11 @@ Checked against GCC's own sizes, where both exist:
 
 The 30 higher ones are functions with variable arguments, such as `printf`-style
 functions. They save up to 16 B of arguments that GCC leaves out of `.su` files,
-so there the estimate is right and the `.su` size is too low. puncover-rs still
-uses the `.su` size.
+so there the estimate is right and the `.su` size is too low. puncover-rs uses
+the larger number. Where it cannot follow the whole function, as in `-O0` code,
+it adds what the first instructions save. The report keeps the compiler's number
+as `su_size` and lists the functions under `corrected_stack`; pages show a blue
+box. `--compat` leaves the sizes alone.
 
 In three programs with much of the C library, 754 library functions got a size
 and 13 did not.

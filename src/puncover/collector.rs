@@ -33,6 +33,8 @@ pub struct Symbol {
     pub asm: Vec<String>,
     pub kind: Option<Kind>,
     pub stack_size: Option<u64>,
+    /// The `.su` size, if it leaves out part of `stack_size`.
+    pub su_size: Option<u64>,
     pub stack_qualifiers: String,
     pub callers: Vec<usize>,
     pub callees: Vec<usize>,
@@ -149,6 +151,7 @@ impl Collector {
         }
         if mode == Mode::Fixed {
             collector.memory = elf.to_str().and_then(|path| Elf::read(path).ok());
+            collector.count_saved_arguments();
             collector.estimate_missing();
         }
         collector.build_call_trees();

@@ -54,13 +54,22 @@ and the three example cases failed in the same way. No Linux machine was used.
 This is one application and one compiler. It does not show how often a real
 budget is affected.
 
-## Variable arguments
+## Saved arguments
 
-GCC's `.su` size leaves out the arguments that a variadic function saves. In
+GCC's `.su` size leaves out the argument registers that a function saves: those
+of a variadic function, or of a structure that arrives partly in registers. In
 `examples/frames` at `-O2` for Cortex-M4, `variadic` starts with
 `push {r0, r1, r2, r3}` and `sub sp, #8`, which is 24 B; its `.su` line says 8.
-Every tool that reads `.su` files, StackCheck included, is too low by up to 16 B
-for each such function.
+Every number taken from `.su` files alone is too low by up to 16 B for each such
+function.
+
+Seven such functions and three ordinary ones were built at `-O0`, `-Os` and `-O2`
+for Cortex-M0, Cortex-M4 and ARM7. puncover-rs corrected all seven in all nine
+builds and left the others alone. No function in the two FreeRTOS builds needed it.
+
+StackCheck counts what the first instructions of a Thumb function certainly push,
+so it reports `UNDERREPORTED` for most of these in Puncover's reports. It misses
+frames set through a register on Cortex-M0, and ARM code.
 
 ## Public firmware
 
@@ -80,6 +89,6 @@ The missing one, `_isr_wrapper`, is also an assembly routine without a size.
 ## How `UNDERREPORTED` stays conservative
 
 It adds up only frames it can prove: direct calls, with the smallest matching
-`.su` size. Function pointers and unknown functions count as zero, and a tail
+`.su` size, or what the function's first instructions push if that is more. Function pointers and unknown functions count as zero, and a tail
 call releases the caller's frame. So the figure is a minimum, not an estimate
 of the true worst case.

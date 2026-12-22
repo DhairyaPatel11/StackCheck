@@ -63,6 +63,28 @@ impl Collector {
         }
     }
 
+    /// GCC's `.su` sizes leave out the argument registers that a function saves
+    /// next to its stack arguments, such as those of `printf`.
+    pub fn count_saved_arguments(&mut self) {
+        if self.riscv {
+            return;
+        }
+        for id in self.functions() {
+            let Some(known) = self.symbols[id].stack_size else {
+                continue;
+            };
+            let real = match self.estimate(id) {
+                Some(estimate) => estimate.size,
+                None => known.saturating_add(saved_arguments(&self.symbols[id].asm)),
+            };
+            if real > known {
+                let symbol = &mut self.symbols[id];
+                symbol.su_size = Some(known);
+                symbol.stack_size = Some(real);
+            }
+        }
+    }
+
     pub fn estimate(&self, id: usize) -> Option<Estimate> {
         if self.riscv {
             return None;
@@ -157,6 +179,31 @@ impl Collector {
     fn function_at(&self, address: u64) -> Option<usize> {
         self.at_address(address)
             .filter(|id| Symbol::is_function(&self.symbols[*id]))
+    }
+}
+
+/// Bytes of argument registers saved before the frame that GCC reports:
+/// `push {r2, r3}`, or `sub sp, #8` followed by a push.
+fn saved_arguments(asm: &[String]) -> u64 {
+    let mut code = asm.iter().filter_map(|line| lines::decoded(line));
+    let Some((_, name, operands)) = code.next() else {
+        return 0;
+    };
+    let Effect::Grows(bytes) = effect(name, operands) else {
+        return 0;
+    };
+    let registers = ["{r0, r1, r2, r3}", "{r1, r2, r3}", "{r2, r3}", "{r3}"];
+    let pushed = plain(name) == "push" && registers.contains(&operands);
+    let single = plain(name) == "str" && operands == "r3, [sp, #-4]!";
+    let reserved = plain(name) == "sub"
+        && bytes <= 16
+        && code.next().is_some_and(|(_, name, operands)| {
+            name.starts_with("push") || name.starts_with("stmdb") && operands.starts_with("sp!")
+        });
+    if pushed || single || reserved {
+        bytes
+    } else {
+        0
     }
 }
 
