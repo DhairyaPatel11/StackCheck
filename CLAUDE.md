@@ -17,7 +17,7 @@ docs/ROADMAP.md for what is next.
 ## Layout
 
 `elf.rs`, `json.rs`, `report.rs`, `su.rs` read files. `calls.rs` decodes Thumb calls.
-`verify.rs` decides, `compare.rs` compares builds, `render.rs` prints, `cli.rs`
+`names.rs` compares C++ names with symbols. `verify.rs` decides, `compare.rs` compares builds, `render.rs` prints, `cli.rs`
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
 `src/puncover` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their

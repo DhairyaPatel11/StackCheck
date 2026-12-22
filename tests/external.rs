@@ -50,10 +50,15 @@ fn real_toolchain() {
     }
     // Which copy of util.c Puncover picks depends on directory order.
     assert_ne!(status("same-file-name", "firmware", "a_task").0, Status::Ok);
-    assert_eq!(
-        status("dropped-callee", "firmware", "a_task").0,
+    // Whether Puncover finds the size of the optimised copy (200 B and more)
+    // depends on the compiler. StackCheck must be right in both cases.
+    let (dropped, bytes) = status("dropped-callee", "firmware", "a_task");
+    let expected = if bytes < 200 {
         Status::Underreported
-    );
+    } else {
+        Status::OverBudget
+    };
+    assert_eq!(dropped, expected, "Puncover reported {bytes} B");
 }
 
 /// Pinned public firmware: (URL, SHA-256, symbols, names, ambiguous names).

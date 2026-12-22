@@ -377,6 +377,9 @@ impl Collector {
                 targets.extend(target);
                 indirect |= lines::is_indirect_call(line, self.riscv, self.mode);
             }
+            if self.mode == Mode::Fixed && !self.riscv {
+                indirect |= super::estimate::leaves_through_pointer(&self.symbols[caller].asm);
+            }
             self.symbols[caller].performs_indirect_call = indirect;
             self.symbols[caller].calls_itself = itself;
             for target in targets {

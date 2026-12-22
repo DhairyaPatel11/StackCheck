@@ -91,7 +91,11 @@ If the report describes the other one, you get `WRONG_FUNCTION`.
 ### What the report cannot see
 
 Function-pointer calls and recursion below a target are printed as notes. Add
-`--strict` to fail on them instead.
+`--strict` to fail on them instead. ARM-mode code, which StackCheck does not
+decode, is treated the same way.
+
+A reachable function without a known size, or with a variable amount of stack,
+always fails the check, even when the reported path does not go through it.
 
 ## Results
 
@@ -100,15 +104,15 @@ Function-pointer calls and recursion below a target are printed as notes. Add
 | `OK` | The selected checks passed | |
 | `MISSING_SYMBOL` | The function is not in the firmware | |
 | `MISSING_REPORT` | The function is not in the report | |
-| `WRONG_FUNCTION` | The number belongs to another function with that name | `FILE:NAME` target, `--su-dir` |
+| `WRONG_FUNCTION` | The number belongs to another function | `FILE:NAME` target, `--su-dir` |
 | `AMBIGUOUS` | Several pieces of code share the name | |
 | `UNVERIFIED_NAME` | Display name and raw symbol differ (C++); not with puncover-rs | |
 | `STALE_REPORT` | Report and firmware come from different builds | `--stamp`, `--su-dir` or a newer Puncover |
-| `UNKNOWN_FRAME` | A frame has no size; Puncover counts it as 0 | |
-| `UNBOUNDED_FRAME` | A function allocates a variable amount of stack | `--su-dir` |
+| `UNKNOWN_FRAME` | The total leaves out a function without a known size | `--su-dir` or puncover-rs, unless it is on the reported path |
+| `UNBOUNDED_FRAME` | A reachable function allocates a variable amount of stack | `--su-dir` or puncover-rs |
 | `AMBIGUOUS_FRAME` | Same-named source files have conflicting sizes | `--su-dir` |
 | `UNDERREPORTED` | The machine code reaches deeper than the report | `--su-dir` |
-| `UNBOUNDED` | Function-pointer calls or recursion below the target | `--strict` |
+| `UNBOUNDED` | Function-pointer calls, recursion or ARM-mode code below the target | `--strict` |
 | `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |
 
 `compare` adds `GREW` (more than `--max-growth`) and `REMOVED`.

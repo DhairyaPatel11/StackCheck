@@ -531,3 +531,169 @@ fn a_corrected_frame_is_matched_by_its_su_size() {
         assert!(Report::parse(with(bad).as_bytes(), None).is_err());
     }
 }
+
+/// `f` with the given code, 16 B in its `.su` line and in the report.
+fn strict(code: &[u16]) -> Status {
+    let elf = thumb(code, 2 * code.len() as u32);
+    let usage = su(&[("a.su", "a.c:1:1:f\t16\tstatic\n")]);
+    let text = report(&[("f", Some(16), &[("f", Some(16))])]);
+    let target = Target::parse("f").unwrap();
+    verify(&elf, &parse(&text), &[target], Some(&usage), true).unwrap()[0].status()
+}
+
+#[test]
+fn a_reported_name_must_belong_to_the_reported_code() {
+    let elf = firmware(&[func("work.constprop.0", 0, 2), func("other", 2, 2)]);
+    let entry = |key: &str| exact(key, &[("work.constprop.0", 0x0800_0000, "a.c", 16)]);
+    for good in ["work", "work.constprop.0"] {
+        assert_eq!(one(&elf, &entry(good), good, None).status(), Status::Ok);
+    }
+    for bad in ["nonexistent", "other"] {
+        let finding = one(&elf, &entry(bad), bad, None);
+        assert_eq!(finding.status(), Status::WrongFunction, "{bad}");
+    }
+    let elf = firmware(&[func("_ZN6Sensor4pollEi", 0, 2)]);
+    let entry = |key: &str| {
+        exact(key, &[("_ZN6Sensor4pollEi", 0x0800_0000, "a.cpp", 16)]).replacen(
+            r#""function":"_ZN6Sensor4pollEi""#,
+            &format!(r#""function":"{key}""#),
+            1,
+        )
+    };
+    let good = "Sensor::poll(int)";
+    assert_eq!(one(&elf, &entry(good), good, None).status(), Status::Ok);
+    let bad = "Motor::poll(int)";
+    assert_eq!(
+        one(&elf, &entry(bad), bad, None).status(),
+        Status::WrongFunction
+    );
+    let unclear = "Sensor::operator int()";
+    assert_eq!(
+        one(&elf, &entry(unclear), unclear, None).status(),
+        Status::UnverifiedName
+    );
+}
+
+#[test]
+fn strict_finds_jumps_through_pointers() {
+    let (push, nop) = (0xb510, 0xbf00);
+    // bx r0, bx ip, blx r3, bxns r3
+    for jump in [0x4700, 0x4760, 0x4798, 0x471c] {
+        assert_eq!(strict(&[push, jump]), Status::Unbounded, "{jump:x}");
+    }
+    // pop {r4}; bx r3 and a value replaced after pop {r3}
+    assert_eq!(strict(&[push, 0xbc10, 0x4718]), Status::Unbounded);
+    assert_eq!(strict(&[push, 0xbc08, 0x4613, 0x4718]), Status::Unbounded);
+    // ldr.w pc, [r3, #4]
+    assert_eq!(strict(&[push, 0xf8d3, 0xf004]), Status::Unbounded);
+
+    // Returns: bx lr, pop {r3} then bx r3, with add sp between, ldr pc, [sp], #4
+    assert_eq!(strict(&[nop, 0x4770]), Status::Ok);
+    assert_eq!(strict(&[push, 0xbc08, 0x4718]), Status::Ok);
+    assert_eq!(strict(&[push, 0xbc08, 0xb004, 0x4718]), Status::Ok);
+    assert_eq!(strict(&[nop, 0xf85d, 0xfb04]), Status::Ok);
+    // A switch: ldr.w pc, [r2, r3, lsl #2]
+    assert_eq!(strict(&[nop, 0xf852, 0xf023]), Status::Ok);
+    // A long jump to the function itself: ldr.w pc, [pc, #0]
+    assert_eq!(strict(&[nop, nop, 0xf8df, 0xf000, 1, 0x0800]), Status::Ok);
+    assert_eq!(strict(&[nop, nop, 0xf8df, 0xffff]), Status::Unbounded);
+}
+
+/// `f` calls `g`, which the report leaves out.
+fn calls_g(g: &str, gaps: &str) -> Status {
+    let mut bytes = Vec::new();
+    // bl g; bx lr; nop; g: bx lr
+    for half in [0xf000u16, 0xf802, 0x4770, 0xbf00, 0x4770] {
+        bytes.extend(half.to_le_bytes());
+    }
+    let elf = Elf::parse(elf(&bytes, &[func("f", 0, 6), func("g", 8, 2)])).unwrap();
+    let usage = su(&[("a.su", &format!("a.c:1:1:f\t16\tstatic\n{g}"))]);
+    let text = if gaps.is_empty() {
+        report(&[("f", Some(99), &[("f", Some(16))])])
+    } else {
+        let text = exact("f", &[("f", 0x0800_0000, "a.c", 16)]);
+        text.replacen(
+            r#""call_stack""#,
+            &format!(r#""gaps":{gaps},"call_stack""#),
+            1,
+        )
+    };
+    one(&elf, &text, "f", Some(&usage)).status()
+}
+
+fn gaps(unknown: &str, dynamic: &str) -> String {
+    format!(
+        r#"{{"unknown_stack":[{unknown}],"dynamic_stack":[{dynamic}],"indirect_calls":[],"recursion":[]}}"#
+    )
+}
+
+#[test]
+fn open_frames_beside_the_reported_path_are_found() {
+    let fixed = "a.c:9:1:g\t0\tstatic\n";
+    assert_eq!(calls_g(fixed, ""), Status::Ok);
+    assert_eq!(calls_g(fixed, &gaps("", "")), Status::Ok);
+    // From the .su files and the machine code
+    assert_eq!(
+        calls_g("a.c:9:1:g\t0\tdynamic\n", ""),
+        Status::UnboundedFrame
+    );
+    assert_eq!(calls_g("a.c:9:1:g\t0\tdynamic,bounded\n", ""), Status::Ok);
+    assert_eq!(calls_g("", ""), Status::UnknownFrame);
+    // From the report
+    assert_eq!(calls_g(fixed, &gaps("", r#""g""#)), Status::UnboundedFrame);
+    assert_eq!(calls_g(fixed, &gaps(r#""g""#, "")), Status::UnknownFrame);
+    // puncover-rs may know a size that .su files lack.
+    assert_eq!(calls_g("", &gaps("", "")), Status::Ok);
+    let bad = r#"{"gaps":{"unknown_stack":7},"max_static_stack_size":0,"call_stack":[]}"#;
+    let bad = format!(r#"{{"t":{{"stack_report":{{"f":{bad}}}}}}}"#);
+    assert!(Report::parse(bad.as_bytes(), None).is_err());
+}
+
+#[test]
+fn a_minimum_does_not_prove_which_function_is_largest() {
+    // Two functions called p: 200 B, and 16 B with the given last instruction.
+    let status = |end: u16, qualifier: &str| {
+        let bytes: Vec<u8> = [0x4770, end]
+            .iter()
+            .flat_map(|h: &u16| h.to_le_bytes())
+            .collect();
+        let symbols = [file("a.c"), local("p", 0, 2), file("b.c"), local("p", 2, 2)];
+        let elf = Elf::parse(elf(&bytes, &symbols)).unwrap();
+        let small = format!("b.c:1:1:p\t16\t{qualifier}\n");
+        let usage = su(&[("a.su", "a.c:1:1:p\t200\tstatic\n"), ("b.su", &small)]);
+        let text = exact("p", &[("p", 0x0800_0000, "a.c", 200)]);
+        one(&elf, &text, "p", Some(&usage)).status()
+    };
+    assert_eq!(status(0x4770, "static"), Status::Ok);
+    assert_eq!(status(0x4700, "static"), Status::Ambiguous);
+    assert_eq!(status(0x4770, "dynamic"), Status::Ambiguous);
+}
+
+#[test]
+fn candidates_listed_in_the_report_are_checked_too() {
+    let elf = firmware(&[func("_Z4polli", 0, 2), func("_Z4pollc", 2, 2)]);
+    let text = exact("poll", &[("_Z4polli", 0x0800_0000, "a.cpp", 16)]).replacen(
+        r#""function":"_Z4polli""#,
+        r#""function":"poll(int)""#,
+        1,
+    );
+    assert_eq!(one(&elf, &text, "poll", None).status(), Status::Ok);
+    let listed = r#""candidates":[{"address":134217728},{"address":134217730}],"call_stack""#;
+    let text = text.replacen(r#""call_stack""#, listed, 1);
+    assert_eq!(one(&elf, &text, "poll", None).status(), Status::Ambiguous);
+}
+
+#[test]
+fn code_that_cannot_be_decoded_fails_only_when_strict() {
+    let mut arm = func("f", 0, 4);
+    arm.value -= 1; // no Thumb bit
+    let elf = firmware(&[arm]);
+    let usage = su(&[("a.su", "a.c:1:1:f\t16\tstatic\n")]);
+    let text = report(&[("f", Some(16), &[("f", Some(16))])]);
+    let finding = one(&elf, &text, "f", Some(&usage));
+    assert_eq!(finding.status(), Status::Ok);
+    assert!(finding.notes[0].contains("ARM-mode"));
+    let target = Target::parse("f").unwrap();
+    let all = verify(&elf, &parse(&text), &[target], Some(&usage), true).unwrap();
+    assert_eq!(all[0].status(), Status::Unbounded);
+}

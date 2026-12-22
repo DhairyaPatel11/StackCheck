@@ -74,8 +74,15 @@ struct Node<'a> {
     name: &'a str,
     frame: u64,
     branches: Vec<Branch>,
-    /// Contains `blx <register>`: a call through a function pointer.
+    /// Calls or leaves through a function pointer.
     indirect: bool,
+    /// How many different sizes the `.su` files give for this name.
+    sizes: usize,
+    unbounded: bool,
+    /// The machine code could be decoded.
+    readable: bool,
+    /// Calls code that no function symbol covers.
+    unnamed: Vec<u32>,
 }
 
 impl Node<'_> {
@@ -118,6 +125,21 @@ pub struct CallGraph<'a> {
 pub struct Limits {
     pub indirect: BTreeSet<String>,
     pub recursive: BTreeSet<String>,
+    /// Frames of variable size.
+    pub unbounded: BTreeSet<String>,
+    /// Functions without a `.su` line, and calls to unnamed code.
+    pub unknown: BTreeSet<String>,
+    /// Calls in these were not decoded.
+    pub unread: BTreeSet<String>,
+    /// Several `.su` sizes fit, and the smallest is used.
+    pub unsure: BTreeSet<String>,
+}
+
+impl Limits {
+    /// Whether `depth` is the real maximum and not only a minimum.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl<'a> CallGraph<'a> {
@@ -133,10 +155,13 @@ impl<'a> CallGraph<'a> {
                 Some(node) if node.frame == 0 && frame.is_some() => {
                     node.name = &function.name;
                     node.frame = frame.unwrap_or(0);
+                    node.sizes = usage.sizes(function, &[]).len();
+                    node.unbounded = usage.is_unbounded(function);
                 }
                 Some(_) => {}
                 None => {
                     let (branches, indirect) = scan(elf, function);
+                    let readable = function.thumb && elf.code(function).is_some();
                     nodes.insert(
                         function.address,
                         Node {
@@ -144,16 +169,30 @@ impl<'a> CallGraph<'a> {
                             frame: frame.unwrap_or(0),
                             branches,
                             indirect,
+                            sizes: usage.sizes(function, &[]).len(),
+                            unbounded: usage.is_unbounded(function),
+                            readable: readable && function.size > 0,
+                            unnamed: Vec::new(),
                         },
                     );
                 }
             }
         }
+        let ends: HashMap<u32, u32> = elf
+            .functions
+            .iter()
+            .map(|f| (f.address, f.address.saturating_add(f.size)))
+            .collect();
         let mut recursive = HashSet::new();
         for address in nodes.keys().copied().collect::<Vec<_>>() {
             if nodes[&address].branches.contains(&Branch::Call(address)) {
                 recursive.insert(address);
             }
+            let end = ends.get(&address).copied().unwrap_or(address);
+            let unnamed = nodes[&address]
+                .targets()
+                .filter(|to| !nodes.contains_key(to) && !(address..end).contains(to))
+                .collect();
             let kept = nodes[&address]
                 .branches
                 .iter()
@@ -164,13 +203,14 @@ impl<'a> CallGraph<'a> {
                 .collect();
             if let Some(node) = nodes.get_mut(&address) {
                 node.branches = kept;
+                node.unnamed = unnamed;
             }
         }
         recursive.extend(call_cycles(&nodes));
         Self { nodes, recursive }
     }
 
-    /// Function-pointer calls and recursion reachable from `start`.
+    /// Everything reachable from `start` that `depth` cannot fully count.
     pub fn limits(&self, start: u32) -> Limits {
         let mut limits = Limits::default();
         let mut seen = HashSet::from([start]);
@@ -179,8 +219,19 @@ impl<'a> CallGraph<'a> {
             let Some(node) = self.nodes.get(&address) else {
                 continue;
             };
-            if node.indirect {
-                limits.indirect.insert(node.name.to_owned());
+            let note = |set: &mut BTreeSet<String>, found: bool| {
+                if found {
+                    set.insert(node.name.to_owned());
+                }
+            };
+            note(&mut limits.indirect, node.indirect);
+            note(&mut limits.unbounded, node.unbounded);
+            note(&mut limits.unknown, node.sizes == 0);
+            note(&mut limits.unread, !node.readable);
+            note(&mut limits.unsure, node.sizes > 1);
+            for to in &node.unnamed {
+                let place = format!("code at 0x{to:X} called by {}", node.name);
+                limits.unknown.insert(place);
             }
             if self.recursive.contains(&address) {
                 limits.recursive.insert(node.name.to_owned());
@@ -287,6 +338,18 @@ fn wide_immediate(first: u16, second: u16) -> u64 {
     })
 }
 
+/// Destination of `ldr.w pc, [pc, #n]`.
+fn long_jump(elf: &Elf, address: u32, first: u16, second: u16) -> Option<u32> {
+    let base = address.checked_add(4)? & !3;
+    let offset = u32::from(second & 0xfff);
+    let at = if first & 0x80 != 0 {
+        base.checked_add(offset)?
+    } else {
+        base.checked_sub(offset)?
+    };
+    elf.word(at).map(|word| word & !1)
+}
+
 /// Direct branches in a function, and whether it calls through a pointer.
 fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
     let Some(code) = elf.code(function).filter(|_| function.thumb) else {
@@ -298,6 +361,8 @@ fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
     };
     let mut found = Vec::new();
     let mut indirect = false;
+    // Low registers whose value was just popped: `pop {r3}; bx r3` returns.
+    let mut popped = 0u16;
     let mut at = 0usize;
     while let Some(first) = half(at) {
         let address = function.address.wrapping_add(at as u32);
@@ -307,7 +372,33 @@ fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
         }
         let (length, branch) = decode(address, first, half(at + 2));
         found.extend(branch);
-        indirect |= first & 0xff87 == 0x4780;
+        let register = first >> 3 & 15;
+        // blx, blxns, bx and bxns
+        indirect |= first & 0xff83 == 0x4780
+            || first & 0xff83 == 0x4700
+                && register != 14
+                && (register > 7 || popped >> register & 1 == 0);
+        popped = match first {
+            0xbc00..=0xbdff => popped | first & 0xff,
+            // add sp, #n
+            0xb000..=0xb07f => popped,
+            _ => 0,
+        };
+        // ldr.w pc, [...]
+        if let Some(second) = half(at + 2).filter(|h| first & 0xff70 == 0xf850 && h >> 12 == 15) {
+            match first & 15 {
+                // From the stack: a return
+                13 => {}
+                // A long jump that the linker inserted
+                15 => match long_jump(elf, address, first, second) {
+                    Some(to) => found.push(Branch::Jump(to)),
+                    None => indirect = true,
+                },
+                // `[r0, r2, lsl #2]` is a jump table of a switch.
+                _ if first & 0x80 == 0 && second & 0x0fc0 == 0 => {}
+                _ => indirect = true,
+            }
+        }
         at += length as usize;
     }
     (found, indirect)

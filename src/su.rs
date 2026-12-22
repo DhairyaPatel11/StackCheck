@@ -96,6 +96,16 @@ impl StackUsage {
             .min()
     }
 
+    /// Whether a line for this symbol has no compile-time limit.
+    pub fn is_unbounded(&self, function: &Function) -> bool {
+        let name = without_number(&function.name);
+        self.entries.iter().any(|u| {
+            u.unbounded
+                && without_number(&u.function) == name
+                && function.source.as_ref().map_or(true, |s| *s == u.file)
+        })
+    }
+
     /// Every frame size recorded for this symbol outside the `excluded` files.
     pub fn sizes(&self, function: &Function, excluded: &[&str]) -> BTreeSet<u64> {
         let name = without_number(&function.name);

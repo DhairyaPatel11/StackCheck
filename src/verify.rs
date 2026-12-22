@@ -1,11 +1,12 @@
 //! The validation engine: compares a report with the firmware.
 
-use crate::calls::CallGraph;
-use crate::elf::{Elf, Function};
+use crate::calls::{CallGraph, Limits};
+use crate::elf::{puncover_name, Elf, Function};
+use crate::names::{self, Match};
 use crate::report::{Entry, Frame, Report};
 use crate::su::{StackUsage, Usage};
 use crate::{err, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Ordered by how much doubt each one casts on the reported number. The first
 /// one found becomes the headline status.
@@ -17,10 +18,10 @@ pub enum Status {
     Ambiguous,
     UnverifiedName,
     StaleReport,
-    UnknownFrame,
     UnboundedFrame,
     AmbiguousFrame,
     Underreported,
+    UnknownFrame,
     Unbounded,
     OverBudget,
     Ok,
@@ -194,7 +195,28 @@ fn check(
     let candidates = match (exact, entry) {
         (Some(Some(function)), Some(entry)) => {
             let frame = &entry.frames[entry.position];
-            if let Some(file) = &target.file {
+            let same = names::matches(&target.name, &function.name, &frame.function);
+            if same == Match::No {
+                relevant = false;
+                add(
+                    Status::WrongFunction,
+                    format!(
+                        "The reported number belongs to {}, not to {}.",
+                        function.name, target.name
+                    ),
+                );
+            } else if same == Match::Unclear {
+                add(
+                    Status::UnverifiedName,
+                    format!(
+                        "Cannot confirm that {} is {}. Use the raw symbol as the target.",
+                        target.name, function.name
+                    ),
+                );
+            }
+            if same == Match::No {
+                // Nothing else in the entry matters.
+            } else if let Some(file) = &target.file {
                 if !is_from(function, frame, file) {
                     relevant = false;
                     add(
@@ -207,13 +229,23 @@ fn check(
                 }
             } else {
                 let reported = below(entry);
-                let others = named.iter().filter(|f| f.address != function.address);
+                // `named` misses readable C++ names, so look for other symbols
+                // with this name and for what puncover-rs listed.
+                let others: BTreeMap<u32, &Function> = elf
+                    .functions
+                    .iter()
+                    .filter(|f| f.name == function.name || entry.others.contains(&f.address))
+                    .chain(named.iter().copied())
+                    .filter(|f| f.address != function.address)
+                    .map(|f| (f.address, f))
+                    .collect();
                 let known = |f: &Function| graph.depth(f.address).map(|d| d.bytes);
                 let covered = |f: &&Function| {
                     usage.is_some_and(|u| !u.sizes(f, &[]).is_empty())
                         && known(f).is_some_and(|bytes| bytes <= reported)
+                        && graph.limits(f.address).is_empty()
                 };
-                let (safe, open): (Vec<_>, Vec<_>) = others.copied().partition(covered);
+                let (safe, open): (Vec<_>, Vec<_>) = others.into_values().partition(covered);
                 if !open.is_empty() {
                     add(
                         Status::Ambiguous,
@@ -333,6 +365,11 @@ fn check(
         ),
         Some(entry) if relevant => {
             check_entry(entry, exact.is_some(), &mut add);
+            let limits = match candidates[..] {
+                [only] if usage.is_some() => graph.limits(only.address),
+                _ => Limits::default(),
+            };
+            check_reachable(entry, &limits, usage, &mut add);
             let estimated: BTreeSet<String> = entry
                 .frames
                 .iter()
@@ -362,13 +399,28 @@ fn check(
     }
 
     if let [only] = candidates[..] {
-        let limits = graph.limits(only.address);
+        let mut limits = graph.limits(only.address);
+        if let Some(gaps) = entry.filter(|_| relevant).and_then(|e| e.gaps.as_ref()) {
+            // The names there are readable ones, so the lists are not mixed.
+            for (names, listed) in [
+                (&mut limits.indirect, &gaps.indirect_calls),
+                (&mut limits.recursive, &gaps.recursion),
+            ] {
+                if names.is_empty() {
+                    names.extend(listed.iter().cloned());
+                }
+            }
+        }
         for (names, what) in [
             (
                 limits.indirect,
                 "Calls through function pointers are not counted; found in",
             ),
             (limits.recursive, "Recursion is counted only once; found in"),
+            (
+                limits.unread,
+                "Calls in ARM-mode code or code without a size are not checked; found in",
+            ),
         ] {
             if names.is_empty() {
                 continue;
@@ -557,6 +609,60 @@ fn check_entry(entry: &Entry, exact: bool, add: &mut impl FnMut(Status, String))
             format!(
                 "No stack size for {}. Puncover counted it as 0 B, so the real total is higher.",
                 unknown.join(", ")
+            ),
+        );
+    }
+}
+
+/// Finds functions that the reported path does not pass through, but that may
+/// need more than it.
+fn check_reachable(
+    entry: &Entry,
+    limits: &Limits,
+    usage: Option<&StackUsage>,
+    add: &mut impl FnMut(Status, String),
+) {
+    let gaps = entry.gaps.as_ref();
+    // Frames on the path have their own checks.
+    let on_path = |name: &String| {
+        let same = |f: &&Frame| f.function == *name || puncover_name(name) == f.name;
+        entry.frames.iter().filter(same).any(|f| {
+            f.size.is_none()
+                || usage.is_some_and(|u| {
+                    u.named(&f.name)
+                        .any(|u| u.unbounded && Some(u.size) == f.compiler_size())
+                })
+        })
+    };
+    let pick = |listed: Option<&Vec<String>>, found: &BTreeSet<String>| -> BTreeSet<String> {
+        match listed {
+            Some(listed) if !listed.is_empty() => listed.iter().cloned().collect(),
+            _ => found.clone(),
+        }
+    };
+    let mut open = pick(gaps.map(|g| &g.dynamic_stack), &limits.unbounded);
+    open.retain(|name| !on_path(name));
+    if !open.is_empty() {
+        add(
+            Status::UnboundedFrame,
+            format!(
+                "A frame of variable size can be reached, so the real total may be higher: {}.",
+                shorten(&open)
+            ),
+        );
+    }
+    // puncover-rs also reads machine code, so its list replaces ours.
+    let mut unknown = match gaps {
+        Some(gaps) => gaps.unknown_stack.iter().cloned().collect(),
+        None => limits.unknown.clone(),
+    };
+    unknown.retain(|name| !entry.frames.iter().any(|f| f.function == *name));
+    if !unknown.is_empty() {
+        add(
+            Status::UnknownFrame,
+            format!(
+                "The total leaves out functions without a known stack size: {}.",
+                shorten(&unknown)
             ),
         );
     }

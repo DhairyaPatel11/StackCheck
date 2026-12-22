@@ -11,6 +11,7 @@ pub mod digest;
 pub mod elf;
 pub mod graph;
 pub mod json;
+mod names;
 pub mod puncover;
 pub mod render;
 pub mod report;

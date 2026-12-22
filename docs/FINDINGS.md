@@ -40,8 +40,11 @@ Cortex-M4F port with a small two-task application. Every function was requested.
 
 | Build | Checked | OK | Underreported | Ambiguous | Unknown |
 |---|---:|---:|---:|---:|---:|
-| `-O0` | 189 | 189 | 0 | 0 | 0 |
-| `-O2` | 160 | 113 | 44 | 2 | 1 |
+| `-O0` | 189 | 150 | 0 | 0 | 39 |
+| `-O2` | 160 | 100 | 44 | 2 | 14 |
+
+The unknown ones reach `memcpy` or `memset`, whose stack Puncover leaves out
+without saying so.
 
 All 44 involve a compiler clone. One was checked by hand in the disassembly:
 `consumer -> xQueueReceive -> xTaskResumeAll -> xTaskIncrementTick.part.0` uses
@@ -83,7 +86,7 @@ In the Nordic image, `mem_alloc` also collides once suffixes are dropped.
 StackCheck decoded 3,541 direct branches there and all agree with GNU objdump.
 Objdump lists 11 more, inside assembly routines whose symbols have no size.
 
-Functions that call through a pointer: StackCheck finds 76 there and objdump 77.
+Functions that call through a pointer with `blx`: StackCheck finds 76 there and objdump 77.
 The missing one, `_isr_wrapper`, is also an assembly routine without a size.
 
 ## How `UNDERREPORTED` stays conservative

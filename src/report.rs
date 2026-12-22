@@ -38,6 +38,18 @@ pub struct Entry {
     pub position: usize,
     /// Set when the report says exactly which code it describes.
     pub address: Option<u32>,
+    /// What puncover-rs says the total leaves out. Puncover says nothing.
+    pub gaps: Option<Gaps>,
+    /// Addresses of all functions that the name could mean.
+    pub others: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Gaps {
+    pub unknown_stack: Vec<String>,
+    pub dynamic_stack: Vec<String>,
+    pub indirect_calls: Vec<String>,
+    pub recursion: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +151,42 @@ fn entry(name: &str, value: &Value) -> Result<Entry> {
         frames,
         position,
         address,
+        gaps: value.get("gaps").map(gaps).transpose()?,
+        others: value
+            .get("candidates")
+            .map(candidates)
+            .transpose()?
+            .unwrap_or_default(),
+    })
+}
+
+fn candidates(value: &Value) -> Result<Vec<u32>> {
+    let addresses = value.as_array().map(|list| {
+        let each = list.iter().map(|one| address(one).ok().flatten());
+        each.collect::<Option<Vec<_>>>()
+    });
+    match addresses {
+        Some(Some(addresses)) => Ok(addresses),
+        _ => err("candidates must be a list of functions with an address"),
+    }
+}
+
+fn gaps(value: &Value) -> Result<Gaps> {
+    let list = |key: &str| -> Result<Vec<String>> {
+        let names = value.get(key).and_then(Value::as_array).map(|names| {
+            let names = names.iter().map(|n| n.as_str().map(str::to_owned));
+            names.collect::<Option<Vec<_>>>()
+        });
+        match names {
+            Some(Some(names)) => Ok(names),
+            _ => err(format!("gaps.{key} must be a list of names")),
+        }
+    };
+    Ok(Gaps {
+        unknown_stack: list("unknown_stack")?,
+        dynamic_stack: list("dynamic_stack")?,
+        indirect_calls: list("indirect_calls")?,
+        recursion: list("recursion")?,
     })
 }
 

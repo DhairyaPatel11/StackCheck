@@ -15,8 +15,11 @@
 
 ## Known problem
 
-The `real-toolchain` job fails on GitHub's Linux machine and passes on Windows.
-The cause is not known; the job log has the error.
+The `real-toolchain` job failed on GitHub's Linux machine. The test expected
+Puncover to miss the optimised copy in `dropped-callee`, but there it reported
+more than the budget, so it probably found it. That depends on the compiler, and
+the test now accepts both correct answers. Not confirmed: it has not run there
+since. `tests/cli.rs` checks the missed copy with a stored build.
 
 ## Added beyond the original guide
 

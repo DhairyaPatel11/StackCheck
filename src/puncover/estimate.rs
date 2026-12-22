@@ -107,7 +107,8 @@ impl Collector {
             if name.starts_with('.') || !(symbol.address..end).contains(&at) {
                 continue;
             }
-            let before = code.last().map(|s| (s.name, s.operands));
+            let before = code.iter().rev().find(|s| !frees_stack(s.name, s.operands));
+            let before = before.map(|s| (s.name, s.operands));
             let jump = jump(name, operands, before)?;
             if let Jump::To { target, base } = jump {
                 // Jumps to the start of a function are known calls.
@@ -542,6 +543,31 @@ enum Jump {
     },
 }
 
+/// `add sp, #16`, which can stand between `pop {r3}` and `bx r3`.
+fn frees_stack(name: &str, operands: &str) -> bool {
+    name.starts_with("add") && operands.starts_with("sp, ")
+}
+
+/// Whether a function ends in a jump through a register other than a return:
+/// a call through a function pointer that needs no frame of its own.
+pub(super) fn leaves_through_pointer(asm: &[String]) -> bool {
+    let mut before = None;
+    for line in asm {
+        let Some((_, name, operands)) = lines::decoded(line) else {
+            continue;
+        };
+        // A long jump from the linker has one fixed destination.
+        let fixed = operands.starts_with("pc, [pc, #");
+        if !fixed && jump(name, operands, before) == Some(Jump::Indirect) {
+            return true;
+        }
+        if !frees_stack(name, operands) {
+            before = Some((name, operands));
+        }
+    }
+    false
+}
+
 /// `None` when the destination cannot be known at all.
 fn jump(name: &str, operands: &str, before: Option<(&str, &str)>) -> Option<Jump> {
     let register = operands.trim();
@@ -568,6 +594,8 @@ fn jump(name: &str, operands: &str, before: Option<(&str, &str)>) -> Option<Jump
             {
                 Some(Jump::Indirect)
             }
+            // `ldr.w pc, [r3, #4]` takes a function from a structure.
+            "ldr" | "ldr.w" if !operands.contains("lsl") => Some(Jump::Indirect),
             "mov" | "ldrls" | "ldr" | "ldr.w" => Some(Jump::Table),
             _ => None,
         };

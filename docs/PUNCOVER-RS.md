@@ -47,7 +47,7 @@ Without `--compat`:
 | Optimised copies such as `work.constprop.0` get no stack size | They do |
 | A callee without a known size disappears from the path | It stays, and `gaps` names it |
 | Totals inside recursion depend on where the search starts | Each function of a cycle counts once, whatever the start |
-| Function-pointer calls are not counted | Still not, but listed; `--add-dynamic-calls "caller->callee"` counts them |
+| Function-pointer calls are not counted | Still not, but listed, also when a function ends in one (`bx r3`); `--add-dynamic-calls "caller->callee"` counts them |
 | `.cc` and `.cxx` sources have no stack sizes | They do |
 | Library functions such as `memcpy` have no size, because they come without `.su` files | Worked out from the machine code (below) |
 | `.su` sizes leave out the argument registers that functions like `printf` save (up to 16 B) | Added from the machine code (below) |
@@ -58,10 +58,10 @@ The FreeRTOS `-O2` build, every function, checked with `stackcheck verify`:
 
 | Report from | OK | Too low | Ambiguous | Unknown size |
 |---|---:|---:|---:|---:|
-| Puncover 0.8.0 | 113 | 44 | 2 | 1 |
+| Puncover 0.8.0 | 100 | 44 | 2 | 14 |
 | puncover-rs | 160 | 0 | 0 | 0 |
 
-At `-O0`, all 189 functions are OK.
+At `-O0`, all 189 functions are OK, against 150 for Puncover 0.8.0.
 
 ## Library functions
 

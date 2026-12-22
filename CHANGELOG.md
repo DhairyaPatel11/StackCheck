@@ -9,6 +9,10 @@
 - Argument registers that `.su` sizes leave out, as in `printf`-like functions, are
   added by puncover-rs, and `verify` finds them missing in other reports.
 - `verify` uses the addresses in puncover-rs reports, also for C++.
+- `verify` no longer passes a report entry whose name does not belong to its code,
+  a duplicate that may need more stack, or a function that can reach a frame of
+  variable or unknown size.
+- `--strict` also finds jumps through a pointer (`bx r3`) and ARM-mode code.
 - `inspect`, `verify`, `compare` and `stamp` commands.
 - Text, JSON, Markdown and GitHub output.
 - GitHub Action.

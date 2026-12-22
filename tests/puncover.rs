@@ -692,3 +692,28 @@ fn saved_arguments_are_added_to_the_compiler_size() {
     assert_eq!(size(&[all, ("sub", "sp, #8"), end]), (24, Some(16)));
     assert_eq!(size(&[push, end]), (16, None));
 }
+
+#[test]
+fn jumps_through_pointers_are_listed() {
+    let listed = |mode: Mode, lines: &[(&str, &str)]| {
+        let mut text = "00000100 <f>:\n".to_owned();
+        for (index, (name, operands)) in lines.iter().enumerate() {
+            text += &format!(
+                " {:x}:\tbf00      \t{name}\t{operands}\n",
+                0x100 + 2 * index
+            );
+        }
+        build(mode, &text, "").symbols[0].performs_indirect_call
+    };
+    let pop = ("pop", "{r3}");
+    let (add, jump) = (("add", "sp, #16"), ("bx", "r3"));
+    assert!(listed(Mode::Fixed, &[jump]));
+    assert!(!listed(COMPAT, &[jump]), "0.8.0 does not see it");
+    assert!(listed(Mode::Fixed, &[pop, ("ldr", "r3, [r0, #4]"), jump]));
+    assert!(listed(Mode::Fixed, &[("ldr.w", "pc, [r3, #4]")]));
+    assert!(!listed(Mode::Fixed, &[pop, jump]));
+    assert!(!listed(Mode::Fixed, &[pop, add, jump]));
+    assert!(!listed(Mode::Fixed, &[("bx", "lr")]));
+    assert!(!listed(Mode::Fixed, &[("ldr.w", "pc, [r2, r3, lsl #2]")]));
+    assert!(!listed(Mode::Fixed, &[("ldr.w", "pc, [pc, #0]")]));
+}
