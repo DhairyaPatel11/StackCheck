@@ -95,7 +95,7 @@ Use `--json` in scripts, `--format markdown` for summaries.
 ## GitHub Actions
 
 ```yaml
-- uses: YOUR-NAME/stackcheck@v0.1.0
+- uses: DhairyaPatel11/StackCheck@main
   with:
     elf: build/firmware.elf
     report: report.json
