@@ -1,6 +1,7 @@
 # StackCheck
 
-Rust command-line tool that checks Puncover stack reports against ARM firmware.
+Two Rust programs: `stackcheck` checks Puncover stack reports against ARM
+firmware, and `puncover-rs` is a port of Puncover (docs/PUNCOVER-RS.md).
 Read README.md for use, docs/FINDINGS.md for why each check exists, and
 docs/ROADMAP.md for what is next.
 
@@ -11,7 +12,7 @@ docs/ROADMAP.md for what is next.
 - `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` - as in CI
 - `cargo test --test external -- --ignored` - real ARM GCC, Puncover and downloads.
   Set `STACKCHECK_GCC_PREFIX` and `STACKCHECK_PUNCOVER` if they are not on PATH.
-- `cargo install --path .` - update the installed `stackcheck`
+- `cargo install --path .` - update the installed programs
 
 ## Layout
 
@@ -19,8 +20,14 @@ docs/ROADMAP.md for what is next.
 `verify.rs` decides, `compare.rs` compares builds, `render.rs` prints, `cli.rs`
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
+`src/puncover` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their
+output, `collector.rs` and `stack.rs` build the model, `html.rs`, `server.rs` and
+`export.rs` show it. `graph.rs` finds cycles for both programs.
+
 ## Rules
 
+- `--compat` must keep matching Puncover 0.8.0; `tools/parity.py` checks it.
+  Every fix is a branch on `Mode`. Keep the credit and THIRD-PARTY.md.
 - Standard library only: no dependencies, no `unsafe`.
 - Input files are untrusted. Bad input returns an error (exit 2), never a panic.
 - When in doubt, fail the check. A false pass is the worst bug this tool can have.

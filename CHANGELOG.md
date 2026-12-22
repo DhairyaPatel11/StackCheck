@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `puncover-rs`: a Rust port of Puncover 0.8.0 with web pages and reports.
+  `--compat` matches the original; the default fixes its known mistakes.
+- `verify` uses the addresses in puncover-rs reports, also for C++.
 - `inspect`, `verify`, `compare` and `stamp` commands.
 - Text, JSON, Markdown and GitHub output.
 - GitHub Action.

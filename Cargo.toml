@@ -2,6 +2,7 @@
 name = "stackcheck"
 version = "0.1.0"
 edition = "2021"
+default-run = "stackcheck"
 rust-version = "1.80"
 description = "Checks whether a Puncover stack report can be trusted against the ARM firmware it describes"
 license = "MIT"

@@ -1,14 +1,17 @@
 //! StackCheck: can you trust this stack report?
 //!
 //! Compares a Puncover JSON stack report with the ARM firmware it describes,
-//! and optionally with the compiler's own `.su` files.
+//! and optionally with the compiler's own `.su` files. The [`puncover`] module
+//! is a Rust port of Puncover itself.
 
 pub mod calls;
 pub mod cli;
 pub mod compare;
 pub mod digest;
 pub mod elf;
+pub mod graph;
 pub mod json;
+pub mod puncover;
 pub mod render;
 pub mod report;
 pub mod su;

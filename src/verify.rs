@@ -2,8 +2,8 @@
 
 use crate::calls::CallGraph;
 use crate::elf::{Elf, Function};
-use crate::report::{Entry, Report};
-use crate::su::StackUsage;
+use crate::report::{Entry, Frame, Report};
+use crate::su::{StackUsage, Usage};
 use crate::{err, Result};
 use std::collections::BTreeSet;
 
@@ -174,7 +174,16 @@ fn check(
         Some(file) => in_file(&named, file, usage),
         None => named.clone(),
     };
-    let entry = report.entry(&target.name);
+    let entry = report
+        .entry(&target.label())
+        .or_else(|| report.entry(&target.name));
+    // A report from puncover-rs says which code it describes.
+    let exact = entry.and_then(|entry| {
+        let address = entry.address?;
+        let name = &entry.frames[entry.position].name;
+        let matches = |f: &&Function| f.address == address && f.name == *name;
+        Some(elf.functions.iter().find(matches))
+    });
     let budget = target.budget.or(entry.and_then(|e| e.limit));
     let mut issues = Vec::new();
     let mut notes = Vec::new();
@@ -182,7 +191,62 @@ fn check(
     // Whether the reported number can belong to the requested function.
     let mut relevant = true;
 
+    let candidates = match (exact, entry) {
+        (Some(Some(function)), Some(entry)) => {
+            let frame = &entry.frames[entry.position];
+            if let Some(file) = &target.file {
+                if !is_from(function, frame, file) {
+                    relevant = false;
+                    add(
+                        Status::WrongFunction,
+                        format!(
+                            "The reported number belongs to a different {}.",
+                            target.name
+                        ),
+                    );
+                }
+            } else {
+                let reported = below(entry);
+                let others = named.iter().filter(|f| f.address != function.address);
+                let known = |f: &Function| graph.depth(f.address).map(|d| d.bytes);
+                let covered = |f: &&Function| {
+                    usage.is_some_and(|u| !u.sizes(f, &[]).is_empty())
+                        && known(f).is_some_and(|bytes| bytes <= reported)
+                };
+                let (safe, open): (Vec<_>, Vec<_>) = others.copied().partition(covered);
+                if !open.is_empty() {
+                    add(
+                        Status::Ambiguous,
+                        format!(
+                            "The report describes the {} in {}, but another one may need more. Choose one with FILE:{}.",
+                            target.name,
+                            frame.file.as_deref().unwrap_or("an unknown file"),
+                            target.name
+                        ),
+                    );
+                } else if !safe.is_empty() {
+                    notes.push(format!(
+                        "{} functions are called {}; the report describes the largest.",
+                        safe.len() + 1,
+                        target.name
+                    ));
+                }
+            }
+            vec![function]
+        }
+        _ => candidates,
+    };
+
     match (candidates.len(), &target.file) {
+        _ if matches!(exact, Some(Some(_))) => {}
+        _ if exact.is_some() => {
+            relevant = false;
+            add(
+                Status::StaleReport,
+                "The report describes code at an address where the firmware has something else. They come from different builds."
+                    .into(),
+            );
+        }
         (0, Some(file)) if !named.is_empty() => {
             let hint = if usage.is_none() && named.iter().any(|f| f.source.is_none()) {
                 " Functions that are not static need --su-dir to find their file."
@@ -268,7 +332,7 @@ fn check(
             "The report has no entry for this function, so nothing was checked.".into(),
         ),
         Some(entry) if relevant => {
-            check_entry(entry, &mut add);
+            check_entry(entry, exact.is_some(), &mut add);
             if let Some(usage) = usage {
                 check_sources(entry, usage, &mut add);
                 if let [only] = candidates[..] {
@@ -394,16 +458,55 @@ fn owner(
     }
 }
 
+/// Bytes the report counts from the function itself downwards.
+fn below(entry: &Entry) -> u64 {
+    entry.frames[entry.position..]
+        .iter()
+        .filter_map(|f| f.size)
+        .sum()
+}
+
+/// Path components counted from the end, without the extension.
+fn stem(path: &str) -> Vec<&str> {
+    let stem = path
+        .rsplit_once('.')
+        .filter(|(_, extension)| !extension.contains(['/', '\\']))
+        .map_or(path, |(stem, _)| stem);
+    stem.rsplit(['/', '\\']).collect()
+}
+
+fn shared(a: &str, b: &str) -> usize {
+    let (a, b) = (stem(a), stem(b));
+    a.iter().zip(&b).take_while(|(a, b)| a == b).count()
+}
+
+/// Whether a function of an exact report comes from the file the user named.
+fn is_from(function: &Function, frame: &Frame, file: &str) -> bool {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let path = frame.file.as_deref().unwrap_or("").replace('\\', "/");
+    let file = file.replace('\\', "/");
+    function.source.as_ref().map_or(true, |s| s == name)
+        && (path == file || path.ends_with(&format!("/{file}")))
+}
+
+/// Whether the folder in the report settles which `.su` line belongs to it.
+fn settled(frame: &Frame, known: &[&Usage]) -> bool {
+    let Some(file) = &frame.file else {
+        return false;
+    };
+    let score = |u: &Usage| shared(&u.origin, file);
+    let best = known.iter().map(|u| score(u)).max().unwrap_or(0);
+    let mut nearest = known.iter().filter(|u| score(u) == best);
+    best > 1 && nearest.all(|u| Some(u.size) == frame.size)
+}
+
 fn check_depth(
     entry: &Entry,
     function: &Function,
     graph: &CallGraph<'_>,
     add: &mut impl FnMut(Status, String),
 ) {
-    let reported: u64 = entry.frames[entry.position..]
-        .iter()
-        .filter_map(|f| f.size)
-        .sum();
+    let reported = below(entry);
     let Some(depth) = graph.depth(function.address) else {
         return;
     };
@@ -419,9 +522,9 @@ fn check_depth(
     }
 }
 
-fn check_entry(entry: &Entry, add: &mut impl FnMut(Status, String)) {
+fn check_entry(entry: &Entry, exact: bool, add: &mut impl FnMut(Status, String)) {
     let target = &entry.frames[entry.position];
-    if target.name != target.function {
+    if !exact && target.name != target.function {
         add(
             Status::UnverifiedName,
             format!(
@@ -472,6 +575,9 @@ fn check_sources(entry: &Entry, usage: &StackUsage, add: &mut impl FnMut(Status,
                     frame.name, open.file, open.line
                 ),
             );
+        }
+        if settled(frame, &known) {
+            continue;
         }
         if let Some((one, other)) = known.iter().find_map(|u| Some((u, usage.confusable(u)?))) {
             add(

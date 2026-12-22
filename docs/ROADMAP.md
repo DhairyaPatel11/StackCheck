@@ -7,7 +7,9 @@
 | v0.3 | Build comparison, stale report detection | done |
 | v0.4 | Source file and address in results | done for `static` functions |
 | v0.4 | Choose one function by file, such as `sensor.c:process` | done |
-| v0.5 | C++ names, other architectures | only if users ask |
+| v0.5 | puncover-rs: Puncover in Rust, same results, known mistakes fixed | done |
+| v0.5 | C++ names | done for reports from puncover-rs |
+| later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
 ## Known problem
@@ -28,7 +30,8 @@ The cause is not known; the job log has the error.
 
 1. Report the three findings to Puncover with the example projects. A fix there
    helps more people than a separate tool.
-2. Let users declare what a function pointer can call, so those paths count too.
+2. Estimate stack use of library functions such as `memcpy` from their machine
+   code. They have no `.su` files, and they are the largest remaining gap.
 3. Read global functions' source files from debug information.
-4. A Zephyr sample that runs Puncover and StackCheck from `west build`.
-5. RISC-V, whose call decoding is simple.
+4. A Zephyr sample that runs puncover-rs and StackCheck from `west build`.
+5. RISC-V: test puncover-rs on real firmware, then add it to StackCheck.

@@ -360,3 +360,109 @@ fn function_pointers_and_recursion_are_noted_and_fail_when_strict() {
         assert_eq!(strict.status(), Status::Ok);
     }
 }
+
+/// A report as puncover-rs writes it: `(name, address, file, size)` frames,
+/// the first of which is the requested function.
+fn exact(key: &str, frames: &[(&str, u32, &str, u64)]) -> String {
+    let list: Vec<String> = frames
+        .iter()
+        .map(|(name, address, file, size)| {
+            format!(
+                r#"{{"function":"{name}","name":"{name}","stack_size":{size},"address":{address},"file":"{file}"}}"#
+            )
+        })
+        .collect();
+    let total: u64 = frames.iter().map(|f| f.3).sum();
+    format!(
+        r#"{{"t":{{"stack_report":{{"{key}":{{"max_static_stack_size":{total},"address":{},"call_stack":[{}]}}}}}}}}"#,
+        frames[0].1,
+        list.join(",")
+    )
+}
+
+fn two_files() -> (Elf, StackUsage) {
+    let elf = firmware(&[file("a.c"), local("p", 0, 2), file("b.c"), local("p", 2, 2)]);
+    let usage = su(&[
+        ("out/a.su", "a.c:1:1:p\t16\tstatic\n"),
+        ("out/b.su", "b.c:1:1:p\t200\tstatic\n"),
+    ]);
+    (elf, usage)
+}
+
+#[test]
+fn an_address_settles_which_function_was_reported() {
+    let (elf, usage) = two_files();
+    let largest = exact("p", &[("p", 0x0800_0002, "src/b.c", 200)]);
+    let finding = one(&elf, &largest, "p", Some(&usage));
+    assert_eq!(finding.status(), Status::Ok);
+    assert_eq!(finding.candidates[0].address, 0x0800_0002);
+    assert!(finding.notes[0].contains("2 functions are called p"));
+
+    let named = exact("a.c:p", &[("p", 0x0800_0000, "src/a.c", 16)]);
+    assert_eq!(
+        one(&elf, &named, "a.c:p", Some(&usage)).status(),
+        Status::Ok
+    );
+}
+
+#[test]
+fn an_address_does_not_excuse_the_smaller_function() {
+    let (elf, usage) = two_files();
+    let smaller = exact("p", &[("p", 0x0800_0000, "src/a.c", 16)]);
+    let finding = one(&elf, &smaller, "p", Some(&usage));
+    assert_eq!(statuses(&finding), [Status::Ambiguous]);
+    // Without .su files nobody knows which is larger.
+    let largest = exact("p", &[("p", 0x0800_0002, "src/b.c", 200)]);
+    assert_eq!(
+        statuses(&one(&elf, &largest, "p", None)),
+        [Status::Ambiguous]
+    );
+    let finding = one(&elf, &smaller, "b.c:p", Some(&usage));
+    assert_eq!(statuses(&finding), [Status::WrongFunction]);
+}
+
+#[test]
+fn an_address_must_exist_in_the_firmware() {
+    let (elf, usage) = two_files();
+    for (address, name) in [(0x0800_0010, "p"), (0x0800_0000, "q")] {
+        let text = exact("p", &[(name, address, "src/a.c", 200)]);
+        let finding = one(&elf, &text, "p", Some(&usage));
+        assert_eq!(statuses(&finding), [Status::StaleReport]);
+    }
+    let too_large = exact("p", &[("p", 0, "a.c", 1)]).replace("\"address\":0", "\"address\":-1");
+    assert!(Report::parse(too_large.as_bytes(), None).is_err());
+}
+
+#[test]
+fn cpp_names_can_be_checked_by_address() {
+    let elf = firmware(&[func("_Z1fi", 0, 2)]);
+    let frame = r#""function":"f(int)","name":"_Z1fi","stack_size":8"#;
+    let with = |extra: &str, top: &str| {
+        format!(
+            r#"{{"t":{{"stack_report":{{"f(int)":{{"max_static_stack_size":8{top},"call_stack":[{{{frame}{extra}}}]}}}}}}}}"#
+        )
+    };
+    let address = r#","address":134217728"#;
+    let finding = one(&elf, &with(address, address), "f(int)", None);
+    assert_eq!(finding.status(), Status::Ok);
+    let finding = one(&elf, &with("", ""), "f(int)", None);
+    assert_ne!(finding.status(), Status::Ok);
+}
+
+#[test]
+fn folders_in_the_report_settle_files_with_the_same_name() {
+    let elf = firmware(&[func("a_task", 0, 2), func("b_task", 2, 2)]);
+    let usage = su(&[
+        ("out/a/util.su", "util.c:1:1:a_task\t16\tstatic\n"),
+        ("out/b/util.su", "util.c:1:1:b_task\t200\tstatic\n"),
+    ]);
+    let check = |folder: &str| {
+        let text = exact(
+            "a_task",
+            &[("a_task", 0x0800_0000, &format!("{folder}/util.c"), 16)],
+        );
+        statuses(&one(&elf, &text, "a_task", Some(&usage)))
+    };
+    assert_eq!(check("src/a"), []);
+    assert_eq!(check("src/elsewhere"), [Status::AmbiguousFrame]);
+}

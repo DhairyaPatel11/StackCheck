@@ -24,7 +24,7 @@ pub struct StackUsage {
 }
 
 /// Drops the clone number: the ELF says `f.isra.0` where `.su` says `f.isra`.
-fn without_number(name: &str) -> &str {
+pub(crate) fn without_number(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => head,
         _ => name,

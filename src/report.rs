@@ -11,6 +11,9 @@ pub struct Frame {
     pub name: String,
     /// `None` when Puncover printed `???`.
     pub size: Option<u64>,
+    /// Written by puncover-rs, not by Puncover.
+    pub address: Option<u32>,
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,8 @@ pub struct Entry {
     pub frames: Vec<Frame>,
     /// Position of `name` within `frames`.
     pub position: usize,
+    /// Set when the report says exactly which code it describes.
+    pub address: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +104,12 @@ fn entry(name: &str, value: &Value) -> Result<Entry> {
         return err("call_stack must be an array");
     };
     let frames: Vec<Frame> = stack.iter().map(frame).collect::<Result<_>>()?;
-    let Some(position) = frames.iter().position(|f| f.function == name) else {
+    let address = address(value)?;
+    let described = |f: &Frame| match address {
+        Some(_) => f.address == address,
+        None => f.function == name,
+    };
+    let Some(position) = frames.iter().position(described) else {
         return err("the function does not appear in its own call_stack");
     };
     let known = frames
@@ -117,6 +127,7 @@ fn entry(name: &str, value: &Value) -> Result<Entry> {
         limit,
         frames,
         position,
+        address,
     })
 }
 
@@ -134,7 +145,19 @@ fn frame(value: &Value) -> Result<Frame> {
         function: text("function")?,
         name: text("name")?,
         size,
+        address: address(value)?,
+        file: value.get("file").and_then(Value::as_str).map(str::to_owned),
     })
+}
+
+fn address(value: &Value) -> Result<Option<u32>> {
+    match value.get("address").map(Value::as_u64) {
+        None => Ok(None),
+        Some(address) => match address.and_then(|a| u32::try_from(a).ok()) {
+            Some(address) => Ok(Some(address & !1)),
+            None => err("address must be a 32-bit number"),
+        },
+    }
 }
 
 fn addresses(value: &Value) -> Result<Vec<(String, u32)>> {

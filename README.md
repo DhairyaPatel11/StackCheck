@@ -8,6 +8,10 @@ and fails when a number is ambiguous, incomplete, out of date or over budget.
 
 It is one offline program with no dependencies. No board is needed.
 
+This project also contains **puncover-rs**, Puncover itself in Rust: the same
+pages and reports, with the mistakes below fixed.
+See [docs/PUNCOVER-RS.md](docs/PUNCOVER-RS.md).
+
 ## The problem
 
 Two C files may each have their own `static process()`. Puncover's stack report
@@ -56,8 +60,10 @@ stackcheck compare examples/build/name-collision/normal.json examples/build/name
 2. Export a report. `:::` sets a budget in bytes:
 
    ```text
-   puncover firmware.elf --build-dir build --generate-report --non-interactive --report-filename report --report-max-static-stack-usage sensor_task:::1024
+   puncover-rs firmware.elf --build-dir build --generate-report --non-interactive --report-filename report --report-max-static-stack-usage sensor_task:::1024
    ```
+
+   The original `puncover` takes the same options.
 
 3. Check it:
 
@@ -96,7 +102,7 @@ Function-pointer calls and recursion below a target are printed as notes. Add
 | `MISSING_REPORT` | The function is not in the report | |
 | `WRONG_FUNCTION` | The number belongs to another function with that name | `FILE:NAME` target, `--su-dir` |
 | `AMBIGUOUS` | Several pieces of code share the name | |
-| `UNVERIFIED_NAME` | Display name and raw symbol differ (C++) | |
+| `UNVERIFIED_NAME` | Display name and raw symbol differ (C++); not with puncover-rs | |
 | `STALE_REPORT` | Report and firmware come from different builds | `--stamp`, `--su-dir` or a newer Puncover |
 | `UNKNOWN_FRAME` | A frame has no size; Puncover counts it as 0 | |
 | `UNBOUNDED_FRAME` | A function allocates a variable amount of stack | `--su-dir` |

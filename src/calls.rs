@@ -5,6 +5,7 @@
 //! as zero, so the result can be too small but should not be too large.
 
 use crate::elf::{Elf, Function};
+use crate::graph::components;
 use crate::su::StackUsage;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -88,42 +89,10 @@ impl Node<'_> {
 /// Functions in a cycle that contains at least one real call. A cycle made
 /// only of tail jumps reuses the same stack, so it does not count.
 fn call_cycles(nodes: &HashMap<u32, Node<'_>>) -> HashSet<u32> {
-    // Kosaraju's algorithm, iterative so that deep chains cannot overflow.
-    let mut order = Vec::new();
-    let mut seen = HashSet::new();
-    for start in nodes.keys().copied() {
-        if !seen.insert(start) {
-            continue;
-        }
-        let mut stack = vec![(start, nodes[&start].targets())];
-        while let Some((address, targets)) = stack.last_mut() {
-            match targets.next() {
-                Some(to) if seen.insert(to) => stack.push((to, nodes[&to].targets())),
-                Some(_) => {}
-                None => {
-                    order.push(*address);
-                    stack.pop();
-                }
-            }
-        }
-    }
-    let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (address, node) in nodes {
-        for to in node.targets() {
-            callers.entry(to).or_default().push(*address);
-        }
-    }
-    let mut group: HashMap<u32, u32> = HashMap::new();
-    for root in order.into_iter().rev() {
-        let mut queue = vec![root];
-        while let Some(address) = queue.pop() {
-            if group.contains_key(&address) {
-                continue;
-            }
-            group.insert(address, root);
-            queue.extend(callers.get(&address).into_iter().flatten());
-        }
-    }
+    let addresses: Vec<u32> = nodes.keys().copied().collect();
+    let group = components(&addresses, |address| {
+        nodes[&address].targets().collect::<Vec<_>>()
+    });
     let growing: HashSet<u32> = nodes
         .iter()
         .flat_map(|(from, node)| node.branches.iter().map(move |b| (from, b)))

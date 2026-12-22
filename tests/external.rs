@@ -103,3 +103,51 @@ fn public_firmware() {
         }
     });
 }
+
+/// The port, in its normal mode, gets right what Puncover gets wrong here.
+#[test]
+#[ignore = "needs ARM GCC and Puncover; see examples/generate.rs"]
+fn puncover_rs_on_the_examples() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("port");
+    generate::generate(&dir).unwrap();
+    let analyse = |scenario: &str, build: &str, requests: &[&str]| -> Vec<(Status, u64)> {
+        let folder = dir.join(scenario);
+        let elf = folder.join(format!("{build}.elf"));
+        let output = folder.join(format!("{build}-port"));
+        let _ = std::fs::remove_file(output.with_extension("json"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_puncover-rs"));
+        command
+            .arg(&elf)
+            .args(["--generate-report", "--non-interactive"]);
+        command.arg("--build-dir").arg(&folder);
+        command.arg("--report-filename").arg(&output);
+        if let Ok(prefix) = std::env::var("STACKCHECK_GCC_PREFIX") {
+            command.args(["--gcc-tools-base", &prefix]);
+        }
+        for request in requests {
+            command.args(["--report-max-static-stack-usage", request]);
+        }
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let report = output.with_extension("json");
+        let elf = Elf::read(elf.to_str().unwrap()).unwrap();
+        let report = Report::read(report.to_str().unwrap(), None).unwrap();
+        let usage = StackUsage::read_dir(folder.to_str().unwrap()).unwrap();
+        verify(&elf, &report, &[], Some(&usage), false)
+            .unwrap()
+            .iter()
+            .map(|f| (f.status(), f.reported.unwrap()))
+            .collect()
+    };
+    for build in ["normal", "reversed"] {
+        let found = analyse("name-collision", build, &["process", "telemetry.c:process"]);
+        assert_eq!(found[0].0, Status::Ok);
+        assert!(found[0].1 > 128 && found[1].1 <= 128, "{build}: {found:?}");
+    }
+    let found = analyse("same-file-name", "firmware", &["a_task", "b_task"]);
+    assert_eq!((found[0].0, found[1].0), (Status::Ok, Status::Ok));
+    assert!(found[0].1 > 200 && found[1].1 < 100, "{found:?}");
+    let found = analyse("dropped-callee", "firmware", &["a_task", "work"]);
+    assert_eq!((found[0].0, found[1].0), (Status::Ok, Status::Ok));
+    assert!(found[0].1 > 200 && found[1].1 > 200, "{found:?}");
+}
