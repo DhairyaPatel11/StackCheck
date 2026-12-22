@@ -14,6 +14,8 @@ pub struct Frame {
     /// Written by puncover-rs, not by Puncover.
     pub address: Option<u32>,
     pub file: Option<String>,
+    /// The size is an upper limit that puncover-rs read from machine code.
+    pub estimated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +149,7 @@ fn frame(value: &Value) -> Result<Frame> {
         size,
         address: address(value)?,
         file: value.get("file").and_then(Value::as_str).map(str::to_owned),
+        estimated: matches!(value.get("estimated"), Some(Value::Bool(true))),
     })
 }
 

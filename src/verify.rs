@@ -333,6 +333,18 @@ fn check(
         ),
         Some(entry) if relevant => {
             check_entry(entry, exact.is_some(), &mut add);
+            let estimated: BTreeSet<String> = entry
+                .frames
+                .iter()
+                .filter(|f| f.estimated)
+                .map(|f| f.function.clone())
+                .collect();
+            if !estimated.is_empty() {
+                notes.push(format!(
+                    "The compiler gave no stack size for {}; puncover-rs worked out an upper limit from the machine code.",
+                    shorten(&estimated)
+                ));
+            }
             if let Some(usage) = usage {
                 check_sources(entry, usage, &mut add);
                 if let [only] = candidates[..] {

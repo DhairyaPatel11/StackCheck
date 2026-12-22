@@ -506,3 +506,159 @@ fn formats_time() {
         "2026-12-31T23:59:59+00:00"
     );
 }
+
+/// One function made of `(instruction, operands)`, two bytes each, at 0x100,
+/// followed by `after`. Jumps inside it are written `f+0x4`.
+fn estimate(lines: &[(&str, &str)]) -> Option<(u64, Vec<String>, bool)> {
+    let mut text = "00000100 <f>:\n".to_owned();
+    let mut at = 0x100;
+    for (name, operands) in lines {
+        let operands = match operands.split_once("f+0x") {
+            Some((_, to)) if name.starts_with('b') || name.starts_with("cb") => {
+                let to = 0x100 + u32::from_str_radix(to.trim_end_matches('>'), 16).unwrap();
+                let register = operands.split_once(',').map(|(r, _)| format!("{r}, "));
+                format!(
+                    "{}{to:x} <f+0x{:x}>",
+                    register.unwrap_or_default(),
+                    to - 0x100
+                )
+            }
+            _ => (*operands).to_owned(),
+        };
+        text += &format!(" {at:x}:\tbf00      \t{name}\t{operands}\n");
+        at += 2;
+    }
+    text += &format!("\n{}", code(at, "after", &[]));
+    let mut c = build(Mode::Fixed, &text, "");
+    c.build_call_trees();
+    let found = c.estimate(id(&c, 0x100))?;
+    let names = found
+        .continues_in
+        .iter()
+        .map(|to| c.symbols[*to].name.clone());
+    Some((found.size, names.collect(), found.indirect))
+}
+
+#[test]
+fn estimates_follow_the_deepest_path() {
+    let size = |lines: &[(&str, &str)]| estimate(lines).map(|(size, _, _)| size);
+    // Two ways through, which never both run.
+    assert_eq!(
+        size(&[
+            ("cbz", "r0, f+0x8"),
+            ("push", "{r4, lr}"),
+            ("sub", "sp, #8"),
+            ("pop", "{r4, pc}"),
+            ("push", "{r4, r5, r6, lr}"),
+            ("pop", "{r4, r5, r6, pc}"),
+        ]),
+        Some(16)
+    );
+    // A loop that restores the stack, and one that does not.
+    assert_eq!(
+        size(&[
+            ("push", "{r4}"),
+            ("pop", "{r4}"),
+            ("bne.n", "f+0x0"),
+            ("bx", "lr")
+        ]),
+        Some(4)
+    );
+    assert_eq!(
+        size(&[("push", "{r4}"), ("bne.n", "f+0x0"), ("bx", "lr")]),
+        None
+    );
+    // A conditional pop may not happen.
+    assert_eq!(
+        size(&[
+            ("push", "{r4}"),
+            ("popeq", "{r4}"),
+            ("push", "{r5}"),
+            ("bx", "lr"),
+        ]),
+        Some(8)
+    );
+}
+
+#[test]
+fn estimates_refuse_what_they_cannot_follow() {
+    for bad in [
+        ("mov", "sp, r3"),
+        ("sub.w", "sp, sp, r3"),
+        ("msr", "MSP, r0"),
+        ("mov", "pc, r3"),
+        ("bl", "9000 <gone>"),
+        (";", "<UNDEFINED> instruction: 0xffff"),
+        ("le", "lr, 100 <f>"),
+    ] {
+        assert_eq!(estimate(&[bad, ("bx", "lr")]), None, "{bad:?}");
+    }
+    assert!(estimate(&[("mov", "r3, sp"), ("bx", "lr")]).is_some());
+    // A line that cannot be read is not skipped.
+    let text = code(0x100, "f", &[]) + " 102:\tb5 \tpush\t{lr}\n";
+    assert_eq!(build(Mode::Fixed, &text, "").estimate(0), None);
+    // The register of a large frame must hold one known value.
+    let frame = |set: (&str, &str), between: (&str, &str)| {
+        estimate(&[set, between, ("sub.w", "sp, sp, ip"), ("bx", "lr")]).map(|e| e.0)
+    };
+    let set = ("movw", "ip, #9000");
+    assert_eq!(frame(set, ("movs", "r0, #1")), Some(9000));
+    assert_eq!(frame(set, ("movt", "ip, #1")), None);
+    assert_eq!(frame(set, ("ldr.w", "r0, [ip], #4")), None);
+    assert_eq!(frame(set, ("blx", "r3")), None);
+    assert_eq!(frame(set, ("bne.n", "f+0x4")), None);
+    assert_eq!(frame(("movwne", "ip, #9000"), ("nop", "")), None);
+}
+
+#[test]
+fn estimates_see_where_a_function_continues() {
+    let leaves = |lines: &[(&str, &str)]| estimate(lines).unwrap();
+    // Without a return, the next function runs too.
+    let next = vec!["after".to_owned()];
+    assert_eq!(leaves(&[("push", "{r4}")]), (4, next.clone(), false));
+    assert_eq!(leaves(&[("bxeq", "lr")]).1, next);
+    assert_eq!(leaves(&[("bx", "lr"), ("nop", "")]).1, Vec::<String>::new());
+    // Into the middle of another function: `after+0x0` would be a known call.
+    let inside = estimate(&[("b.n", "104 <after+0x2>")]);
+    assert_eq!(inside.unwrap().1, next);
+    // Return, tail call through a register
+    assert!(!leaves(&[("pop", "{r3}"), ("bx", "r3")]).2);
+    assert!(leaves(&[("movs", "r0, #0"), ("bx", "r3")]).2);
+}
+
+#[test]
+fn estimates_fill_gaps_and_say_so() {
+    let assembly = "00000100 <top>:\n 100:\tf000 f824 \tbl\t200 <blob>\n 104:\t4770      \tbx\tlr\n\n\
+                    00000200 <blob>:\n 200:\tb530      \tpush\t{r4, r5, lr}\n 202:\tbd30      \tpop\t{r4, r5, pc}\n";
+    let sizes = nm(0x100, 6, "top", "/project/a.c:1");
+    let mut c = build(Mode::Fixed, assembly, &sizes);
+    let dir = su_files(
+        "estimated",
+        &[("a.su", "/project/a.c:1:1:top\t8\tstatic\n")],
+    );
+    c.read_stack_usage(&dir).unwrap();
+    c.estimate_missing();
+    c.build_call_trees();
+    let (values, _) = report(&c, &["top"]);
+    assert_eq!(total(&values, "top"), 20, "the .su size of top is kept");
+    let top = values.get("top").unwrap();
+    let frames = top.get("call_stack").unwrap().as_array().unwrap();
+    assert!(frames[0].get("estimated").is_none());
+    assert!(matches!(
+        frames[1].get("estimated"),
+        Some(Value::Bool(true))
+    ));
+    let list = |key: &str| {
+        top.get("gaps")
+            .unwrap()
+            .get(key)
+            .unwrap()
+            .as_array()
+            .unwrap()
+    };
+    assert_eq!(list("unknown_stack").len(), 0);
+    assert_eq!(list("estimated_stack")[0].as_str(), Some("blob"));
+    let page = |url: &str| String::from_utf8(server::respond(&c, "GET", url, "").body).unwrap();
+    let page = page("/path/a.c/top/");
+    assert!(page.contains("alert-info") && !page.contains("alert-warning"));
+}

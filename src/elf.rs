@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SHT_SYMTAB: u32 = 2;
 const SHT_NOBITS: u32 = 8;
+const SHF_ALLOC: u32 = 2;
 const SHF_EXECINSTR: u32 = 4;
 const SHN_LORESERVE: u16 = 0xff00;
 const STT_NOTYPE: u8 = 0;
@@ -250,6 +251,18 @@ impl Elf {
             .offset
             .checked_add(function.address - section.address)?;
         slice(&self.data, offset, function.size)
+    }
+
+    /// The 32-bit value stored at `address`, for example in a constant table.
+    pub fn word(&self, address: u32) -> Option<u32> {
+        let section = self.sections.iter().find(|s| {
+            s.kind != SHT_NOBITS
+                && s.flags & SHF_ALLOC != 0
+                && s.address <= address
+                && address - s.address < s.size
+        })?;
+        let bytes = slice(&self.data, section.offset, section.size)?;
+        u32_at(bytes, (address - section.address) as usize)
     }
 
     /// Whether `address` lies in a literal pool rather than in instructions.

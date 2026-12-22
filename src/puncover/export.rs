@@ -1,6 +1,7 @@
 //! The JSON report.
 
 use super::collector::{Collector, Kind};
+use super::estimate::ESTIMATED;
 use super::stack::Gaps;
 use super::Mode;
 use crate::json::{object, Value};
@@ -124,6 +125,9 @@ fn entry(collector: &Collector, id: usize, limit: Option<u64>) -> Value {
             if collector.mode == Mode::Fixed {
                 members.push(("address".into(), symbol.address.into()));
                 members.push(("file".into(), symbol.path.clone().into()));
+                if symbol.stack_qualifiers == ESTIMATED {
+                    members.push(("estimated".into(), true.into()));
+                }
             }
             Value::Object(members)
         })
@@ -154,6 +158,7 @@ fn gaps_value(collector: &Collector, gaps: &Gaps) -> Value {
         ("indirect_calls", names(&gaps.indirect_calls)),
         ("dynamic_stack", names(&gaps.dynamic_stack)),
         ("recursion", names(&gaps.recursion)),
+        ("estimated_stack", names(&gaps.estimated)),
     ])
 }
 

@@ -1,6 +1,7 @@
 //! Stack sizes from `.su` files, and the deepest paths through the calls.
 
 use super::collector::{base_name, Collector, Symbol};
+use super::estimate::ESTIMATED;
 use super::{lines, Mode};
 use crate::graph::components;
 use crate::su::without_number;
@@ -15,6 +16,8 @@ pub struct Gaps {
     pub indirect_calls: Vec<usize>,
     pub dynamic_stack: Vec<usize>,
     pub recursion: Vec<usize>,
+    /// Worked out from machine code. These do not make the total too low.
+    pub estimated: Vec<usize>,
 }
 
 /// How well a `.su` line fits a symbol; larger is better. A matching name
@@ -378,6 +381,7 @@ impl Collector {
             indirect_calls: list(&below, &|s| s.performs_indirect_call),
             dynamic_stack: list(&all, &|s| s.stack_qualifiers == "dynamic"),
             recursion: list(&all, &|s| s.calls_itself || !s.cycle.is_empty()),
+            estimated: list(&all, &|s| s.stack_qualifiers == ESTIMATED),
         }
     }
 }

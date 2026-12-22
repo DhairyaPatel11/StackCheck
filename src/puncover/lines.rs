@@ -138,6 +138,28 @@ pub fn code_bytes(line: &str) -> u64 {
     })
 }
 
+/// Address, mnemonic and operands without comments. Data gives a name that
+/// starts with a dot.
+pub fn decoded(line: &str) -> Option<(u64, &str, &str)> {
+    let (_, rest) = instruction(line)?;
+    let address = line.trim_start().split(':').next()?;
+    let (name, operands) = take(spaces(rest)?, |c| !c.is_whitespace());
+    let operands = operands.split([';', '@']).next()?.trim();
+    let address = u64::from_str_radix(address, 16).ok()?;
+    (!name.is_empty()).then_some((address, name, operands))
+}
+
+/// Whether a line belongs to an address, readable or not.
+pub fn has_address(line: &str) -> bool {
+    let (address, rest) = take(line.trim_start(), is_hex);
+    !address.is_empty() && rest.starts_with(":\t")
+}
+
+/// Any ARM jump or call that can name its destination.
+pub fn is_direct_branch(name: &str) -> bool {
+    is_arm_branch(name) || name.starts_with("cbz") || name.starts_with("cbnz") || name == "blx"
+}
+
 /// Mnemonic and operands of an instruction line.
 fn operation(line: &str) -> Option<(String, &str)> {
     let (_, rest) = instruction(line)?;
@@ -187,7 +209,8 @@ pub fn branch_target(line: &str, riscv: bool, mode: Mode) -> Option<u64> {
     let known = if riscv {
         is_riscv_branch(&name)
     } else {
-        is_arm_branch(&name)
+        // `blx 930 <f>` calls a function in the other instruction set.
+        is_arm_branch(&name) || (name == "blx" && mode == Mode::Fixed)
     };
     let (target, _) = take(operands, |c| is_hex(c.to_ascii_lowercase()));
     known.then(|| u64::from_str_radix(target, 16).ok())?
@@ -214,7 +237,10 @@ pub fn is_indirect_call(line: &str, riscv: bool, mode: Mode) -> bool {
 /// A call that keeps the caller's frame, as opposed to a plain jump.
 pub fn is_linking(line: &str) -> bool {
     operation(line).is_some_and(|(name, _)| {
-        name == "jal" || name == "bl" || (name.len() == 4 && name.starts_with("bl"))
+        name == "jal"
+            || name == "bl"
+            || name == "blx"
+            || (name.len() == 4 && name.starts_with("bl"))
     })
 }
 

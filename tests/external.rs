@@ -1,6 +1,7 @@
 //! Slower checks that need outside tools. Run them with
 //! `cargo test --test external -- --ignored`.
 
+use stackcheck::puncover::{collector::Collector, estimate::ESTIMATED, tools::GccTools, Mode};
 use stackcheck::verify::{verify, Status};
 use stackcheck::{digest::sha256, elf::Elf, report::Report, su::StackUsage};
 use std::path::{Path, PathBuf};
@@ -150,4 +151,81 @@ fn puncover_rs_on_the_examples() {
     let found = analyse("dropped-callee", "firmware", &["a_task", "work"]);
     assert_eq!((found[0].0, found[1].0), (Status::Ok, Status::Ok));
     assert!(found[0].1 > 200 && found[1].1 > 200, "{found:?}");
+}
+
+/// Estimates of functions whose size GCC knows must never be lower.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn estimates_are_never_below_the_compiler() {
+    const M4F: &str = "-mthumb -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16";
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/frames/frames.c");
+    let check = |index: usize, processor: &str, level: &str| {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("frames{index}{level}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let elf = dir.join("frames.elf");
+        let mut gcc = Command::new(format!("{prefix}gcc"));
+        gcc.args(processor.split(' ')).arg(level);
+        gcc.args(["-g", "-fstack-usage", "-fno-builtin", "-Wl,-emain"]);
+        // Many installations have no libraries for ARM instructions.
+        let library = !processor.contains("-marm");
+        gcc.args(if library {
+            &["-nostartfiles"][..]
+        } else {
+            &["-nostdlib", "-Wl,--unresolved-symbols=ignore-all"]
+        });
+        gcc.args([source, "-o", "frames.elf"]).current_dir(&dir);
+        let output = gcc.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let c = Collector::build(
+            &GccTools::new(&prefix),
+            &elf,
+            &dir,
+            dir.to_str(),
+            &[],
+            Mode::Fixed,
+        )
+        .unwrap();
+        let mut equal = 0;
+        for id in c.functions() {
+            let symbol = &c.symbols[id];
+            if symbol.stack_qualifiers == ESTIMATED {
+                continue;
+            }
+            let Some(known) = symbol.stack_size else {
+                continue;
+            };
+            let Some(found) = c.estimate(id).map(|e| e.size) else {
+                continue;
+            };
+            let place = format!("{} {processor} {level}: {found} {known}", symbol.name);
+            assert!(found >= known, "{place}");
+            // GCC does not count the arguments that these save.
+            assert!(
+                found == known || symbol.name.starts_with("variadic"),
+                "{place}"
+            );
+            equal += usize::from(found == known);
+        }
+        assert!(
+            level == "-O0" || equal >= 14,
+            "{processor} {level}: {equal}"
+        );
+        for name in ["memcpy", "memset"].iter().filter(|_| library) {
+            let symbol = &c.symbols[c.named(name).unwrap()];
+            assert_eq!(symbol.stack_qualifiers, ESTIMATED, "{name} {processor}");
+        }
+    };
+    let processors = [
+        "-mthumb -mcpu=cortex-m0",
+        "-mthumb -mcpu=cortex-m4",
+        M4F,
+        "-marm -mcpu=arm7tdmi",
+    ];
+    std::thread::scope(|scope| {
+        for (index, processor) in processors.into_iter().enumerate() {
+            let check = &check;
+            scope.spawn(move || ["-O0", "-Os", "-O2", "-O3"].map(|l| check(index, processor, l)));
+        }
+    });
 }

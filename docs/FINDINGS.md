@@ -54,6 +54,14 @@ and the three example cases failed in the same way. No Linux machine was used.
 This is one application and one compiler. It does not show how often a real
 budget is affected.
 
+## Variable arguments
+
+GCC's `.su` size leaves out the arguments that a variadic function saves. In
+`examples/frames` at `-O2` for Cortex-M4, `variadic` starts with
+`push {r0, r1, r2, r3}` and `sub sp, #8`, which is 24 B; its `.su` line says 8.
+Every tool that reads `.su` files, StackCheck included, is too low by up to 16 B
+for each such function.
+
 ## Public firmware
 
 | Firmware | Symbols | Names | Ambiguous |

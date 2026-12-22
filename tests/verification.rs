@@ -466,3 +466,14 @@ fn folders_in_the_report_settle_files_with_the_same_name() {
     assert_eq!(check("src/a"), []);
     assert_eq!(check("src/elsewhere"), [Status::AmbiguousFrame]);
 }
+
+#[test]
+fn an_estimated_frame_is_mentioned_but_does_not_fail() {
+    let elf = firmware(&[func("f", 0, 2)]);
+    let compiler = exact("f", &[("f", 0x0800_0000, "a.c", 16)]);
+    assert!(one(&elf, &compiler, "f", None).notes.is_empty());
+    let estimated = compiler.replace(r#""file":"a.c""#, r#""file":"a.c","estimated":true"#);
+    let finding = one(&elf, &estimated, "f", None);
+    assert_eq!(finding.status(), Status::Ok);
+    assert!(finding.notes[0].contains("no stack size for f"));
+}

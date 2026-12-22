@@ -21,7 +21,7 @@ docs/ROADMAP.md for what is next.
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
 `src/puncover` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their
-output, `collector.rs` and `stack.rs` build the model, `html.rs`, `server.rs` and
+output, `collector.rs` and `stack.rs` build the model, `estimate.rs` sizes functions without `.su`, `html.rs`, `server.rs` and
 `export.rs` show it. `graph.rs` finds cycles for both programs.
 
 ## Rules
@@ -32,5 +32,6 @@ output, `collector.rs` and `stack.rs` build the model, `html.rs`, `server.rs` an
 - Input files are untrusted. Bad input returns an error (exit 2), never a panic.
 - When in doubt, fail the check. A false pass is the worst bug this tool can have.
 - `UNDERREPORTED` must stay a lower bound: count anything unknown as zero.
+- An estimate must never be too low. If the code does not settle a size, return `None`.
 - A new diagnostic needs a test that triggers it and one that does not.
 - Do not claim more than docs/FINDINGS.md measured.

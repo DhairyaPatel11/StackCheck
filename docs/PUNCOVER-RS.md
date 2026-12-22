@@ -49,6 +49,7 @@ Without `--compat`:
 | Totals inside recursion depend on where the search starts | Each function of a cycle counts once, whatever the start |
 | Function-pointer calls are not counted | Still not, but listed; `--add-dynamic-calls "caller->callee"` counts them |
 | `.cc` and `.cxx` sources have no stack sizes | They do |
+| Library functions such as `memcpy` have no size, because they come without `.su` files | Worked out from the machine code (below) |
 | Files outside any folder are missing from the start page | Listed |
 | On Windows, functions without line information are dropped | Kept |
 
@@ -57,10 +58,35 @@ The FreeRTOS `-O2` build, every function, checked with `stackcheck verify`:
 | Report from | OK | Too low | Ambiguous | Unknown size |
 |---|---:|---:|---:|---:|
 | Puncover 0.8.0 | 113 | 44 | 2 | 1 |
-| puncover-rs | 152 | 0 | 0 | 8 |
+| puncover-rs | 160 | 0 | 0 | 0 |
 
-The 8 call `memcpy` or `memset` from the C library, which comes without `.su`
-files. The original hid that.
+At `-O0`, all 189 functions are OK.
+
+## Library functions
+
+A function without a `.su` line gets the deepest point its stack pointer can
+reach on any path through its ARM or Thumb code. This is an upper limit, so it
+can be too high but should not be too low. Reports mark it with
+`"estimated": true`, pages say "(estimated)", and StackCheck adds a note.
+
+The size stays unknown when the code does not settle it: a frame that depends on
+a run-time value, a switch to another stack, or a jump table that cannot be read.
+Unoptimised (`-O0`) functions usually stay unknown too. RISC-V is not covered.
+
+Checked against GCC's own sizes, where both exist:
+
+| Code | Compared | Equal | Higher | Lower |
+|---|---:|---:|---:|---:|
+| `examples/frames`, 30 builds: 6 processors, 5 optimisation levels | 444 | 414 | 30 | 0 |
+| FreeRTOS `-O2` and `-O0` | 168 | 168 | 0 | 0 |
+
+The 30 higher ones are functions with variable arguments, such as `printf`-style
+functions. They save up to 16 B of arguments that GCC leaves out of `.su` files,
+so there the estimate is right and the `.su` size is too low. puncover-rs still
+uses the `.su` size.
+
+In three programs with much of the C library, 754 library functions got a size
+and 13 did not.
 
 ## Limits
 

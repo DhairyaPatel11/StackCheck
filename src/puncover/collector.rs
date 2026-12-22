@@ -2,6 +2,7 @@
 
 use super::tools::GccTools;
 use super::{lines, Mode};
+use crate::elf::Elf;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -22,6 +23,8 @@ pub struct Symbol {
     /// The address as printed by the tools, with leading zeros.
     pub digits: String,
     pub size: Option<u64>,
+    /// Size in the symbol table. `size` also counts unnamed code that follows.
+    pub declared_size: Option<u64>,
     /// Path as recorded in the debug information.
     pub raw_path: Option<String>,
     /// Cleaned path, relative and with forward slashes.
@@ -87,6 +90,8 @@ pub struct Collector {
     /// In the order the tools printed them.
     pub symbols: Vec<Symbol>,
     pub elements: Vec<Element>,
+    /// The firmware itself, for reading constants.
+    pub(super) memory: Option<Elf>,
     by_address: HashMap<u64, usize>,
     by_name: HashMap<String, usize>,
     by_qualified_name: HashMap<String, usize>,
@@ -104,6 +109,7 @@ impl Collector {
             riscv,
             symbols: Vec::new(),
             elements: Vec::new(),
+            memory: None,
             by_address: HashMap::new(),
             by_name: HashMap::new(),
             by_qualified_name: HashMap::new(),
@@ -141,6 +147,10 @@ impl Collector {
         if let Some(dir) = su_dir {
             collector.read_stack_usage(Path::new(dir))?;
         }
+        if mode == Mode::Fixed {
+            collector.memory = elf.to_str().and_then(|path| Elf::read(path).ok());
+            collector.estimate_missing();
+        }
         collector.build_call_trees();
         Ok(collector)
     }
@@ -174,6 +184,7 @@ impl Collector {
             let symbol = self.entry(found.name, found.address, found.digits);
             if found.size > 0 {
                 symbol.size = Some(found.size);
+                symbol.declared_size = Some(found.size).max(symbol.declared_size);
             }
             if let Some((path, line)) = found.place {
                 symbol.raw_path = Some(path.to_owned());

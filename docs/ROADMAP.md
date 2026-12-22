@@ -8,6 +8,7 @@
 | v0.4 | Source file and address in results | done for `static` functions |
 | v0.4 | Choose one function by file, such as `sensor.c:process` | done |
 | v0.5 | puncover-rs: Puncover in Rust, same results, known mistakes fixed | done |
+| v0.5 | Stack size of library functions, from machine code | done for ARM |
 | v0.5 | C++ names | done for reports from puncover-rs |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
@@ -30,8 +31,8 @@ The cause is not known; the job log has the error.
 
 1. Report the three findings to Puncover with the example projects. A fix there
    helps more people than a separate tool.
-2. Estimate stack use of library functions such as `memcpy` from their machine
-   code. They have no `.su` files, and they are the largest remaining gap.
+2. Count the up to 16 B that `.su` files leave out for functions with variable
+   arguments (docs/PUNCOVER-RS.md, "Library functions").
 3. Read global functions' source files from debug information.
 4. A Zephyr sample that runs puncover-rs and StackCheck from `west build`.
 5. RISC-V: test puncover-rs on real firmware, then add it to StackCheck.

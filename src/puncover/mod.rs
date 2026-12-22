@@ -9,6 +9,7 @@
 
 pub mod cli;
 pub mod collector;
+pub mod estimate;
 pub mod export;
 pub mod html;
 pub mod lines;

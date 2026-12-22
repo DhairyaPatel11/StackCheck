@@ -675,14 +675,26 @@ impl Pages<'_> {
     fn gaps(&self, id: usize) -> String {
         let gaps = self.collector.gaps(id);
         let mut out = String::new();
-        for (ids, text) in [
-            (&gaps.unknown_stack, "Stack size unknown and counted as 0"),
+        let low = "warning\">The real stack use can be higher. ";
+        let high = "info\">";
+        for (ids, kind, text) in [
+            (
+                &gaps.unknown_stack,
+                low,
+                "Stack size unknown and counted as 0",
+            ),
             (
                 &gaps.indirect_calls,
+                low,
                 "Calls through function pointers are not counted",
             ),
-            (&gaps.dynamic_stack, "Stack frame without a fixed size"),
-            (&gaps.recursion, "Recursion, counted only once"),
+            (&gaps.dynamic_stack, low, "Stack frame without a fixed size"),
+            (&gaps.recursion, low, "Recursion, counted only once"),
+            (
+                &gaps.estimated,
+                high,
+                "No size from the compiler; upper limit worked out from the machine code",
+            ),
         ] {
             if !ids.is_empty() {
                 let links: Vec<String> = ids
@@ -694,7 +706,7 @@ impl Pages<'_> {
                     .collect();
                 let _ = writeln!(
                     out,
-                    "<div class=\"alert alert-warning\">The real stack use can be higher. {text}: {}</div>",
+                    "<div class=\"alert alert-{kind}{text}: {}</div>",
                     links.join(", ")
                 );
             }
