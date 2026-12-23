@@ -70,7 +70,12 @@ pub fn generate(output: &Path) -> Result<(), String> {
             .iter()
             .map(|scenario| scope.spawn(move || build(scenario, output)))
             .collect();
-        for (name, level) in [("interrupts", "-Os"), ("pointers", "-O2"), ("dma", "-O2")] {
+        for (name, level) in [
+            ("interrupts", "-Os"),
+            ("pointers", "-O2"),
+            ("dma", "-O2"),
+            ("heap", "-Os"),
+        ] {
             let elf = output.join(name).join("firmware.elf");
             single(name, &elf, &["-mcpu=cortex-m4", level])?;
         }

@@ -67,6 +67,30 @@ recognised by itself; name others with `--mcu`. If a buffer's place cannot be re
 matters, you get `UNKNOWN_BUFFER`; check it by hand and add `--skip FUNCTION`.
 `stackcheck check` includes all of this. [What is not covered](docs/FINDINGS.md#dma-buffers).
 
+## Is FreeRTOS's heap large enough?
+
+If FreeRTOS's heap is too small, `xTaskCreate` fails, and often nobody notices: the task
+just never runs, or the scheduler does not start. StackCheck adds up what is created for certain:
+
+```bash
+stackcheck heap firmware.elf
+```
+
+```text
+    624 B  xTaskCreate(worker) in main
+   1112 B  xTaskCreate(reader) in main
+    368 B  the idle task in vTaskStartScheduler
+    ...
+Needs at least 2632 of 2592 B that can be used
+[HEAP_TOO_SMALL] FreeRTOS's heap is at least 40 B too small: 2592 B can be used, and 2632 B
+are needed. It is not enough for xQueueGenericCreate in reader. Raise configTOTAL_HEAP_SIZE.
+```
+
+Nothing has to be typed in: sizes come from your build of the kernel. What depends on
+something that is only known on the device is named, but not counted. `--skip FUNCTION`
+leaves out what a function asks for. `stackcheck check` includes this.
+[How it works, and what is not covered](docs/FINDINGS.md#freertoss-heap).
+
 ## Find semihosting that was left in
 
 Semihosting sends `printf` output through the debugger. Without a debugger, the firmware
@@ -411,6 +435,7 @@ always fails the check, even when the reported path does not go through it.
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
 | `DMA_UNREACHABLE` | A DMA buffer is in memory that the DMA cannot reach | `dma` |
 | `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
+| `HEAP_TOO_SMALL` | FreeRTOS's heap cannot hold what is created | `heap` |
 | `SEMIHOSTING` | The firmware stops without a debugger | `startup` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
 | `TOO_BIG` | Not enough flash or RAM | `memory`, `map` |

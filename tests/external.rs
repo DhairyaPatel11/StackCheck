@@ -11,7 +11,7 @@ use stackcheck::puncover::{
 use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Status};
 use stackcheck::{
-    digest::sha256, elf::Elf, interrupts, pointers, report::Report, startup, su::StackUsage,
+    digest::sha256, elf::Elf, heap, interrupts, pointers, report::Report, startup, su::StackUsage,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -694,6 +694,55 @@ fn semihosting_is_found() {
                     );
                 }
             });
+        }
+    });
+}
+
+/// The compiler works out what is needed; one heap is just large enough.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn the_heap_is_added_up() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let build = |processor: &str, level: &str, size: u32| {
+        let name = format!("heap-{processor}{level}-{size}.elf");
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let output = Command::new(format!("{prefix}gcc"))
+            .args(["-mthumb", "-ffreestanding", "-nostdlib", "-fno-lto"])
+            .args([
+                &format!("-mcpu={processor}"),
+                level,
+                &format!("-DHEAP={size}"),
+            ])
+            .arg("-T")
+            .arg(root.join("examples/dma/link.ld"))
+            .arg(root.join("examples/heap/firmware.c"))
+            .args(["-lgcc", "-o"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let elf = Elf::read(path.to_str().unwrap()).unwrap();
+        let mut places = elf.variables.iter();
+        let (at, _) = places.find(|(_, (_, name))| name == "expected").unwrap();
+        let expected = elf.word(*at).unwrap();
+        (heap::check(&elf, &[]).unwrap().unwrap(), expected)
+    };
+    std::thread::scope(|scope| {
+        for processor in ["cortex-m0plus", "cortex-m4"] {
+            for level in ["-O0", "-Og", "-Os", "-O2", "-O3"] {
+                scope.spawn(move || {
+                    let (found, expected) = build(processor, level, 16384);
+                    let text = format!("{processor} {level}: {found:?}");
+                    assert_eq!(found.needs, expected, "{text}");
+                    assert!(found.passed(), "{text}");
+                    // Whether 3000 B more are needed depends on the device.
+                    assert!(found.notes[0].contains("pvPortMalloc in main"), "{text}");
+                    assert!(build(processor, level, expected + 8).0.passed(), "{text}");
+                    let (small, _) = build(processor, level, expected);
+                    assert_eq!(small.issues[0].status, Status::HeapTooSmall, "{text}");
+                });
+            }
         }
     });
 }

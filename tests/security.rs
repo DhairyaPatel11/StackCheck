@@ -14,7 +14,7 @@ use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
 use stackcheck::tasks;
 use stackcheck::verify::{verify, Target};
-use stackcheck::{builds, dma, map, startup};
+use stackcheck::{builds, dma, heap, map, startup};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -150,13 +150,13 @@ fn damaged_files_never_crash_the_checks() {
 #[test]
 fn damaged_firmware_never_crashes_the_interrupt_check() {
     let examples =
-        ["interrupts", "pointers", "dma"].map(|name| load(&format!("{name}/firmware.elf")));
+        ["interrupts", "pointers", "dma", "heap"].map(|name| load(&format!("{name}/firmware.elf")));
     let options = |strict| interrupts::Options {
         strict,
         ..Default::default()
     };
     many(|random| {
-        let example = &examples[random.below(2)];
+        let example = &examples[random.below(examples.len())];
         // Damage everywhere mostly breaks the headers, so aim at the code too.
         let data = if random.below(2) == 0 {
             random.damage(example)
@@ -180,6 +180,9 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
             if let Ok(found) = startup::check(&elf, &calls, &[]) {
                 render::startup(&found, Format::Github);
             }
+        }
+        if let Ok(Some(found)) = heap::check(&elf, &[]) {
+            render::heap(&found, Format::Github);
         }
         builds::sizes(&elf);
         let chip = [None, Some("STM32F407VG"), Some("STM32H743ZI")][random.below(3)];

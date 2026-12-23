@@ -207,6 +207,45 @@ Not covered: numbers that are only known at run time, which leaves a note; vecto
 RAM; and a default handler that returns or does more than wait. A handler that never returns
 and serves fewer than three entries counts as made on purpose.
 
+## FreeRTOS's heap
+
+A heap that is too small is easy to miss: `xTaskCreate` only returns an error
+([example](https://community.st.com/t5/stm32-mcus-embedded-software/stm32h7-can-t-create-second-freertos-task/td-p/147578)).
+
+`stackcheck heap` follows `main` one instruction at a time, with the values it uses, into the
+kernel's own functions and down to `pvPortMalloc`. A branch is taken if its condition is
+known. If not, both ways are followed to where they meet, and what they ask for on the way is
+named but not counted. A way that ends in an endless loop, as in an error handler, is no way
+around. After that, each task that was created is followed in the same way.
+
+Measured with the complete FreeRTOS kernel (tasks, queue, two semaphores, mutex, queue set,
+timer, event group, stream buffer, and memory that is given back). The compiler worked out
+the expected number from the kernel's own structures:
+
+| Port | Heaps | Options | Result |
+|---|---|---|---|
+| Cortex-M3 | heap_1, 2, 4 | `-O0`, `-Os`, `-O2`, `-O3`; heap_4 also `-Og` | equal to the byte |
+| Cortex-M0, Cortex-M33 | heap_4 | `-O0`, `-Og`, `-Os`, `-O2`, `-O3` | equal to the byte |
+
+With heap_4, a heap that was 8 or 16 B too small failed, and the next larger one passed
+(`-O0`, `-Og`, `-O2`). `examples/heap` repeats this with a small stand-in for the kernel. It has not been
+compared with `xPortGetFreeHeapSize` on a board.
+
+Limits:
+
+- It is the least that is needed. Requests that depend on the device, a message or a variable
+  that is read back from memory are only named, so a pass does not prove that the heap is
+  large enough.
+- FreeRTOS creates its idle task, and the queue and task for timers, in code that looks
+  uncertain. These are known by their names in the kernel and count once.
+- Memory is added up as if it were in one piece. What tasks give back later is not followed.
+- Functions called through a pointer, such as C++ constructors before `main`, are not
+  followed.
+- A function that gets the address of a variable is expected to change only this variable and
+  what lies behind it, nothing in front of it.
+- heap_3 (`malloc`) and heap_5 (several regions) have no size that can be read. The sum is
+  shown, with the result `NOT_CHECKED`.
+
 ## Semihosting
 
 Semihosting is the instruction `bkpt 0xab`. Without a debugger it causes a HardFault

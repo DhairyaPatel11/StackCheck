@@ -7,6 +7,7 @@ use crate::deepest::{self, Deepest};
 use crate::dma::Dma;
 use crate::elf::{Elf, Function};
 use crate::folder::{Checked, Checks};
+use crate::heap::Heap;
 use crate::interrupts::{self, Interrupts, Priority};
 use crate::json::{object, Value};
 use crate::map::{Map, Region};
@@ -767,7 +768,13 @@ fn hidden_notes(f: &Checked) -> usize {
         found.notes.len() + rows.sum::<usize>()
     });
     let startup = f.startup.iter().map(|found| found.notes.len());
-    tasks.chain(interrupts).chain(dma).chain(startup).sum()
+    let heap = f.heap.iter().map(|found| found.notes.len());
+    tasks
+        .chain(interrupts)
+        .chain(dma)
+        .chain(startup)
+        .chain(heap)
+        .sum()
 }
 
 /// One line for each check.
@@ -824,6 +831,16 @@ fn summary(f: &Checked) -> Vec<(&'static str, String)> {
         };
         lines.push(("DMA buffers", text));
     }
+    if let Some(found) = &f.heap {
+        let size = found
+            .usable
+            .map_or("unknown size".into(), |b| show(b.into()));
+        let mut text = format!("needs at least {} of {size}", show(found.needs.into()));
+        if !found.passed() {
+            text += ", too small";
+        }
+        lines.push(("RTOS heap", text));
+    }
     if f.startup.as_ref().is_some_and(|s| !s.passed()) {
         lines.push(("Startup", "stops without a debugger".into()));
     }
@@ -846,7 +863,8 @@ fn parts(f: &Checked, format: Format) -> Vec<String> {
     let dma_ = dma_.map(|found| dma(found, format));
     let startup_ = f.startup.as_ref().filter(|s| **s != Startup::default());
     let startup_ = startup_.map(|found| startup(found, format));
-    [memory_, tasks_, interrupts_, startup_, dma_]
+    let heap_ = f.heap.as_ref().map(|found| heap(found, format));
+    [memory_, tasks_, heap_, interrupts_, startup_, dma_]
         .into_iter()
         .flatten()
         .collect()
@@ -869,6 +887,7 @@ fn checked_json(f: &Checked) -> Value {
     });
     let dma_ = f.dma.as_ref().map(|d| part(dma(d, Format::Json)));
     let startup_ = f.startup.as_ref().map(|s| part(startup(s, Format::Json)));
+    let heap_ = f.heap.as_ref().map(|h| part(heap(h, Format::Json)));
     let [known, partly, open] = f.pointers.map(|n| n as u64);
     object([
         ("file", f.path.clone().into()),
@@ -880,6 +899,7 @@ fn checked_json(f: &Checked) -> Value {
         ("interrupts", interrupts_.unwrap_or(Value::Null)),
         ("dma", dma_.unwrap_or(Value::Null)),
         ("startup", startup_.unwrap_or(Value::Null)),
+        ("heap", heap_.unwrap_or(Value::Null)),
         (
             "pointer_calls",
             object([
@@ -1567,6 +1587,110 @@ pub fn dma(found: &Dma, format: Format) -> String {
         }
     }
     out
+}
+
+/// What FreeRTOS's heap has to hold.
+pub fn heap(found: &Heap, format: Format) -> String {
+    let title = match (found.usable, found.passed()) {
+        (None, _) => "NOT_CHECKED",
+        (_, passed) => verdict(passed),
+    };
+    let size = |bytes: Option<u32>| bytes.map(u64::from);
+    let mut out = String::new();
+    match format {
+        Format::Json => {
+            let requests = found.requests.iter().map(|r| {
+                object([
+                    ("what", r.what.clone().into()),
+                    ("function", r.function.clone().into()),
+                    ("bytes", u64::from(r.bytes).into()),
+                    ("by_task", r.by_task.into()),
+                ])
+            });
+            let issues = found.issues.iter().map(issue_json);
+            let value = object([
+                ("passed", (found.usable.is_some() && found.passed()).into()),
+                ("result", title.into()),
+                ("size", size(found.size).into()),
+                ("usable", size(found.usable).into()),
+                ("needs", u64::from(found.needs).into()),
+                ("requests", requests.collect::<Vec<_>>().into()),
+                ("issues", issues.collect::<Vec<_>>().into()),
+                ("notes", found.notes.clone().into()),
+            ]);
+            return format!("{value}\n");
+        }
+        Format::Markdown => {
+            let _ = writeln!(
+                out,
+                "### StackCheck FreeRTOS heap: {title}\n\n| Bytes | For | Created by |\n|---:|---|---|"
+            );
+            for (what, function, bytes) in together(found) {
+                let _ = writeln!(out, "| {bytes} | {} | {} |", cell(&what), cell(&function));
+            }
+            let _ = writeln!(out, "\n{}", heap_line(found));
+            for issue in &found.issues {
+                let _ = writeln!(out, "\n{}: {}", issue.status.code(), cell(&issue.message));
+            }
+            for note in &found.notes {
+                let _ = writeln!(out, "\n{}", cell(note));
+            }
+            return out;
+        }
+        Format::Text | Format::Github => {}
+    }
+    for (what, function, bytes) in together(found) {
+        let _ = writeln!(
+            out,
+            "{bytes:>7} B  {} in {}",
+            clean(&what),
+            clean(&function)
+        );
+    }
+    let _ = writeln!(out, "\n{}", heap_line(found));
+    for issue in &found.issues {
+        let _ = writeln!(out, "[{}] {}", issue.status.code(), clean(&issue.message));
+    }
+    for note in &found.notes {
+        let _ = writeln!(out, "Note: {}", clean(note));
+    }
+    let _ = writeln!(out, "{title}");
+    if format == Format::Github {
+        out = without_commands(&out);
+        for issue in &found.issues {
+            let title = format!("StackCheck {}", issue.status.code());
+            out += &annotation(&title, &issue.message);
+        }
+    }
+    out
+}
+
+fn heap_line(found: &Heap) -> String {
+    match found.usable {
+        Some(usable) => format!(
+            "Needs at least {} of {usable} B that can be used",
+            found.needs
+        ),
+        None => format!("Needs at least {} B", found.needs),
+    }
+}
+
+/// One line for each creation, which often makes several requests.
+fn together(found: &Heap) -> Vec<(String, String, u64)> {
+    let mut lines: Vec<(String, String, u64)> = Vec::new();
+    for r in &found.requests {
+        match lines.last_mut() {
+            Some((what, function, bytes))
+                if *what == r.what
+                    && *function == r.function
+                    && (what.contains('(') || r.kernel) =>
+            {
+                *bytes += u64::from(r.bytes);
+            }
+            _ => lines.push((r.what.clone(), r.function.clone(), r.bytes.into())),
+        }
+    }
+    lines
 }
 
 /// Mistakes that show as soon as the firmware starts.

@@ -11,6 +11,8 @@ use crate::calls::{decode, long_jump, wide_immediate, Branch};
 use crate::elf::{Elf, Function};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod run;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Known {
     Const(u32),
@@ -181,6 +183,11 @@ struct State {
     /// The address of something on the stack is used in a way that could
     /// change a slot unnoticed, so slots mean nothing in this function.
     exposed: bool,
+    /// The lowest variable whose address was given away. Only `run` uses it.
+    escaped: Option<i32>,
+    /// Numbers of one or two bytes on the stack, by address: size and value.
+    /// Only `run` uses them.
+    small: BTreeMap<u32, (u32, u32)>,
 }
 
 /// Registers that may point to the function's stack: r7 and sp.
@@ -228,43 +235,48 @@ impl State {
 
     /// Looks for stack addresses that got into other registers.
     fn watch(&mut self, one: &Instruction, before: &Registers) {
-        let stack = |n: u16| matches!(before[usize::from(n & 15)], Frame(_));
-        let (op, second) = (one.first, one.second);
-        self.exposed |= if one.length == 2 {
-            match op {
-                0x0040..=0x17ff => stack(op >> 3 & 7),
-                0x1800..=0x1bff => stack(op >> 3 & 7) || stack(op >> 6 & 7),
-                0x4000..=0x43ff => stack(op & 7) || stack(op >> 3 & 7),
-                // A store with an unknown index
-                0x5000..=0x55ff => stack(op >> 3 & 7) || stack(op >> 6 & 7),
-                0xc000..=0xcfff => stack(op >> 8 & 7),
-                _ => false,
-            }
-        } else {
-            let add = second & 0x8000 == 0 && matches!(op & 0xfbe0, 0xf100 | 0xf1a0);
-            match op >> 8 {
-                0xf0..=0xf7 if second & 0x8000 == 0 => stack(op) && !add,
-                0xea | 0xeb | 0xfa | 0xfb => stack(op) || stack(second),
-                // Several words, and anything exclusive
-                0xe8 | 0xe9 => {
-                    let known = matches!(op, 0xe92d | 0xe8bd) || op & 0xff60 == 0xe940;
-                    stack(op) && !known
-                }
-                0xf8 => {
-                    let simple = op & 0x80 != 0 || second & 0x0800 != 0;
-                    stack(op) && !simple && op & 0xff10 != 0xf810
-                }
-                // Floating-point stores go to words that hold no pointers,
-                // but may replace one.
-                0xed if op & 0x20 == 0 => false,
-                0xec | 0xed => stack(op) && op & 0x10 == 0 && op & 0xffbf != 0xed2d,
-                _ => false,
-            }
-        };
+        self.exposed |= misuses(one, before);
         let frame = |(n, value): (usize, &Known)| {
             matches!(value, Frame(_)) && !FRAME_REGISTERS.contains(&n)
         };
         self.exposed |= self.r.iter().enumerate().any(frame);
+    }
+}
+
+/// Whether the instruction uses a stack address in a way that is not followed.
+fn misuses(one: &Instruction, before: &Registers) -> bool {
+    let stack = |n: u16| matches!(before[usize::from(n & 15)], Frame(_));
+    let (op, second) = (one.first, one.second);
+    if one.length == 2 {
+        match op {
+            0x0040..=0x17ff => stack(op >> 3 & 7),
+            0x1800..=0x1bff => stack(op >> 3 & 7) || stack(op >> 6 & 7),
+            0x4000..=0x43ff => stack(op & 7) || stack(op >> 3 & 7),
+            // A store with an unknown index
+            0x5000..=0x55ff => stack(op >> 3 & 7) || stack(op >> 6 & 7),
+            0xc000..=0xcfff => stack(op >> 8 & 7),
+            _ => false,
+        }
+    } else {
+        let add = second & 0x8000 == 0 && matches!(op & 0xfbe0, 0xf100 | 0xf1a0);
+        match op >> 8 {
+            0xf0..=0xf7 if second & 0x8000 == 0 => stack(op) && !add,
+            0xea | 0xeb | 0xfa | 0xfb => stack(op) || stack(second),
+            // Several words, and anything exclusive
+            0xe8 | 0xe9 => {
+                let known = matches!(op, 0xe92d | 0xe8bd) || op & 0xff60 == 0xe940;
+                stack(op) && !known
+            }
+            0xf8 => {
+                let simple = op & 0x80 != 0 || second & 0x0800 != 0;
+                stack(op) && !simple && op & 0xff10 != 0xf810
+            }
+            // Floating-point stores go to words that hold no pointers,
+            // but may replace one.
+            0xed if op & 0x20 == 0 => false,
+            0xec | 0xed => stack(op) && op & 0x10 == 0 && op & 0xffbf != 0xed2d,
+            _ => false,
+        }
     }
 }
 
@@ -306,6 +318,8 @@ fn start(slots: bool) -> State {
         r: registers,
         slots: BTreeMap::new(),
         exposed: false,
+        escaped: None,
+        small: BTreeMap::new(),
     }
 }
 
@@ -411,6 +425,8 @@ pub fn facts(
             r: [Unknown; 16],
             slots: BTreeMap::new(),
             exposed: false,
+            escaped: None,
+            small: BTreeMap::new(),
         });
         let before = state.r;
         found.writes.extend(write(one, &before));
@@ -592,6 +608,8 @@ fn place(elf: &Elf, known: Known) -> Option<(u32, u32)> {
 
 fn join(elf: &Elf, mut a: State, b: &State) -> State {
     a.exposed |= b.exposed;
+    a.small.retain(|at, value| b.small.get(at) == Some(value));
+    a.escaped = a.escaped.into_iter().chain(b.escaped).min();
     a.slots.retain(|at, value| b.slots.get(at) == Some(value));
     a.r = join_registers(elf, a.r, b.r);
     a

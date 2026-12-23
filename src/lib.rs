@@ -15,6 +15,7 @@ pub mod dma;
 pub mod elf;
 pub mod folder;
 pub mod graph;
+pub mod heap;
 pub mod interrupts;
 pub mod json;
 pub mod map;

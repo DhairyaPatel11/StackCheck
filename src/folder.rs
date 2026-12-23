@@ -7,7 +7,7 @@ use crate::mcu::{self, Mcu, Need, Verdict};
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::verify::Issue;
-use crate::{builds, digest, dma, err, startup, tasks, Error, Result};
+use crate::{builds, digest, dma, err, heap, startup, tasks, Error, Result};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -73,6 +73,7 @@ pub struct Checked {
     pub interrupts: Option<Interrupts>,
     pub dma: Option<dma::Dma>,
     pub startup: Option<startup::Startup>,
+    pub heap: Option<heap::Heap>,
     /// Calls through pointers: known, partly known and open.
     pub pointers: [usize; 3],
     pub notes: Vec<String>,
@@ -93,6 +94,10 @@ impl Checked {
             }
             let main = found.stack.issues.iter();
             all.extend(main.map(|i| ("Main stack".to_owned(), i)));
+        }
+        if let Some(found) = &self.heap {
+            let what = || "FreeRTOS heap".to_owned();
+            all.extend(found.issues.iter().map(|i| (what(), i)));
         }
         for row in self.startup.iter().flat_map(|found| &found.rows) {
             all.extend(row.issues.iter().map(|i| (row.function.clone(), i)));
@@ -402,6 +407,7 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
         interrupts: None,
         dma: None,
         startup: None,
+        heap: None,
         pointers: [0; 3],
         notes: Vec::new(),
         failed: Vec::new(),
@@ -487,6 +493,9 @@ fn run(
     }
     let starting = startup::check(elf, &pointers, &quiet)?;
     checked.startup = Some(starting);
+    let is_function = |name: &&String| elf.functions.iter().any(|f| f.name == **name);
+    let named: Vec<String> = skipped.iter().filter(is_function).cloned().collect();
+    checked.heap = heap::check(elf, &named)?;
     if buffers.is_open() {
         checked.failed.push(format!(
             "{} buffers for DMA were not checked. Name the microcontroller with --mcu, or use stackcheck dma.",

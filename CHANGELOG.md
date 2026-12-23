@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck heap` and `check` add up the tasks, queues, timers and other memory that
+  FreeRTOS's heap has to hold, and report a heap that is too small (`HEAP_TOO_SMALL`).
 - `stackcheck startup` and `check` report semihosting that was left in, which stops the
   firmware when there is no debugger (`SEMIHOSTING`).
 - `stackcheck interrupts` and `check` report interrupts that are switched on without a

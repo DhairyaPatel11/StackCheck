@@ -22,6 +22,7 @@
 | v0.15 | Functions that need the most stack, with their calls | done |
 | v0.16 | Interrupts without a handler | done for Cortex-M |
 | v0.17 | Semihosting that was left in | done |
+| v0.18 | Size of FreeRTOS's heap | done for heap_1, 2 and 4 |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -32,7 +33,6 @@ Each needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 3 | FreeRTOS's heap is too small for what is created | Size of `ucHeap`, arguments of the create functions |
 | 4 | A crash is hard to explain | Register values from a fault, looked up in the firmware |
 | 5 | Unclear where flash and RAM went | Map file or symbols, as a tree whose sum is exact |
 | 6 | Tasks share newlib's heap without a lock | `__malloc_lock` does nothing |

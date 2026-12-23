@@ -6,8 +6,8 @@ use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    builds, compare, deepest, digest, dma, err, folder, interrupts, map, mcu, pointers, startup,
-    tasks, verify, Error, Result,
+    builds, compare, deepest, digest, dma, err, folder, heap, interrupts, map, mcu, pointers,
+    startup, tasks, verify, Error, Result,
 };
 
 const HELP: &str = "\
@@ -94,6 +94,12 @@ USAGE
       --mcu NAME               which microcontroller; without it, an STM32F4,
                                F7 or H7 is recognised
       --skip FUNCTION          leave out the buffers that FUNCTION names;
+                               repeatable
+
+  stackcheck heap FIRMWARE.elf [options]
+      Add up what FreeRTOS's heap has to hold: tasks, queues, timers and
+      the project's own requests that are made for certain.
+      --skip FUNCTION          do not count what this function asks for;
                                repeatable
 
   stackcheck startup FIRMWARE.elf [options]
@@ -266,6 +272,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "memory" => run_memory(rest),
         "dma" => run_dma(rest),
         "startup" => run_startup(rest),
+        "heap" => run_heap(rest),
         "map" => run_map(rest),
         "inspect" => {
             let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
@@ -534,6 +541,22 @@ fn run_dma(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::dma(&found, format),
         code,
+    })
+}
+
+fn run_heap(rest: &[String]) -> Result<Outcome> {
+    let names = ["--skip", "--format"];
+    let args = Args::parse(rest, &["FIRMWARE.elf"], &names, &["--json"])?;
+    let format = args.format()?;
+    let elf = Elf::read(&args.positional[0])?;
+    let skipped = args.options.iter().filter(|(name, _)| name == "--skip");
+    let skipped: Vec<String> = skipped.map(|(_, value)| value.clone()).collect();
+    let Some(found) = heap::check(&elf, &skipped)? else {
+        return err("no heap of FreeRTOS found (pvPortMalloc)");
+    };
+    Ok(Outcome {
+        stdout: render::heap(&found, format),
+        code: u8::from(!found.passed()),
     })
 }
 
