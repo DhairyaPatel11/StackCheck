@@ -3,6 +3,7 @@
 
 use super::html::{bytes, escape, Pages, Sort};
 use super::memory::Choice;
+use crate::crash::stack::Chain;
 use crate::crash::{self, Crash};
 use crate::folder::Checked;
 use crate::mcu::{self, percent, show, Mcu, Need, Part, Verdict};
@@ -332,6 +333,8 @@ impl Pages<'_> {
              placeholder=\"R0 = 00000000  R1 = 00000010 ...&#10;LR = 0800010b  PC = 080000bc&#10;\
              CFSR = 00008200  BFAR = 00000008\">{}</textarea>\n\
              <p><button class=\"btn btn-default\" type=\"submit\">Explain</button></p>\n</form>\n\
+             <p class=\"secondary\">With a dump of the stack, this page also shows the calls that \
+             led there. A line of it looks like <code>20001fd0: 08000123 20000010 ...</code></p>\n\
              <p class=\"secondary\">The text stays on this computer. The firmware must be the one \
              that crashed. On the command line: <code>stackcheck crash firmware.elf log.txt</code></p>",
             escape(pasted)
@@ -390,6 +393,9 @@ impl Pages<'_> {
         }
         for detail in &found.details {
             let _ = writeln!(out, "<p>{}</p>", text(detail));
+        }
+        if let Some(chain) = &found.chain {
+            out += &calls_on_stack(chain, &place);
         }
         if !found.notes.is_empty() {
             let notes = found
@@ -962,4 +968,64 @@ fn map(need: &Need, mcu: Option<&Mcu>) -> String {
         }
     }
     out + "</tbody>\n</table>\n"
+}
+
+/// The calls in the dump of a stack, the last one first.
+fn calls_on_stack(chain: &Chain, place: &dyn Fn(&crash::Place) -> String) -> String {
+    let mut out = String::from("<h3>Calls on the stack</h3>\n");
+    if chain.steps.is_empty() {
+        let _ = writeln!(
+            out,
+            "<p><span class=\"is is-open\">They could not be followed: {}.</span></p>",
+            text(&chain.end)
+        );
+    } else {
+        out += "<table class=\"table\">\n<thead><tr><th>#</th><th>Function</th>\
+                <th>Stack</th></tr></thead>\n<tbody>\n";
+        for (start, size, times) in chain.rounds() {
+            for (number, step) in chain.steps.iter().enumerate().skip(start).take(size) {
+                let how = match step.interrupted {
+                    true => " <span class=\"secondary\">interrupted here</span>",
+                    false => "",
+                };
+                let bytes = step.bytes.map_or("?".into(), |b| format!("{b} B"));
+                let _ = writeln!(
+                    out,
+                    "<tr><td>{number}</td><td>{}{how}</td><td>{bytes}</td></tr>",
+                    place(&step.place)
+                );
+            }
+            if times > 1 {
+                let what = match size {
+                    1 => "The last line repeats".to_owned(),
+                    _ => format!("The last {size} lines repeat"),
+                };
+                let _ = writeln!(
+                    out,
+                    "<tr><td></td><td class=\"secondary\" colspan=\"2\">{what}, {times} times in \
+                     all.</td></tr>"
+                );
+            }
+        }
+        let _ = writeln!(
+            out,
+            "</tbody>\n</table>\n<p class=\"secondary\">End: {}.</p>",
+            text(&chain.end)
+        );
+        if chain.unsure {
+            let _ = writeln!(
+                out,
+                "<p><span class=\"is is-near\">{}</span></p>",
+                crate::render::UNSURE
+            );
+        }
+    }
+    if !chain.possible.is_empty() {
+        out += "<p>Return addresses in the dump. Some may be left from earlier calls:</p>\n<ul>\n";
+        for one in &chain.possible {
+            let _ = writeln!(out, "<li>{}</li>", place(one));
+        }
+        out += "</ul>\n";
+    }
+    out
 }

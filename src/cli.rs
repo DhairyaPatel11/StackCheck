@@ -167,6 +167,8 @@ USAGE
       mean. LOG.txt is what the fault handler printed; - reads it from the input.
       Or give the values as one argument:
       'pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4'
+      If LOG.txt also has a dump of the stack, with lines such as
+      '20001fd0: 08000123 20000010', the calls that led to the crash are shown.
 
   stackcheck advise FIRMWARE.elf [--su-dir DIR] [--json]
       List places where the firmware could use less memory. These are leads:

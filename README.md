@@ -84,6 +84,24 @@ It needs at least the PC, and is much better with LR and CFSR. It understands wh
 NuttX, CmBacktrace and common handlers for FreeRTOS print, and values such as
 `"pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4"`. Compile with `-g` for files and lines.
 
+If the text also has a dump of the stack, you see the calls that led there and how much stack
+each one used:
+
+```text
+Calls on the stack, the last first:
+    0     8 B  add at a.c:6
+    1    48 B  mul at a.c:7
+    2     8 B  pick at a.c:10
+    3    16 B  deep at a.c:11
+       The last line repeats, 4 times in all.
+    7    16 B  sw at a.c:14
+```
+
+Old return addresses stay on every stack, so StackCheck does not simply list what looks like
+one: it works out from the machine code where each function keeps its own, and stops with a
+reason where it cannot. Copy [handler.c](examples/crash/handler.c) into your project to print
+the registers and the stack, or use `x/256xw $sp` in GDB.
+
 Use exactly the firmware file that crashed. StackCheck says so when the registers do not fit
 it. [How sure is it?](docs/FINDINGS.md#crashes)
 

@@ -85,6 +85,8 @@ impl Register {
 pub struct Registers {
     pub values: BTreeMap<Register, u32>,
     pub notes: Vec<String>,
+    /// Words of a dump of the stack, by address
+    pub stack: BTreeMap<u32, u32>,
 }
 
 impl Registers {
@@ -168,6 +170,13 @@ pub fn parse(text: &str) -> Result<Registers> {
         // "imprecise ..." contains "precise ...", so only the first counts.
         if let Some((_, bit)) = PHRASES.iter().find(|(text, _)| lower.contains(text)) {
             phrases |= 1 << bit;
+        }
+        if let Some((start, words)) = super::stack::line(line) {
+            for (at, word) in (0u32..).zip(words) {
+                let at = start.wrapping_add(4 * at);
+                found.stack.entry(at).or_insert(word);
+            }
+            continue;
         }
         let pieces = pieces(line);
         let mut at = 0;

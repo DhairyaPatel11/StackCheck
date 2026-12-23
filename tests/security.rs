@@ -455,7 +455,8 @@ fn damaged_crash_reports_and_line_tables_never_crash() {
     let firmware = load("crash/firmware.elf");
     let log = "r0/a1: 0x00000000 R4: 00000001 00000002 00000003 LR [R14] = 8000123\n\
         Precise data bus error\nCFSR: 8200 BFAR = 0x8 PC: 080000bc xPSR: 61000000\n\
-        MMFSR=1 BFSR=2 UFSR=3 HFSR=c0000002 SFSR=ff EXC_RETURN=fffffffd";
+        MMFSR=1 BFSR=2 UFSR=3 HFSR=c0000002 SFSR=ff EXC_RETURN=fffffffd\n\
+        20000f00: 0800015b 08000129 fffffff9 00000000\n20000f10  23 01 00 08 10 00 00 20";
     many(|random| {
         let log = random.damage(log.as_bytes());
         let elf = match random.below(3) {
@@ -477,6 +478,18 @@ fn damaged_crash_reports_and_line_tables_never_crash() {
         if random.below(2) == 0 {
             let bits = 1 << random.below(32);
             registers.values.insert(crash::Register::Cfsr, bits);
+        }
+        // A stack with return addresses, old ones too, and other things
+        let start = 0x2000_0f00;
+        registers.values.insert(crash::Register::Sp, start);
+        for n in 0..random.below(200) as u32 {
+            let word = match random.below(8) {
+                0 => 0xffff_fff1 + random.below(15) as u32,
+                1 => random.below(1 << 31) as u32 * 2,
+                2 => any,
+                _ => 0x0800_0001 + 2 * random.below(0xc0) as u32,
+            };
+            registers.stack.insert(start + 4 * n, word);
         }
         if let Ok(found) = crash::explain(&elf, &registers) {
             let _ = (render::crash(&found, true), render::crash(&found, false));

@@ -485,10 +485,10 @@ const TOOLS: [Tool; 8] = [
     },
     Tool {
         name: "crash",
-        about: "Explains a HardFault or other crash from the registers that the fault handler printed: function, file and line, caller, the meaning of the fault registers, and the bad address. Notes say what is uncertain.",
+        about: "Explains a HardFault or other crash from the registers that the fault handler printed: function, file and line, caller, the meaning of the fault registers, and the bad address. With a dump of the stack, also the calls that led there. Notes say what is uncertain.",
         arguments: &[
             FIRMWARE,
-            text("registers", true, "What the fault handler printed, or values such as: pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4"),
+            text("registers", true, "What the fault handler printed, or values such as: pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4. A dump of the stack can follow, in lines such as: 20001fd0: 08000123 20000010"),
         ],
     },
     Tool {

@@ -11,6 +11,7 @@ pub use why::{keepers, short_path, why, why_json, MEANING, NOTHING};
 use crate::builds::{self, Change, Pair, Problem};
 use crate::calls::Limits;
 use crate::compare::Row;
+use crate::crash::stack::{Chain, Step};
 use crate::crash::{Cause, Crash, Place};
 use crate::deepest::{self, Deepest};
 use crate::dma::Dma;
@@ -1967,11 +1968,31 @@ pub fn crash(found: &Crash, json: bool) -> String {
                 ("action", cause.action.into()),
             ])
         };
+        let chain = |chain: &Chain| {
+            let step = |step: &Step| {
+                object([
+                    ("place", place(&Some(step.place.clone()))),
+                    ("stack_bytes", step.bytes.map(u64::from).into()),
+                    ("was_interrupted", step.interrupted.into()),
+                ])
+            };
+            let possible = chain.possible.iter().map(|p| place(&Some(p.clone())));
+            object([
+                (
+                    "steps",
+                    chain.steps.iter().map(step).collect::<Vec<_>>().into(),
+                ),
+                ("end", clean(&chain.end).into()),
+                ("start_is_unsure", chain.unsure.into()),
+                ("possible", possible.collect::<Vec<_>>().into()),
+            ])
+        };
         let texts = |all: &[String]| all.iter().map(|s| clean(s)).collect::<Vec<_>>();
         let value = object([
             ("place", place(&found.place)),
             ("place_is_only_near_the_cause", found.place_is_late.into()),
             ("called_from", place(&found.caller)),
+            ("calls", found.chain.as_ref().map(chain).into()),
             ("context", found.context.as_deref().map(clean).into()),
             (
                 "causes",
@@ -2003,6 +2024,9 @@ pub fn crash(found: &Crash, json: bool) -> String {
     if found.causes.is_empty() {
         out += "\nThe cause is not known.\n";
     }
+    if let Some(chain) = &found.chain {
+        out += &calls(chain, &place);
+    }
     if !found.details.is_empty() {
         out += "\n";
     }
@@ -2014,6 +2038,55 @@ pub fn crash(found: &Crash, json: bool) -> String {
     }
     for note in &found.notes {
         let _ = writeln!(out, "Note: {}", clean(note));
+    }
+    out
+}
+
+pub const UNSURE: &str = "It is not certain where the stack began when it crashed, and another \
+                          place would give other calls. Print the 8 words that the processor saved \
+                          too, from the stack pointer that the handler got.";
+
+/// The calls in the dump of a stack.
+fn calls(chain: &Chain, place: &dyn Fn(&Place) -> String) -> String {
+    let mut out = String::new();
+    if !chain.steps.is_empty() {
+        out += "\nCalls on the stack, the last first:\n";
+    }
+    for (start, size, times) in chain.rounds() {
+        for (number, step) in chain.steps.iter().enumerate().skip(start).take(size) {
+            let how = if step.interrupted {
+                "  (interrupted here)"
+            } else {
+                ""
+            };
+            let bytes = step.bytes.map_or("   ?".into(), |b| format!("{b:4}"));
+            let _ = writeln!(out, "  {number:3}  {bytes} B  {}{how}", place(&step.place));
+        }
+        if times > 1 {
+            let what = match size {
+                1 => "The last line repeats".to_owned(),
+                _ => format!("The last {size} lines repeat"),
+            };
+            let _ = writeln!(out, "       {what}, {times} times in all.");
+        }
+    }
+    if chain.steps.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nThe calls on the stack could not be followed: {}.",
+            clean(&chain.end)
+        );
+    } else {
+        let _ = writeln!(out, "  End: {}.", clean(&chain.end));
+        if chain.unsure {
+            let _ = writeln!(out, "  {UNSURE}");
+        }
+    }
+    if !chain.possible.is_empty() {
+        out += "Return addresses in the dump. Some may be left from earlier calls:\n";
+    }
+    for one in &chain.possible {
+        let _ = writeln!(out, "  {}", place(one));
     }
     out
 }

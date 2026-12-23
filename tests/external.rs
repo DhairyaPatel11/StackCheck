@@ -1363,3 +1363,77 @@ fn what_goes_with_a_function_is_what_the_linker_leaves_out() {
         }
     }
 }
+
+/// GCC writes down for each instruction where the stack and the return address
+/// are. At every call it must be what the machine code shows.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn frames_are_those_of_gcc() {
+    use stackcheck::calls::Branch;
+    use stackcheck::crash::stack::{frame, Back};
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("frames");
+    std::fs::create_dir_all(&dir).unwrap();
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let mut compared = 0;
+    for cpu in ["cortex-m0", "cortex-m4", "cortex-m7"] {
+        for level in ["-O0", "-Os", "-O2"] {
+            let out = dir.join(format!("{cpu}{level}.elf"));
+            let status = Command::new(format!("{prefix}gcc"))
+                .args([&format!("-mcpu={cpu}"), "-mthumb", level, "-g", "-nostdlib"])
+                .args([
+                    "-T",
+                    "examples/interrupts/link.ld",
+                    "tests/data/frames.c",
+                    "-lgcc",
+                    "-o",
+                ])
+                .arg(&out)
+                .status();
+            assert!(status.unwrap().success());
+            let elf = Elf::read(out.to_str().unwrap()).unwrap();
+            let shown = Command::new(format!("{prefix}readelf"))
+                .arg("--debug-dump=frames-interp")
+                .arg(&out)
+                .output();
+            let shown = String::from_utf8(shown.unwrap().stdout).unwrap();
+            // Address, place of the stack before the call, and return address
+            let mut rows: Vec<(u32, String, String)> = Vec::new();
+            let mut column = None;
+            for line in shown.lines() {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                if words.first() == Some(&"LOC") {
+                    column = words.iter().position(|w| *w == "ra");
+                } else if words.len() > 1 && words[0].len() == 8 && words[1].starts_with('r') {
+                    let ra = column.and_then(|c| words.get(c)).unwrap_or(&"u");
+                    let at = u32::from_str_radix(words[0], 16).unwrap();
+                    rows.push((at, words[1].into(), (*ra).into()));
+                }
+            }
+            rows.sort();
+            for function in &elf.functions {
+                let frames = frame(&elf, function);
+                for (at, position) in &frames {
+                    let word = |a: u32| elf.word(a & !3).unwrap() >> (8 * (a & 2));
+                    let (first, second) = (word(*at) as u16, word(at + 2) as u16);
+                    let branch = stackcheck::calls::decode(*at, first, Some(second)).1;
+                    let calls = matches!(branch, Some(Branch::Call(_))) || first & 0xff80 == 0x4780;
+                    let row = rows.iter().rfind(|r| r.0 <= *at && r.0 >= function.address);
+                    let (true, Some((_, stack, back))) = (calls, row) else {
+                        continue;
+                    };
+                    let what = format!("{cpu} {level} {} {at:08x} {position:?}", function.name);
+                    if let Some(used) = stack.strip_prefix("r13+") {
+                        assert_eq!(used.parse(), Ok(position.used), "{what}");
+                    }
+                    let expected = match position.back {
+                        Back::Saved(below) => format!("c-{below}"),
+                        _ => "u".into(),
+                    };
+                    assert_eq!(*back, expected, "{what}");
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 150, "{compared}");
+}

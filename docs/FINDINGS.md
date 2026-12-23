@@ -395,6 +395,32 @@ What it does not claim:
   closing brace.
 - Compressed debug information (`-gz`) is not read. Then there is no line.
 
+### Calls on the stack
+
+For every instruction, StackCheck works out from the machine code how far the function has moved
+the stack pointer and where its return address is. The next step counts only if that address is
+behind a call that leads to this function.
+
+- Compared with the tables that GCC writes for debuggers (`.debug_frame`), in 90 firmware files:
+  231,895 instructions are the same and 166 differ. All 166 are on Cortex-M0+, where a function
+  ends with two `pop`; GCC leaves the first one out of its table. None of them is a call. This
+  was measured before a last correction, which makes `add sp, rN` with an unknown value unknown;
+  `tests/external.rs` repeats the comparison at the calls of nine builds.
+- A small interpreter of Cortex-M0 instructions ran `tests/data/frames.c` in six builds (`-O0` to
+  `-O3`, `-Og`, `-Os`) and was stopped at 1,800 random instructions. No chain had a wrong call,
+  1,729 were complete, and the others ended early with a reason. The dumps had old return
+  addresses in them. It was not run on a chip.
+- `examples/crash/handler.c` was compiled for Cortex-M0, M4, M23 and M33, but not run.
+
+Limits:
+
+- The chain ends at a function with an array whose size is only known when it runs (`alloca`),
+  or that is written in assembly in an unusual way.
+- Without the saved registers in the dump, the place where the stack began is worked out from
+  SP. If several places fit, the output says that it is not certain.
+- If no call can be confirmed, the return addresses in the dump are listed, and some may be old.
+- A chain stops at a task's first function. What another task did is not shown.
+
 ## DMA buffers
 
 | Microcontroller | DMA1 and DMA2 cannot reach | Source |

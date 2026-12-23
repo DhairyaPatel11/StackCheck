@@ -7,6 +7,7 @@
 
 pub mod access;
 mod registers;
+pub mod stack;
 
 pub use registers::{parse, Register, Registers};
 
@@ -15,6 +16,7 @@ use crate::elf::{Elf, Function};
 use crate::interrupts;
 use crate::lines::{self, Line};
 use access::Access;
+use stack::Chain;
 use Register::*;
 
 /// A place in the code.
@@ -40,6 +42,8 @@ pub struct Crash {
     /// The PC is only close to the cause.
     pub place_is_late: bool,
     pub caller: Option<Place>,
+    /// The calls that led there, if the text has a dump of the stack.
+    pub chain: Option<Chain>,
     /// Task or interrupt
     pub context: Option<String>,
     pub causes: Vec<Cause>,
@@ -173,13 +177,24 @@ pub fn explain(elf: &Elf, registers: &Registers) -> crate::Result<Crash> {
             ));
         }
     }
-    finder.caller(&mut crash, function);
+    if !stack_failed {
+        crash.chain = stack::chain(&finder);
+    }
+    let above = crash.chain.as_ref().and_then(|c| c.steps.get(1));
+    match above.filter(|step| !step.interrupted && function.is_some()) {
+        Some(step) => crash.caller = Some(step.place.clone()),
+        None => finder.caller(&mut crash, function),
+    }
     crash.context = finder.context(&mut crash.notes);
 
     // Lines last, all at once.
     let mut places: Vec<&mut Place> = Vec::new();
     places.extend(crash.place.as_mut());
     places.extend(crash.caller.as_mut());
+    if let Some(chain) = &mut crash.chain {
+        places.extend(chain.steps.iter_mut().map(|s| &mut s.place));
+        places.extend(&mut chain.possible);
+    }
     // The return address may already belong to the next line.
     let wanted: Vec<u32> = places.iter().map(|p| p.address).collect();
     for (place, line) in places.iter_mut().zip(lines::find(elf, &wanted)) {
@@ -296,6 +311,9 @@ impl Finder<'_> {
             return format!(
                 "it looks like the text \"{text}\", so a text was probably written over the pointer"
             );
+        }
+        if self.registers.stack.contains_key(&(address & !3)) {
+            return "on the stack".into();
         }
         match address {
             0x2000_0000..=0x3fff_ffff => "in the area of the RAM, but not in any variable",

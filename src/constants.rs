@@ -11,6 +11,7 @@ use crate::calls::{decode, long_jump, wide_immediate, Branch};
 use crate::elf::{Elf, Function};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod position;
 pub mod run;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1025,7 +1026,14 @@ fn narrow(elf: &Elf, at: u32, op: u16, state: &mut State, flow: &mut Flow) {
     match op {
         // movs rd, rm
         0x0000..=0x003f => r[low] = r[source],
-        0x0040..=0x17ff => r[low] = Unknown,
+        // lsls, as in `movs r3, #202; lsls r3, r3, #2` for a number above 255
+        0x0040..=0x07ff => {
+            r[low] = match r[source] {
+                Const(value) => Const(value << (op >> 6 & 31)),
+                _ => Unknown,
+            }
+        }
+        0x0800..=0x17ff => r[low] = Unknown,
         // adds and subs with a register or a small number
         0x1800..=0x1fff => {
             let small = u32::from(op >> 6 & 7);

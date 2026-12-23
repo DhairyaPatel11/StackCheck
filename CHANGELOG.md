@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck crash` reads a dump of the stack and shows the calls that led to the crash, with
+  the stack that each one used. `examples/crash/handler.c` is a fault handler that prints it.
 - `TASK_RETURNS`: the function of a FreeRTOS task can return, after which the kernel stops
   the whole firmware.
 - `--recursion FUNCTION=N` counts a function that calls itself, also through others, up to N
