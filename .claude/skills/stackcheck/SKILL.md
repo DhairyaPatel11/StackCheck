@@ -10,7 +10,8 @@ Check the firmware named in: $ARGUMENTS
    files, and say which you chose. For a demo use `examples/build/name-collision`.
    If there is no report, or a whole folder was given, run `stackcheck check FOLDER`
    and go on with step 3. For a DMA transfer that never ends, run
-   `stackcheck dma FIRMWARE.elf --mcu NAME`. If linking fails with "region ... overflowed", run
+   `stackcheck dma FIRMWARE.elf --mcu NAME`. For firmware that only runs with a debugger, run
+   `stackcheck startup FIRMWARE.elf`. If linking fails with "region ... overflowed", run
    `stackcheck map FOLDER`. For "what changed" or "why did it grow", run
    `stackcheck compare OLD_FOLDER NEW_FOLDER`. Add `--details` to see all notes.
 2. Run `stackcheck verify ELF REPORT --su-dir DIR --target NAME ...`. Leave out

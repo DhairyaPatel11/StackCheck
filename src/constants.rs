@@ -150,6 +150,8 @@ pub struct Facts {
     pub built: BTreeSet<u32>,
     /// Everything large enough to be an address that was in a register.
     pub numbers: BTreeSet<u32>,
+    /// Fixed addresses that words are read from.
+    pub reads: BTreeSet<u32>,
     pub writes: Vec<Write>,
     /// Values given to `basepri`, which holds back less urgent interrupts.
     pub masks: Vec<Known>,
@@ -413,6 +415,15 @@ pub fn facts(
         let before = state.r;
         found.writes.extend(write(one, &before));
         found.stores.extend(stores(one, &before));
+        // ldr rT, [rN, #offset]
+        let (base, offset) = match (one.length, one.first) {
+            (2, 0x6800..=0x6fff) => (one.first >> 3 & 7, one.first >> 4 & 0x7c),
+            (4, 0xf8d0..=0xf8df) => (one.first & 15, one.second & 0xfff),
+            _ => (15, 0),
+        };
+        if let (0..=14, Const(base)) = (base, before[usize::from(base)]) {
+            found.reads.insert(base.wrapping_add(u32::from(offset)));
+        }
         if let Some(value) = pointer(elf, one, &before) {
             found.pointers.insert(*at, value);
         }
@@ -510,6 +521,13 @@ pub fn calls_supervisor(elf: &Elf, function: &Function) -> bool {
     let code = sweep(elf, function);
     let mut all = code.values();
     all.any(|one| one.length == 2 && one.first & 0xff00 == 0xdf00)
+}
+
+/// Whether the function has this instruction of 16 bits.
+pub fn has(elf: &Elf, function: &Function, instruction: u16) -> bool {
+    let code = sweep(elf, function);
+    let mut all = code.values();
+    all.any(|one| one.length == 2 && one.first == instruction)
 }
 
 /// By how many bits the function shifts values to the left.

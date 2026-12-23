@@ -10,7 +10,9 @@ use stackcheck::puncover::{
 };
 use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Status};
-use stackcheck::{digest::sha256, elf::Elf, interrupts, pointers, report::Report, su::StackUsage};
+use stackcheck::{
+    digest::sha256, elf::Elf, interrupts, pointers, report::Report, startup, su::StackUsage,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -635,6 +637,63 @@ fn buffers_are_right_or_unknown() {
                     }
                 });
             }
+        }
+    });
+}
+
+/// Semihosting from GCC's own library, and written by hand.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn semihosting_is_found() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let (with, without) = ("--specs=rdimon.specs", "--specs=nosys.specs");
+    // Options, library, whether it is a mistake, whether there is a note
+    let cases: [(&str, &str, bool, bool); 9] = [
+        ("INIT PRINT", with, true, false),
+        ("PRINT", with, true, false),
+        ("NOTHING", with, false, false),
+        ("INIT CHECKED", with, true, false),
+        ("INIT HANDLER", with, false, true),
+        ("PRINT", without, false, false),
+        ("DATA", without, false, false),
+        ("INLINE", without, true, false),
+        ("INLINE CHECKED", without, false, true),
+    ];
+    std::thread::scope(|scope| {
+        for (processor, level) in [
+            ("cortex-m0plus", "-Os"),
+            ("cortex-m4", "-O0"),
+            ("cortex-m4", "-O2"),
+        ] {
+            let prefix = &prefix;
+            scope.spawn(move || {
+                for (n, (options, library, wrong, noted)) in cases.iter().enumerate() {
+                    let name = format!("semihosting-{processor}{level}-{n}.elf");
+                    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+                    let output = Command::new(format!("{prefix}gcc"))
+                        .args(["-mthumb", "-nostartfiles", "-Wl,--defsym=end=0x20002000"])
+                        .args([&format!("-mcpu={processor}"), level, library])
+                        .args(options.split(' ').map(|o| format!("-D{o}")))
+                        .arg("-T")
+                        .arg(root.join("examples/interrupts/link.ld"))
+                        .arg(root.join("tests/data/semihosting.c"))
+                        .arg("-o")
+                        .arg(&path)
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{output:?}");
+                    let elf = Elf::read(path.to_str().unwrap()).unwrap();
+                    let calls = pointers::find(&elf, &[]).unwrap();
+                    let found = startup::check(&elf, &calls, &[]).unwrap();
+                    let is = (!found.passed(), !found.notes.is_empty());
+                    assert_eq!(
+                        is,
+                        (*wrong, *noted),
+                        "{processor} {level} {options}: {found:?}"
+                    );
+                }
+            });
         }
     });
 }

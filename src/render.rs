@@ -12,6 +12,7 @@ use crate::json::{object, Value};
 use crate::map::{Map, Region};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::pointers;
+use crate::startup::Startup;
 use crate::tasks;
 use crate::verify::{Finding, Issue, Status};
 use std::collections::{BTreeMap, BTreeSet};
@@ -765,7 +766,8 @@ fn hidden_notes(f: &Checked) -> usize {
         let rows = found.rows.iter().map(|r| r.notes.len());
         found.notes.len() + rows.sum::<usize>()
     });
-    tasks.chain(interrupts).chain(dma).sum()
+    let startup = f.startup.iter().map(|found| found.notes.len());
+    tasks.chain(interrupts).chain(dma).chain(startup).sum()
 }
 
 /// One line for each check.
@@ -822,6 +824,9 @@ fn summary(f: &Checked) -> Vec<(&'static str, String)> {
         };
         lines.push(("DMA buffers", text));
     }
+    if f.startup.as_ref().is_some_and(|s| !s.passed()) {
+        lines.push(("Startup", "stops without a debugger".into()));
+    }
     let [known, partly, open] = f.pointers;
     if known + partly + open > 0 {
         let text = format!("{known} calls known, {partly} partly known, {open} open");
@@ -839,7 +844,9 @@ fn parts(f: &Checked, format: Format) -> Vec<String> {
     let memory_ = memory_.map(|(need, row)| memory(need, std::slice::from_ref(row), true, format));
     let dma_ = f.dma.as_ref().filter(|d| !d.rows.is_empty());
     let dma_ = dma_.map(|found| dma(found, format));
-    [memory_, tasks_, interrupts_, dma_]
+    let startup_ = f.startup.as_ref().filter(|s| **s != Startup::default());
+    let startup_ = startup_.map(|found| startup(found, format));
+    [memory_, tasks_, interrupts_, startup_, dma_]
         .into_iter()
         .flatten()
         .collect()
@@ -861,6 +868,7 @@ fn checked_json(f: &Checked) -> Value {
         part(memory(need, &rows, f.fits.is_some(), Format::Json))
     });
     let dma_ = f.dma.as_ref().map(|d| part(dma(d, Format::Json)));
+    let startup_ = f.startup.as_ref().map(|s| part(startup(s, Format::Json)));
     let [known, partly, open] = f.pointers.map(|n| n as u64);
     object([
         ("file", f.path.clone().into()),
@@ -871,6 +879,7 @@ fn checked_json(f: &Checked) -> Value {
         ("tasks", tasks_.unwrap_or(Value::Null)),
         ("interrupts", interrupts_.unwrap_or(Value::Null)),
         ("dma", dma_.unwrap_or(Value::Null)),
+        ("startup", startup_.unwrap_or(Value::Null)),
         (
             "pointer_calls",
             object([
@@ -1555,6 +1564,74 @@ pub fn dma(found: &Dma, format: Format) -> String {
         }
         if found.is_open() {
             out += &annotation("StackCheck NOT_CHECKED", "DMA buffers: add --mcu NAME");
+        }
+    }
+    out
+}
+
+/// Mistakes that show as soon as the firmware starts.
+pub fn startup(found: &Startup, format: Format) -> String {
+    let title = verdict(found.passed());
+    let issues = || {
+        let rows = found.rows.iter();
+        rows.flat_map(|r| r.issues.iter().map(move |i| (&r.function, i)))
+    };
+    let mut out = String::new();
+    match format {
+        Format::Json => {
+            let rows = found.rows.iter().map(|r| {
+                let issues = r.issues.iter().map(issue_json);
+                object([
+                    ("function", r.function.clone().into()),
+                    ("issues", issues.collect::<Vec<_>>().into()),
+                ])
+            });
+            let value = object([
+                ("passed", found.passed().into()),
+                ("functions", rows.collect::<Vec<_>>().into()),
+                ("notes", found.notes.clone().into()),
+            ]);
+            return format!("{value}\n");
+        }
+        Format::Markdown => {
+            let _ = writeln!(out, "### StackCheck startup: {title}\n");
+            if !found.passed() {
+                out += "| Function | Result | Details |\n|---|---|---|\n";
+            }
+            for (function, issue) in issues() {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} |",
+                    cell(function),
+                    issue.status.code(),
+                    cell(&issue.message)
+                );
+            }
+            for note in &found.notes {
+                let _ = writeln!(out, "\n{}", cell(note));
+            }
+            return out;
+        }
+        Format::Text | Format::Github => {}
+    }
+    for (function, issue) in issues() {
+        let _ = writeln!(
+            out,
+            "[{}] {}\n  {}\n",
+            issue.status.code(),
+            clean(function),
+            clean(&issue.message)
+        );
+    }
+    for note in &found.notes {
+        let _ = writeln!(out, "Note: {}", clean(note));
+    }
+    let _ = writeln!(out, "{title}");
+    if format == Format::Github {
+        out = without_commands(&out);
+        for (function, issue) in issues() {
+            let title = format!("StackCheck {}", issue.status.code());
+            out += &annotation(&title, &format!("{function}: {}", issue.message));
         }
     }
     out

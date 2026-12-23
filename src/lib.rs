@@ -24,6 +24,7 @@ pub mod pointers;
 pub mod puncover;
 pub mod render;
 pub mod report;
+pub mod startup;
 pub mod su;
 pub mod tasks;
 pub mod verify;

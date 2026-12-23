@@ -67,6 +67,25 @@ recognised by itself; name others with `--mcu`. If a buffer's place cannot be re
 matters, you get `UNKNOWN_BUFFER`; check it by hand and add `--skip FUNCTION`.
 `stackcheck check` includes all of this. [What is not covered](docs/FINDINGS.md#dma-buffers).
 
+## Find semihosting that was left in
+
+Semihosting sends `printf` output through the debugger. Without a debugger, the firmware
+stops at the first use, so it works on your desk and nowhere else.
+
+```bash
+stackcheck startup firmware.elf
+```
+
+```text
+[SEMIHOSTING] initialise_monitor_handles
+  It uses semihosting (Reset_Handler -> main -> initialise_monitor_handles), which needs a
+  debugger. Without one, the firmware stops here. ...
+```
+
+Semihosting that is only linked, or only used after a failure such as `abort`, is a note and
+not a mistake. If the code looks for a debugger first, add `--skip FUNCTION`.
+`stackcheck check` includes this. [What is not covered](docs/FINDINGS.md#semihosting).
+
 ## When the firmware is too big to link
 
 `region FLASH overflowed by 1868 bytes` leaves you without a firmware file, but the linker
@@ -392,6 +411,7 @@ always fails the check, even when the reported path does not go through it.
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
 | `DMA_UNREACHABLE` | A DMA buffer is in memory that the DMA cannot reach | `dma` |
 | `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
+| `SEMIHOSTING` | The firmware stops without a debugger | `startup` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
 | `TOO_BIG` | Not enough flash or RAM | `memory`, `map` |
 | `RAM_SPLIT` | Fits only if some variables move to another block of RAM | `memory` |

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck startup` and `check` report semihosting that was left in, which stops the
+  firmware when there is no debugger (`SEMIHOSTING`).
 - `stackcheck interrupts` and `check` report interrupts that are switched on without a
   handler (`MISSING_HANDLER`), also if `extern "C"` is missing in C++.
 - `stackcheck deepest` lists the functions that need the most stack with everything they call.

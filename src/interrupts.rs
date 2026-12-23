@@ -125,7 +125,7 @@ const ZEPHYR_THREAD_ONLY: [&str; 5] = [
     "z_impl_k_thread_join",
 ];
 /// After these, the firmware has failed already.
-const FAILURE: [&str; 11] = [
+pub(crate) const FAILURE: [&str; 11] = [
     "__assert_func",
     "__assert",
     "assert_post_action",

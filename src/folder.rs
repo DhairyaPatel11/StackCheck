@@ -7,7 +7,7 @@ use crate::mcu::{self, Mcu, Need, Verdict};
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::verify::Issue;
-use crate::{builds, digest, dma, err, tasks, Error, Result};
+use crate::{builds, digest, dma, err, startup, tasks, Error, Result};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -72,6 +72,7 @@ pub struct Checked {
     pub tasks: Option<Vec<tasks::Row>>,
     pub interrupts: Option<Interrupts>,
     pub dma: Option<dma::Dma>,
+    pub startup: Option<startup::Startup>,
     /// Calls through pointers: known, partly known and open.
     pub pointers: [usize; 3],
     pub notes: Vec<String>,
@@ -92,6 +93,9 @@ impl Checked {
             }
             let main = found.stack.issues.iter();
             all.extend(main.map(|i| ("Main stack".to_owned(), i)));
+        }
+        for row in self.startup.iter().flat_map(|found| &found.rows) {
+            all.extend(row.issues.iter().map(|i| (row.function.clone(), i)));
         }
         for row in self.dma.iter().flat_map(|found| &found.rows) {
             all.extend(row.issues.iter().map(|i| (row.function.clone(), i)));
@@ -397,6 +401,7 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
         tasks: None,
         interrupts: None,
         dma: None,
+        startup: None,
         pointers: [0; 3],
         notes: Vec::new(),
         failed: Vec::new(),
@@ -469,6 +474,19 @@ fn run(
         let text = format!("--skip {name} leaves out the DMA buffers of this function.");
         checked.notes.push(text);
     }
+    let asking = startup::asking(elf);
+    let quiet: Vec<String> = skipped
+        .iter()
+        .filter(|s| asking.contains(s))
+        .cloned()
+        .collect();
+    for name in &quiet {
+        left_out.insert(name.clone());
+        let text = format!("--skip {name} leaves out the semihosting of this function.");
+        checked.notes.push(text);
+    }
+    let starting = startup::check(elf, &pointers, &quiet)?;
+    checked.startup = Some(starting);
     if buffers.is_open() {
         checked.failed.push(format!(
             "{} buffers for DMA were not checked. Name the microcontroller with --mcu, or use stackcheck dma.",

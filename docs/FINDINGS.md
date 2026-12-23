@@ -207,6 +207,31 @@ Not covered: numbers that are only known at run time, which leaves a note; vecto
 RAM; and a default handler that returns or does more than wait. A handler that never returns
 and serves fewer than three entries counts as made on purpose.
 
+## Semihosting
+
+Semihosting is the instruction `bkpt 0xab`. Without a debugger it causes a HardFault
+([Interrupt blog](https://interrupt.nordicsemi.com/blog/arm-semihosting)). It comes into the
+firmware with `--specs=rdimon.specs`: 40 places in this GCC's `librdimon.a` have it, and none
+in `libc.a` or `libnosys.a`.
+
+`stackcheck startup` follows calls from the start of the firmware and from every function
+whose address is stored, such as tasks and interrupt handlers. Tried with GCC's real library
+on a Cortex-M0+ (`-Os`) and an M4 (`-O0`, `-O2`): used through `initialise_monitor_handles`,
+through `printf` alone, and written by hand, it is found. Only linked, or with the same
+number in a table, it is not reported.
+
+Limits:
+
+- It is not known whether a call really happens. A function that is called only in a debug
+  mode is reported; add `--skip`.
+- A function that has the instruction itself and reads DHCSR, which says whether there is a
+  debugger, is trusted. So is a function with "HardFault" in its name that knows the
+  instruction. Whether they do it correctly is not checked.
+- Calls through function pointers that StackCheck cannot follow are not seen, but the
+  functions behind them count as used if their address is stored.
+- Other output that only a debugger reads, such as ITM and RTT, does not stop the firmware
+  by itself and is not looked for.
+
 ## DMA buffers
 
 | Microcontroller | DMA1 and DMA2 cannot reach | Source |

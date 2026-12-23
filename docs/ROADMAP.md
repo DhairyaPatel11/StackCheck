@@ -21,6 +21,7 @@
 | v0.14 | DMA buffers in memory that the DMA cannot reach (STM32) | done |
 | v0.15 | Functions that need the most stack, with their calls | done |
 | v0.16 | Interrupts without a handler | done for Cortex-M |
+| v0.17 | Semihosting that was left in | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -31,7 +32,6 @@ Each needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 2 | Semihosting is left in, so the firmware stops without a debugger | `bkpt 0xab` that can be reached |
 | 3 | FreeRTOS's heap is too small for what is created | Size of `ucHeap`, arguments of the create functions |
 | 4 | A crash is hard to explain | Register values from a fault, looked up in the firmware |
 | 5 | Unclear where flash and RAM went | Map file or symbols, as a tree whose sum is exact |

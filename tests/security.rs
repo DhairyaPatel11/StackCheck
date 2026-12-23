@@ -14,7 +14,7 @@ use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
 use stackcheck::tasks;
 use stackcheck::verify::{verify, Target};
-use stackcheck::{builds, dma, map};
+use stackcheck::{builds, dma, map, startup};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -168,9 +168,19 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
                     *byte = random.below(256) as u8;
                 }
             }
+            // Semihosting somewhere
+            let at = 0x1000 + 2 * random.below(500);
+            if let Some(two) = data.get_mut(at..at + 2) {
+                two.copy_from_slice(&[0xab, 0xbe]);
+            }
             data
         };
         let Ok(elf) = Elf::parse(data) else { return };
+        if let Ok(calls) = pointers::find(&elf, &[]) {
+            if let Ok(found) = startup::check(&elf, &calls, &[]) {
+                render::startup(&found, Format::Github);
+            }
+        }
         builds::sizes(&elf);
         let chip = [None, Some("STM32F407VG"), Some("STM32H743ZI")][random.below(3)];
         if let Ok(found) = dma::check(&elf, chip, &[]) {
