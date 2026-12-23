@@ -4,6 +4,15 @@ inputs:
   folder:
     description: Build folder. Finds all firmware in it and runs every check; needs no elf and no report
     default: ""
+  baseline:
+    description: Build folder of the version to compare folder with. Then only new problems fail, and su-dir is not used
+    default: ""
+  max-flash-growth:
+    description: With baseline, the most that flash may grow, such as 1K
+    default: ""
+  max-ram-growth:
+    description: With baseline, the most that RAM may grow, such as 256
+    default: ""
   elf:
     description: Linked, unstripped firmware ELF, to check a report
     default: ""
@@ -47,6 +56,9 @@ runs:
       # Inputs go through the environment so they cannot inject shell code.
       env:
         FOLDER: ${{ inputs.folder }}
+        BASELINE: ${{ inputs.baseline }}
+        MAX_FLASH: ${{ inputs.max-flash-growth }}
+        MAX_RAM: ${{ inputs.max-ram-growth }}
         ELF: ${{ inputs.elf }}
         REPORT: ${{ inputs.report }}
         TARGETS: ${{ inputs.targets }}
@@ -74,12 +86,29 @@ runs:
         if [ -n "$STAMP" ]; then shared+=(--stamp "$STAMP"); fi
         tool="$RUNNER_TEMP/stackcheck/bin/stackcheck"
         result=0
+        if [ -z "$BASELINE" ] && [ -n "$MAX_FLASH$MAX_RAM" ]; then
+          echo "::error::max-flash-growth and max-ram-growth need baseline"
+          exit 2
+        fi
+        if [ -n "$BASELINE" ] && [ -z "$FOLDER" ]; then
+          echo "::error::baseline needs folder"
+          exit 2
+        fi
         if [ -n "$FOLDER" ]; then
           options=("${calls[@]}")
-          if [ -n "$SU_DIR" ]; then options+=(--su-dir "$SU_DIR"); fi
           if [ -n "$MCU" ]; then options+=("--mcu=$MCU"); fi
-          "$tool" check "${options[@]}" --format markdown -- "$FOLDER" >> "$GITHUB_STEP_SUMMARY" || true
-          "$tool" check "${options[@]}" --format github -- "$FOLDER" || result=$?
+          if [ -n "$BASELINE" ]; then
+            command=compare
+            folders=("$BASELINE" "$FOLDER")
+            if [ -n "$MAX_FLASH" ]; then options+=("--max-flash-growth=$MAX_FLASH"); fi
+            if [ -n "$MAX_RAM" ]; then options+=("--max-ram-growth=$MAX_RAM"); fi
+          else
+            command=check
+            folders=("$FOLDER")
+            if [ -n "$SU_DIR" ]; then options+=(--su-dir "$SU_DIR"); fi
+          fi
+          "$tool" "$command" "${options[@]}" --format markdown -- "${folders[@]}" >> "$GITHUB_STEP_SUMMARY" || true
+          "$tool" "$command" "${options[@]}" --format github -- "${folders[@]}" || result=$?
           if [ -z "$ELF$REPORT" ]; then exit "$result"; fi
         fi
         check() {

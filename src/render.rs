@@ -1,5 +1,6 @@
 //! Turns results into text, JSON, Markdown or GitHub annotations.
 
+use crate::builds::{self, Change, Pair, Problem};
 use crate::compare::Row;
 use crate::elf::{Elf, Function};
 use crate::folder::{Checked, Checks};
@@ -860,6 +861,241 @@ fn checked_json(f: &Checked) -> Value {
         ),
         ("not_checked", f.failed.clone().into()),
         ("notes", f.notes.clone().into()),
+    ])
+}
+
+/// What changed between two builds.
+pub fn builds(pairs: &[Pair], details: bool, format: Format) -> String {
+    let verdict = match builds::exit_code(pairs) {
+        0 => "PASS",
+        1 => "FAIL",
+        _ => "NOT_CHECKED",
+    };
+    let mut out = String::new();
+    if format == Format::Json {
+        let list: Vec<Value> = pairs.iter().map(pair_json).collect();
+        let value = object([
+            ("passed", (verdict == "PASS").into()),
+            ("firmware", list.into()),
+        ]);
+        return format!("{value}\n");
+    }
+    let markdown = format == Format::Markdown;
+    if markdown {
+        let _ = writeln!(out, "## StackCheck changes: {verdict}");
+    }
+    let shown = |text: &str| if markdown { cell(text) } else { clean(text) };
+    for p in pairs {
+        if markdown {
+            let _ = writeln!(out, "\n### {}: {}", shown(p.path()), p.code());
+        } else {
+            let _ = writeln!(out, "[{}] {}", p.code(), shown(p.path()));
+        }
+        if let (Some(old), Some(new)) = (&p.old_path, &p.new_path) {
+            if old != new {
+                let _ = writeln!(
+                    out,
+                    "{}Compared with {}",
+                    if markdown { "\n" } else { "  " },
+                    shown(old)
+                );
+            }
+        }
+        // Without its own value, a total could not be read.
+        let mut rows: Vec<&Change> = p
+            .totals
+            .iter()
+            .filter(|t| t.old.or(t.new).is_some())
+            .collect();
+        rows.extend(p.stacks.iter().filter(|s| details || s.by() != 0));
+        out += &change_table(&rows, "Needs", markdown);
+        if p.old_path.is_some() && !p.stacks.is_empty() && p.stacks.iter().all(|s| s.by() == 0) {
+            let _ = writeln!(
+                out,
+                "{}No task needs more or less stack.",
+                if markdown { "\n" } else { "\n  " }
+            );
+        }
+        for (kind, what) in ["flash", "RAM"].into_iter().enumerate() {
+            let all = &p.causes[kind];
+            if all.is_empty() && p.unnamed[kind] == 0 || p.old_path.is_none() {
+                continue;
+            }
+            let most = if details {
+                all.len()
+            } else {
+                all.len().min(LARGEST)
+            };
+            let title = format!("Changes in {what}");
+            out += &change_table(&all[..most].iter().collect::<Vec<_>>(), &title, markdown);
+            let mut rest = Vec::new();
+            if all.len() > most {
+                let sum: i128 = all[most..].iter().map(Change::by).sum();
+                rest.push(format!("{} smaller changes: {sum:+} B", all.len() - most));
+            }
+            if p.unnamed[kind] != 0 {
+                let text = "without a name, such as strings and padding";
+                rest.push(format!("{:+} B {text}", p.unnamed[kind]));
+            }
+            for line in rest {
+                let _ = writeln!(out, "{}{line}", if markdown { "\n" } else { "  " });
+            }
+        }
+        for (title, problems) in [("New problems", &p.new_problems), ("Solved", &p.solved)] {
+            if problems.is_empty() {
+                continue;
+            }
+            let _ = writeln!(
+                out,
+                "{}",
+                if markdown {
+                    format!("\n**{title}**\n")
+                } else {
+                    format!("\n  {title}")
+                }
+            );
+            for Problem {
+                name,
+                code,
+                message,
+            } in problems
+            {
+                let (name, message) = (shown(name), shown(message));
+                let _ = match (markdown, title) {
+                    (true, "Solved") => writeln!(out, "- {} {name}", cell(code)),
+                    (true, _) => writeln!(out, "- **{}** {name}: {message}", cell(code)),
+                    (false, "Solved") => writeln!(out, "  [{code}] {name}"),
+                    (false, _) => writeln!(out, "  [{code}] {name}\n    {message}"),
+                };
+            }
+        }
+        let start = if markdown { "\n" } else { "  " };
+        if !markdown && !(p.failed.is_empty() && p.notes.is_empty() && p.remaining == 0) {
+            out.push('\n');
+        }
+        for reason in &p.failed {
+            let _ = writeln!(out, "{start}Not checked: {}", shown(reason));
+        }
+        for note in &p.notes {
+            let _ = writeln!(out, "{start}Note: {}", shown(note));
+        }
+        if p.remaining > 0 {
+            let _ = writeln!(
+                out,
+                "{start}Problems in both builds: {}. Show them with stackcheck check.",
+                p.remaining
+            );
+        }
+        if !markdown {
+            out.push('\n');
+        }
+    }
+    if markdown {
+        return out;
+    }
+    let _ = writeln!(out, "{verdict}");
+    if format == Format::Github {
+        out = without_commands(&out);
+        for p in pairs {
+            for Problem {
+                name,
+                code,
+                message,
+            } in &p.new_problems
+            {
+                let text = format!("{}: {name}: {message}", p.path());
+                out += &annotation(&format!("StackCheck {code}"), &text);
+            }
+            for reason in &p.failed {
+                out += &annotation("StackCheck NOT_CHECKED", &format!("{}: {reason}", p.path()));
+            }
+        }
+    }
+    out
+}
+
+/// Without `--details`, at most this many causes are shown.
+const LARGEST: usize = 10;
+
+fn change_table(rows: &[&Change], title: &str, markdown: bool) -> String {
+    let mut out = String::new();
+    if rows.is_empty() {
+        return out;
+    }
+    let old = |c: &Change| c.old.map_or("new".into(), show);
+    let new = |c: &Change| c.new.map_or("removed".into(), show);
+    let by = |c: &Change| format!("{:+} B", c.by());
+    if markdown {
+        let _ = writeln!(
+            out,
+            "\n| {title} | Old | New | Change |\n|---|---:|---:|---:|"
+        );
+        for c in rows {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} |",
+                cell(&c.name),
+                old(c),
+                new(c),
+                by(c)
+            );
+        }
+        return out;
+    }
+    let names: Vec<String> = rows.iter().map(|c| clean(&c.name)).collect();
+    let lengths = names.iter().map(|n| n.chars().count());
+    let width = lengths.chain([title.len()]).max().unwrap_or(0).min(60);
+    let _ = writeln!(
+        out,
+        "\n  {title:<width$} {:>10} {:>10} {:>10}",
+        "Old", "New", "Change"
+    );
+    for (c, name) in rows.iter().zip(&names) {
+        let _ = writeln!(
+            out,
+            "  {name:<width$} {:>10} {:>10} {:>10}",
+            old(c),
+            new(c),
+            by(c)
+        );
+    }
+    out
+}
+
+fn pair_json(p: &Pair) -> Value {
+    let changes = |all: &[Change]| -> Value {
+        let one = |c: &Change| {
+            object([
+                ("name", c.name.clone().into()),
+                ("old_bytes", c.old.into()),
+                ("new_bytes", c.new.into()),
+            ])
+        };
+        all.iter().map(one).collect::<Vec<_>>().into()
+    };
+    let problems = |all: &[Problem]| -> Value {
+        let one = |p: &Problem| {
+            object([
+                ("name", p.name.clone().into()),
+                ("status", p.code.into()),
+                ("message", p.message.clone().into()),
+            ])
+        };
+        all.iter().map(one).collect::<Vec<_>>().into()
+    };
+    object([
+        ("old_file", p.old_path.clone().into()),
+        ("new_file", p.new_path.clone().into()),
+        ("status", p.code().into()),
+        ("totals", changes(&p.totals)),
+        ("stacks", changes(&p.stacks)),
+        ("flash_changes", changes(&p.causes[0])),
+        ("ram_changes", changes(&p.causes[1])),
+        ("new_problems", problems(&p.new_problems)),
+        ("solved_problems", problems(&p.solved)),
+        ("problems_in_both", (p.remaining as u64).into()),
+        ("not_checked", p.failed.clone().into()),
+        ("notes", p.notes.clone().into()),
     ])
 }
 

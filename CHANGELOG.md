@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck compare` also takes two build folders or `.elf` files. It shows what flash, RAM
+  and every task's stack need changed by, which functions caused it, and which problems are
+  new. The GitHub Action has `baseline`, `max-flash-growth` and `max-ram-growth` for it.
 - `stackcheck check FOLDER` finds all firmware in a build folder and runs every check on it,
   without a report. The GitHub Action has a `folder` input for it.
 - `stackcheck pointers` and a **Pointers** page show where calls through function pointers

@@ -20,7 +20,7 @@ docs/ROADMAP.md for what is next.
 `constants.rs` follows constants through machine code, `tasks.rs` uses it to find RTOS tasks, `interrupts.rs` to read priorities, and `pointers.rs` to find the targets of function pointers.
 `mcu.rs` holds the microcontrollers and the memory check; `puncover/advice.rs` finds waste, `puncover/memory.rs` draws both pages.
 `folder.rs` finds the firmware in a folder and runs all checks.
-`names.rs` compares C++ names with symbols. `verify.rs` decides, `compare.rs` compares builds, `render.rs` prints, `cli.rs`
+`names.rs` compares C++ names with symbols. `verify.rs` decides, `compare.rs` compares reports, `builds.rs` compares builds, `render.rs` prints, `cli.rs`
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
 `src/puncover` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their

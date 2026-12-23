@@ -7,7 +7,7 @@ use crate::mcu::{self, Mcu, Need, Verdict};
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::verify::Issue;
-use crate::{digest, err, tasks, Error, Result};
+use crate::{builds, digest, err, tasks, Error, Result};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ pub struct Checked {
     /// How many `.su` files were used.
     pub usage: usize,
     pub need: Option<Need>,
+    /// Flash and RAM of each function and variable.
+    pub sizes: builds::Sizes,
     pub fits: Option<(Mcu, Verdict, Vec<String>)>,
     /// `None` without FreeRTOS or Zephyr.
     pub tasks: Option<Vec<tasks::Row>>,
@@ -196,6 +198,19 @@ fn shown(path: &Path) -> String {
     }
 }
 
+/// Whether `path` is a folder or an ELF file, and not a report.
+pub fn is_build(path: &str) -> Result<bool> {
+    let path = Path::new(path);
+    if path.is_dir() {
+        return Ok(true);
+    }
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(4).read_to_end(&mut start))
+        .map_err(|e| failed(path, &e))?;
+    Ok(start == *b"\x7fELF")
+}
+
 fn failed(path: &Path, error: &std::io::Error) -> Error {
     Error(format!("cannot read {}: {error}", shown(path)))
 }
@@ -327,6 +342,7 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
         same: paths[1..].iter().map(|p| shown(p)).collect(),
         usage: 0,
         need: None,
+        sizes: builds::Sizes::new(),
         fits: None,
         tasks: None,
         interrupts: None,
@@ -361,6 +377,7 @@ fn run(
         (mcu.clone(), verdict, reasons)
     });
     checked.need = Some(need);
+    checked.sizes = builds::sizes(elf);
 
     let usage = match &options.su_dir {
         Some(folder) => {

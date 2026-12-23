@@ -9,7 +9,8 @@ Check the firmware named in: $ARGUMENTS
 1. If no files were given, look for a `.elf`, a Puncover `.json` report and `.su`
    files, and say which you chose. For a demo use `examples/build/name-collision`.
    If there is no report, or a whole folder was given, run `stackcheck check FOLDER`
-   and go on with step 3. Add `--details` to see all notes.
+   and go on with step 3. For "what changed" or "why did it grow", run
+   `stackcheck compare OLD_FOLDER NEW_FOLDER`. Add `--details` to see all notes.
 2. Run `stackcheck verify ELF REPORT --su-dir DIR --target NAME ...`. Leave out
    `--su-dir` only if there are no `.su` files, and say the check was weaker.
    If `stackcheck` is not found, use `cargo run --release --` in this project.

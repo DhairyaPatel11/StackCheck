@@ -4,6 +4,7 @@
 //! and optionally with the compiler's own `.su` files. The [`puncover`] module
 //! is a Rust port of Puncover itself.
 
+pub mod builds;
 pub mod calls;
 pub mod cli;
 pub mod compare;

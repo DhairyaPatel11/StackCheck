@@ -4,6 +4,7 @@
 
 mod common;
 use common::{elf, func};
+use stackcheck::builds;
 use stackcheck::elf::Elf;
 use stackcheck::interrupts;
 use stackcheck::mcu;
@@ -169,6 +170,7 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
             data
         };
         let Ok(elf) = Elf::parse(data) else { return };
+        builds::sizes(&elf);
         for strict in [false, true] {
             if let (Ok(found), Ok(with)) = (tasks::find(&elf, &[]), pointers::find(&elf, &[])) {
                 tasks::calculate(&elf, &found, None, &with, false);

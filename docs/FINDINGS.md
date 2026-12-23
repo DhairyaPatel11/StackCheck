@@ -175,6 +175,21 @@ Not covered: C++ virtual functions in most cases, pointers that are copied toget
 whole structure, and code that builds addresses by calculation. An open call never makes
 `tasks` or `interrupts` claim that everything was counted; `--strict` fails on it.
 
+## Comparing two builds
+
+`stackcheck compare` adds up functions and variables by name. Static functions also keep
+their file name, and copies that the compiler makes (`.part.0`, `.isra.3`) count with the
+original function. The numbers always add up: what no name explains, such as strings and
+padding, is shown as its own line.
+
+The sensor logger was compared with its corrected version at `-O2`: all five planted
+mistakes appear as new in one direction and as solved in the other. `-Os` against `-O2`
+shows +328 B of flash and the two stacks that got worse, and leaves out the three
+interrupt mistakes that both have.
+
+Not covered: a renamed function or task looks like one removed and one new, and a task
+whose stack need grew without running out is only listed, unless you set `--max-growth`.
+
 ## Memory
 
 `stackcheck memory` adds up the sections that take flash or RAM, and gaps below 1 KB

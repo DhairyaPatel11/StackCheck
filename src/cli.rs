@@ -6,7 +6,7 @@ use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    compare, digest, err, folder, interrupts, mcu, pointers, tasks, verify, Error, Result,
+    builds, compare, digest, err, folder, interrupts, mcu, pointers, tasks, verify, Error, Result,
 };
 
 const HELP: &str = "\
@@ -80,8 +80,20 @@ USAGE
                                STM32F407VG or 'Blue Pill'
       --flash SIZE --ram SIZE  check your own sizes, such as 512K and 96K
 
+  stackcheck compare OLD NEW [options]
+      Compare two build folders, or two .elf files: flash, RAM, the stack of
+      every task, and which functions and variables changed. Fails if the new
+      build has a problem that the old one did not have.
+      --max-flash-growth SIZE  also fail if flash grows by more, such as 1K
+      --max-ram-growth SIZE    the same for RAM
+      --max-growth BYTES       the same for the stack need of any task
+      --mcu NAME               also check that it still fits
+      --details                show every change, not only the largest
+      --strict, --skip, --call, --stack, --priority, --priority-bits
+                               as for check
+
   stackcheck compare OLD.json NEW.json [options]
-      Show stack changes between two builds.
+      Show stack changes between two Puncover reports.
       --elf FIRMWARE.elf       also verify NEW against its firmware
       --su-dir DIR             with --elf, also check against .su files
       --strict                 with --elf, as for verify
@@ -451,11 +463,33 @@ fn run_memory(rest: &[String]) -> Result<Outcome> {
     })
 }
 
+/// Options of `compare` that only one kind of input has.
+const FOR_BUILDS: [&str; 9] = [
+    "--max-flash-growth",
+    "--max-ram-growth",
+    "--mcu",
+    "--skip",
+    "--call",
+    "--stack",
+    "--priority",
+    "--priority-bits",
+    "--details",
+];
+const FOR_REPORTS: [&str; 4] = ["--elf", "--su-dir", "--old-tag", "--new-tag"];
+
 fn run_compare(rest: &[String]) -> Result<Outcome> {
     let args = Args::parse(
         rest,
-        &["OLD.json", "NEW.json"],
+        &["OLD", "NEW"],
         &[
+            "--max-flash-growth",
+            "--max-ram-growth",
+            "--mcu",
+            "--skip",
+            "--call",
+            "--stack",
+            "--priority",
+            "--priority-bits",
             "--elf",
             "--su-dir",
             "--max-growth",
@@ -463,14 +497,51 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
             "--new-tag",
             "--format",
         ],
-        &["--json", "--strict"],
+        &["--json", "--strict", "--details"],
     )?;
     let format = args.format()?;
+    let (old, new) = (&args.positional[0], &args.positional[1]);
+    let builds = folder::is_build(old)?;
+    if builds != folder::is_build(new)? {
+        return err("compare needs two builds or two reports, not one of each");
+    }
+    let (others, what) = if builds {
+        (&FOR_REPORTS[..], "reports")
+    } else {
+        (&FOR_BUILDS[..], "builds")
+    };
+    if let Some(wrong) = others.iter().find(|name| args.option(name).is_some()) {
+        return err(format!("{wrong} is only for comparing two {what}"));
+    }
     let max_growth = match args.option("--max-growth").map(str::parse::<u64>) {
         Some(Err(_)) => return err("--max-growth must be a whole number of bytes"),
         Some(Ok(n)) => Some(n),
         None => None,
     };
+    if builds {
+        let growth = |name| match args.option(name) {
+            Some("0") => Ok(Some(0)),
+            given => given.map(mcu::size).transpose(),
+        };
+        let limits = builds::Limits {
+            flash: growth("--max-flash-growth")?,
+            ram: growth("--max-ram-growth")?,
+            stack: max_growth,
+        };
+        let options = folder::Options {
+            interrupts: args.interrupts()?,
+            mcu: args.option("--mcu").map(mcu::find).transpose()?,
+            su_dir: None,
+        };
+        let before = folder::check(old, &options)?;
+        let after = folder::check(new, &options)?;
+        let pairs = builds::compare((old, &before), (new, &after), &limits)?;
+        let details = args.option("--details").is_some();
+        return Ok(Outcome {
+            stdout: render::builds(&pairs, details, format),
+            code: builds::exit_code(&pairs),
+        });
+    }
     if args.option("--su-dir").is_some() && args.option("--elf").is_none() {
         return err("--su-dir needs --elf");
     }

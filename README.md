@@ -45,6 +45,38 @@ everything, and `FOLDER` can also be one `.elf` file.
 The exit code is 1 if any firmware has a problem, and 2 if there is no problem but
 something could not be checked. Reports are not looked at; use `verify` for those.
 
+## See what a change cost
+
+Keep a copy of an earlier build folder, then compare:
+
+```text
+stackcheck compare old-build build --max-flash-growth 1K
+```
+
+```text
+  Needs               Old        New     Change
+  Flash            5676 B     6004 B     +328 B
+  RAM             20.3 KB    20.3 KB       +0 B
+  logger_task       440 B      464 B      +24 B
+  ...
+
+  Changes in flash                       Old        New     Change
+  xTaskResumeAll                       256 B      328 B      +72 B
+  xQueueReceive                        238 B      302 B      +64 B
+  ...
+  +12 B without a name, such as strings and padding
+
+  New problems
+  [STACK_TOO_SMALL] logger_task
+    Worse than before. The stack is 80 B too small. ...
+```
+
+It runs the same checks on both builds and fails only if the new one has a problem that
+the old one did not have, or if it grew by more than you allow (`--max-flash-growth`,
+`--max-ram-growth`, and `--max-growth` for the stack need of each task). So you can use it
+in a project that still has old problems. It needs no report. `--details` lists every
+change. Two Puncover reports can be compared too.
+
 ## Check every task
 
 ```text
@@ -287,7 +319,7 @@ always fails the check, even when the reported path does not go through it.
 | `WRONG_CORE` | Compiled for a processor that this chip does not have | `memory` |
 | `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |
 
-`compare` adds `GREW` (more than `--max-growth`) and `REMOVED`.
+`compare` adds `GREW` (more than you allow) and, for reports, `REMOVED`.
 
 Exit codes: **0** passed, **1** validation failed, **2** invalid input.
 Use `--json` in scripts, `--format markdown` for summaries.
@@ -303,7 +335,9 @@ To run every check on a build folder:
     mcu: STM32F407VG
 ```
 
-`mcu`, `su-dir` and `calls` are optional. To verify a Puncover report:
+`mcu`, `su-dir` and `calls` are optional. With `baseline: old-build`, a folder with an
+earlier build, only new problems fail, and `max-flash-growth` and `max-ram-growth` set
+limits. To verify a Puncover report:
 
 ```yaml
 - uses: DhairyaPatel11/StackCheck@main
