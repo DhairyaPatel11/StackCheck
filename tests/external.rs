@@ -11,8 +11,8 @@ use stackcheck::puncover::{
 use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Issue, Status};
 use stackcheck::{
-    digest::sha256, elf::Elf, heap, interrupts, lines, pointers, report::Report, startup,
-    su::StackUsage,
+    deepest, digest::sha256, elf::Elf, heap, interrupts, lines, pointers, pointers::Given,
+    report::Report, startup, su::StackUsage,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -648,6 +648,55 @@ fn map_agrees_with_the_linker() {
             messages.matches("overflowed by").count(),
             index.count_ones() as usize
         );
+    }
+}
+
+/// The calls of `tests/data/recursion.c`, with the frames that GCC reports.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn recursion_is_counted_up_to_its_limit() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    for processor in ["cortex-m0", "cortex-m4"] {
+        for level in ["-O0", "-Og", "-Os", "-O2"] {
+            let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+            let folder = folder.join(format!("recursion-{processor}{level}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join("fw.elf");
+            let output = Command::new(format!("{prefix}gcc"))
+                .args([&format!("-mcpu={processor}"), "-mthumb", level])
+                .args(["-ffreestanding", "-nostdlib", "-fstack-usage"])
+                .args([
+                    "tests/data/recursion.c",
+                    "-T",
+                    "examples/interrupts/link.ld",
+                ])
+                .arg("-o")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let elf = Elf::read(path.to_str().unwrap()).unwrap();
+            let usage = StackUsage::read_dir(folder.to_str().unwrap()).unwrap();
+            let limits = [("direct", 4), ("even", 3), ("inner", 4), ("outer", 2)];
+            let limits = limits.map(|(name, n)| Given::Recursion(name.to_owned(), n));
+            let found = deepest::find(&elf, Some(&usage), &limits, 100).unwrap();
+            assert_eq!(found.open, 0, "{found:?}");
+            let row = |name: &str| found.rows.iter().find(|r| r.function == name).unwrap();
+            let own = |name| row(name).own;
+            let context = format!("{processor} {level}: {found:?}");
+            let direct = 4 * own("direct") + own("leaf");
+            assert_eq!(row("direct").bytes, direct, "{context}");
+            let both = 3 * (own("even") + own("odd")) + own("leaf");
+            assert_eq!(row("even").bytes, both, "{context}");
+            assert_eq!(row("odd").bytes, both + own("odd"), "{context}");
+            let circle = 4 * own("inner") + 2 * own("outer") + own("leaf");
+            assert_eq!(row("outer").bytes, circle, "{context}");
+            assert_eq!(
+                row("main").bytes,
+                own("main") + direct.max(both).max(circle),
+                "{context}"
+            );
+        }
     }
 }
 

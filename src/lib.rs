@@ -6,6 +6,7 @@
 
 pub mod builds;
 pub mod calls;
+mod circles;
 pub mod cli;
 pub mod compare;
 mod constants;

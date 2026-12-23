@@ -61,7 +61,7 @@ pub const ENTRIES: [Entry; 53] = [
     entry("UNBOUNDED_FRAME", "A function allocates an amount of stack that is not fixed, with alloca or an array of variable length.", "Use a fixed size, or check the largest one by hand.", "No tool can give a limit from the machine code."),
     entry("AMBIGUOUS_FRAME", "Source files with the same name have different stack sizes for this function.", "Give one of the files another name.", "The larger one may be the right one."),
     entry("UNDERREPORTED", "The machine code reaches deeper than the report says.", "Use the number from StackCheck, and make the report again with .su files.", STACK_LIMIT),
-    entry("UNBOUNDED", "Function pointers, recursion or ARM code below this function cannot be counted fully.", "Find the targets with `stackcheck pointers` and add them with --call.", "The number is only a minimum."),
+    entry("UNBOUNDED", "Function pointers, recursion or ARM code below this function cannot be counted fully.", "Find the targets with `stackcheck pointers` and add them with --call. Give the limit of recursion with --recursion.", "The number is only a minimum."),
     entry("OVER_BUDGET", "The reported use is larger than the budget that was given.", "Use less stack, or raise the budget if there is room.", STACK_LIMIT),
     entry("TOO_BIG", "The firmware needs more flash or RAM than there is.", "See `stackcheck map` for what takes the space, and `puncover-rs --advise` for places to save.", "Memory that is only used while running, such as malloc, is not part of the number."),
     entry("RAM_SPLIT", "There is enough RAM in total, but not in one piece.", "Move some variables to the other RAM in the linker script. Check that DMA can reach it.", "Whether a variable may move depends on who uses it."),

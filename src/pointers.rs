@@ -39,6 +39,8 @@ pub struct Pointers {
     /// that only the vector table holds.
     pub candidates: BTreeSet<u32>,
     names: BTreeMap<u32, String>,
+    /// How many calls of a function can be open at once, as given.
+    limits: BTreeMap<u32, u64>,
 }
 
 /// One or more equal calls in one function, ready to print.
@@ -133,16 +135,37 @@ pub fn list(elf: &Elf, usage: Option<&StackUsage>, given: &[Given]) -> Result<Li
     })
 }
 
-/// `CALLER->CALLEE`, given by the user after checking the source.
-pub type Given = (String, String);
+/// What the user knows from the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// A function, and another that it calls through a pointer.
+    Call(String, String),
+    /// A function that calls itself, and how many of its calls can be open at
+    /// once, counting the first.
+    Recursion(String, u64),
+}
 
 /// Reads `CALLER->CALLEE`.
 pub fn parse(text: &str) -> Result<Given> {
     match text.split_once("->") {
         Some((from, to)) if !from.trim().is_empty() && !to.trim().is_empty() => {
-            Ok((from.trim().to_owned(), to.trim().to_owned()))
+            Ok(Given::Call(from.trim().to_owned(), to.trim().to_owned()))
         }
         _ => err(format!("--call needs \"CALLER->CALLEE\", not {text:?}")),
+    }
+}
+
+/// Reads `FUNCTION=N`.
+pub fn parse_recursion(text: &str) -> Result<Given> {
+    let parts = text.rsplit_once('=');
+    let number = parts.and_then(|(_, n)| n.trim().parse::<u32>().ok());
+    match (parts, number) {
+        (Some((name, _)), Some(number)) if number > 0 && !name.trim().is_empty() => {
+            Ok(Given::Recursion(name.trim().to_owned(), number.into()))
+        }
+        _ => err(format!(
+            "--recursion needs FUNCTION=N, where N is how many calls can be open at once, not {text:?}"
+        )),
     }
 }
 
@@ -198,6 +221,9 @@ pub fn find(elf: &Elf, given: &[Given]) -> Result<Pointers> {
     }
     out.names = names(&functions);
     out.apply(given)?;
+    if !out.limits.is_empty() {
+        out.check_limits(elf)?;
+    }
     Ok(out)
 }
 
@@ -238,6 +264,11 @@ impl Pointers {
     /// Adds the known targets to the direct calls, except in the functions in
     /// `skipped`.
     pub fn connect(&self, graph: &mut CallGraph<'_>, skipped: &BTreeSet<u32>) {
+        self.add_to(graph, skipped);
+        graph.bound(&self.limits);
+    }
+
+    fn add_to(&self, graph: &mut CallGraph<'_>, skipped: &BTreeSet<u32>) {
         let calls = || self.calls.iter().filter(|c| !skipped.contains(&c.function));
         for call in calls() {
             for to in &call.targets {
@@ -254,11 +285,47 @@ impl Pointers {
         graph.find_recursion();
     }
 
+    /// A limit that would not count is a mistake, not something to overlook.
+    fn check_limits(&self, elf: &Elf) -> Result<()> {
+        let mut graph = CallGraph::with_estimates(elf, &StackUsage::default());
+        self.add_to(&mut graph, &BTreeSet::new());
+        for address in self.limits.keys() {
+            if !graph.calls_itself(*address) {
+                return err(format!(
+                    "--recursion: {} does not call itself, as far as this can be seen",
+                    self.name(*address)
+                ));
+            }
+        }
+        if let Some((function, others)) = graph.bound(&self.limits).first() {
+            let mut names: Vec<&str> = others.iter().take(5).map(|a| self.name(*a)).collect();
+            if others.len() > names.len() {
+                names.push("...");
+            }
+            return err(format!(
+                "--recursion: a limit for {} is not enough, because these can call themselves without it: {}",
+                self.name(*function),
+                names.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, given: &[Given]) -> Result<()> {
         let mut confirmed: BTreeSet<u32> = BTreeSet::new();
-        for (from, to) in given {
-            let caller = self.address(from)?;
-            let callee = self.address(to)?;
+        for given in given {
+            let (from, to) = match given {
+                Given::Call(from, to) => (from, to),
+                Given::Recursion(name, limit) => {
+                    let address = self.address(name, "--recursion")?;
+                    if self.limits.insert(address, *limit).is_some() {
+                        return err(format!("--recursion: {name} was given twice"));
+                    }
+                    continue;
+                }
+            };
+            let caller = self.address(from, "--call")?;
+            let callee = self.address(to, "--call")?;
             let mut any = false;
             for call in self.calls.iter_mut().filter(|c| c.function == caller) {
                 any = true;
@@ -276,7 +343,7 @@ impl Pointers {
         Ok(())
     }
 
-    fn address(&self, wanted: &str) -> Result<u32> {
+    fn address(&self, wanted: &str, option: &str) -> Result<u32> {
         let plain = |label: &str| {
             let name = label.rsplit_once(':').map_or(label, |(_, name)| name);
             name == wanted || crate::elf::puncover_name(name) == wanted
@@ -289,9 +356,9 @@ impl Pointers {
         };
         match found[..] {
             [only] => Ok(only),
-            [] => err(format!("--call: no function {wanted:?}")),
+            [] => err(format!("{option}: no function {wanted:?}")),
             _ => err(format!(
-                "--call: several functions are called {wanted:?}; use file.c:{wanted}"
+                "{option}: several functions are called {wanted:?}; use file.c:{wanted}"
             )),
         }
     }

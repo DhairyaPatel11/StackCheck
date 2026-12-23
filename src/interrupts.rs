@@ -1249,7 +1249,7 @@ fn judge_stack(issues: &mut Vec<Issue>, notes: &mut Vec<String>, limits: &Limits
     }
     if !limits.recursive.is_empty() {
         let text = format!(
-            "Recursion is counted once. Found in {}.",
+            "Recursion is counted once, until its limit is given with --recursion. Found in {}.",
             list(&limits.recursive)
         );
         note(issues, notes, strict, text);

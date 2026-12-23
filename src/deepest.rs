@@ -58,7 +58,7 @@ pub fn find(
     let rows = order.into_iter().take(most).filter_map(|(address, ..)| {
         let depth = graph.depth(address)?;
         Some(Row {
-            function: depth.path.first()?.clone(),
+            function: graph.name(address)?.to_owned(),
             address,
             own: graph.frame(address),
             bytes: depth.bytes,

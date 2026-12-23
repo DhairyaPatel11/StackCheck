@@ -24,8 +24,8 @@ USAGE
       --mcu NAME               also check that it fits on this chip or board
       --details                show the full results, not only the problems
       --su-dir DIR             use these .su files for all firmware
-      --strict, --skip, --call, --stack, --priority, --priority-bits
-                               as for the single checks below
+      --strict, --skip, --call, --recursion, --stack, --priority,
+      --priority-bits          as for the single checks below
 
   stackcheck ui [FOLDER | FIRMWARE.elf] [options of check]
       Show the results of check as web pages on this computer, with a map of the
@@ -78,7 +78,7 @@ USAGE
       List the functions that need the most stack together with everything
       they call, and their deepest calls.
       --top N                  how many functions to list; 20 without it
-      --su-dir, --call         as for pointers
+      --su-dir, --call, --recursion   as for pointers
 
   stackcheck pointers FIRMWARE.elf [options]
       Show which functions each call through a function pointer can reach.
@@ -87,6 +87,9 @@ USAGE
       --call \"CALLER->CALLEE\" a target that you found in the source;
                                repeatable. Also for tasks and interrupts,
                                where CALLER then counts as fully known
+      --recursion FUNCTION=N   FUNCTION calls itself, also through others, and
+                               at most N of its calls are open at once. Also
+                               for tasks and interrupts; repeatable
       --strict                 exit with 1 if any target is not certain
 
   stackcheck memory FIRMWARE.elf [options]
@@ -148,8 +151,8 @@ USAGE
       --expect-removed NAME    with --for-savings, this may be gone; repeatable,
                                and NAME* stands for all names that start so
       --details                show every change, not only the largest
-      --strict, --skip, --call, --stack, --priority, --priority-bits
-                               as for check
+      --strict, --skip, --call, --recursion, --stack, --priority,
+      --priority-bits          as for check
 
   stackcheck compare OLD.json NEW.json [options]
       Show stack changes between two Puncover reports.
@@ -229,6 +232,7 @@ impl Args {
                     "--skip",
                     "--priority",
                     "--call",
+                    "--recursion",
                     "--expect-removed",
                 ]
                 .contains(&name)
@@ -259,8 +263,14 @@ impl Args {
     }
 
     fn calls(&self) -> Result<Vec<pointers::Given>> {
-        let given = self.options.iter().filter(|(name, _)| name == "--call");
-        given.map(|(_, value)| pointers::parse(value)).collect()
+        let given = self.options.iter().filter_map(|(name, value)| {
+            Some(match name.as_str() {
+                "--call" => pointers::parse(value),
+                "--recursion" => pointers::parse_recursion(value),
+                _ => return None,
+            })
+        });
+        given.collect()
     }
 
     fn interrupts(&self) -> Result<interrupts::Options> {
@@ -431,6 +441,7 @@ fn run_ui(rest: &[String]) -> Result<Outcome> {
             "--priority",
             "--skip",
             "--call",
+            "--recursion",
             "--port",
             "--gcc-tools-base",
         ],
@@ -464,6 +475,7 @@ fn run_check(rest: &[String]) -> Result<Outcome> {
             "--priority",
             "--skip",
             "--call",
+            "--recursion",
             "--format",
         ],
         &["--json", "--strict", "--details"],
@@ -536,7 +548,13 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
         rest,
         &["FIRMWARE.elf", "[REPORT.json]"],
         &[
-            "--skip", "--call", "--tag", "--su-dir", "--stamp", "--format",
+            "--skip",
+            "--call",
+            "--recursion",
+            "--tag",
+            "--su-dir",
+            "--stamp",
+            "--format",
         ],
         &["--json", "--strict"],
     )?;
@@ -544,7 +562,14 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     let elf_path = &args.positional[0];
     let report_path = args.positional.get(1);
     if report_path.is_none() {
-        for name in ["--call", "--tag", "--su-dir", "--stamp", "--strict"] {
+        for name in [
+            "--call",
+            "--recursion",
+            "--tag",
+            "--su-dir",
+            "--stamp",
+            "--strict",
+        ] {
             if args.option(name).is_some() {
                 return err(format!("{name} needs a report"));
             }
@@ -585,6 +610,7 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
             "--priority",
             "--skip",
             "--call",
+            "--recursion",
             "--vectors",
             "--format",
         ],
@@ -605,7 +631,7 @@ fn run_deepest(rest: &[String]) -> Result<Outcome> {
     let args = Args::parse(
         rest,
         &["FIRMWARE.elf"],
-        &["--su-dir", "--call", "--top", "--format"],
+        &["--su-dir", "--call", "--recursion", "--top", "--format"],
         &["--json"],
     )?;
     let format = args.format()?;
@@ -623,7 +649,7 @@ fn run_pointers(rest: &[String]) -> Result<Outcome> {
     let args = Args::parse(
         rest,
         &["FIRMWARE.elf"],
-        &["--su-dir", "--call", "--format"],
+        &["--su-dir", "--call", "--recursion", "--format"],
         &["--json", "--strict"],
     )?;
     let format = args.format()?;
@@ -817,12 +843,13 @@ fn run_map(rest: &[String]) -> Result<Outcome> {
 }
 
 /// Options of `compare` that only one kind of input has.
-const FOR_BUILDS: [&str; 11] = [
+const FOR_BUILDS: [&str; 12] = [
     "--max-flash-growth",
     "--max-ram-growth",
     "--mcu",
     "--skip",
     "--call",
+    "--recursion",
     "--stack",
     "--priority",
     "--priority-bits",
@@ -842,6 +869,7 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
             "--mcu",
             "--skip",
             "--call",
+            "--recursion",
             "--stack",
             "--priority",
             "--priority-bits",

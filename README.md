@@ -357,6 +357,21 @@ The caller then counts as fully known, so give all of its targets.
 `verify` does not count pointer calls.
 [How it works and what was tested](docs/FINDINGS.md#function-pointers).
 
+### Functions that call themselves
+
+The firmware does not say how deep recursion goes, so it is counted once, with a note. If
+you know the limit from the source, give it:
+
+```text
+stackcheck check build --recursion parse_value=8
+```
+
+At most 8 calls of `parse_value` are then open at once, counting the first. Everything that
+it calls on the way back to itself is counted 8 times as well. If several functions call
+each other, one limit is enough if every circle goes through that function; otherwise you
+are told which others need one. The result is only as right as your number.
+[What was tested](docs/FINDINGS.md#recursion).
+
 ## Does it fit on this microcontroller?
 
 ```text

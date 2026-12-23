@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `--recursion FUNCTION=N` counts a function that calls itself, also through others, up to N
+  open calls. Before, recursion was counted once and only noted.
 - `MISSING_VOLATILE`: a loop waits for a variable that an interrupt changes, but the compiler
   reads it only once, so the firmware hangs there.
 - `stackcheck why` tells why a function or variable is in the firmware: the chain of uses with

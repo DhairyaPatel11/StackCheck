@@ -460,6 +460,23 @@ Not covered: map files of LLVM's lld, Arm Compiler and IAR, which give an error.
 Teensy and sensor logger firmware has no such call in a handler. Library functions are
 recognised by name, so a renamed or inlined one is not found.
 
+## Recursion
+
+With `--recursion FUNCTION=N`, a circle of calls needs at most: for each function with a
+limit, N times its frame and the longest way from it through functions without one. A limit
+is refused if the function does not call itself, or if others in the circle still can
+without it.
+
+- One function that calls itself: exact. `tests/data/recursion.c`, built by GCC 11 for M0 and
+  M4 at `-O0`, `-Og`, `-Os` and `-O2`, gives N frames and what is called at the end.
+- Several: never less than the truth in 1238 random circles of up to 4 functions, compared
+  with trying every run. Exact in 63 %; on average 22 % too much.
+
+In newlib, `_vfiprintf_r` and `__sbprintf` call each other. The machine code of GCC 11's
+newlib shows that there is no second round: the call is made only if a bit in the flags of
+the stream is set, and `__sbprintf` clears that bit. So `--recursion __sbprintf=1` is right.
+It raises the known need of `_vfiprintf_r` in one example from 1572 to 2148 bytes.
+
 ## Loops that miss a change
 
 `tests/data/waits.c` has loops that wait for a variable which an interrupt sets. GCC 11

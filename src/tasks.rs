@@ -10,7 +10,7 @@ use crate::elf::{Elf, Function};
 use crate::pointers::Pointers;
 use crate::report::Report;
 use crate::su::StackUsage;
-use crate::verify::{shorten, verify_with, Finding, Issue, Status, Target, POINTERS};
+use crate::verify::{shorten, verify_with, Finding, Issue, Settled, Status, Target, POINTERS};
 use crate::{err, newlib, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -506,7 +506,10 @@ pub fn check(
     let direct = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
     let mut graph = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
     pointers.connect(&mut graph, &BTreeSet::new());
-    let settled = pointers.settled();
+    let settled = Settled {
+        pointers: pointers.settled(),
+        recursion: graph.bounded(),
+    };
     let float = FloatUse::new(elf);
     let mut rows = Vec::new();
     for task in &tasks.found {
@@ -585,7 +588,12 @@ fn count_pointers(
         let more = after.bytes - row.calls.unwrap_or(0);
         row.calls = Some(after.bytes);
         row.notes.push(format!(
-            "The report leaves out {more} B that are reached through a function pointer: {}.",
+            "The report leaves out {more} B that are reached through a function pointer{}: {}.",
+            if full.bounded().is_empty() {
+                ""
+            } else {
+                " or by recursion"
+            },
             after.path.join(" -> ")
         ));
         if let Some(needs) = row.needs().filter(|needs| *needs > task.stack) {
@@ -641,7 +649,8 @@ fn add_limits(row: &mut Row, limits: &Limits, strict: bool, reached: &str) {
         (
             limits.recursive.clone(),
             Status::Unbounded,
-            "Recursion is counted only once; found in".to_owned(),
+            "Recursion is counted only once (its limit can be given with --recursion); found in"
+                .to_owned(),
         ),
     ] {
         if names.is_empty() {

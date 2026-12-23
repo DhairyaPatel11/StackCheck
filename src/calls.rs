@@ -4,10 +4,11 @@
 //! files. Everything unknown (indirect calls, assembly, ARM-mode code) counts
 //! as zero, so the result can be too small but should not be too large.
 
+use crate::circles::{self, Circle};
 use crate::elf::{Elf, Function};
 use crate::graph::components;
 use crate::su::StackUsage;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Branch {
@@ -118,6 +119,11 @@ fn call_cycles(nodes: &HashMap<u32, Node<'_>>) -> HashSet<u32> {
 pub struct CallGraph<'a> {
     nodes: HashMap<u32, Node<'a>>,
     recursive: HashSet<u32>,
+    /// Functions that call themselves directly.
+    itself: HashSet<u32>,
+    /// Circles whose stack is known, and which one a function is in.
+    circles: Vec<Circle>,
+    circle_of: HashMap<u32, usize>,
     /// Calls that go through a pointer, from and to.
     pointed: HashSet<(u32, u32)>,
 }
@@ -248,10 +254,14 @@ impl<'a> CallGraph<'a> {
                 node.unnamed = unnamed;
             }
         }
+        let itself = recursive.clone();
         recursive.extend(call_cycles(&nodes));
         Self {
             nodes,
             recursive,
+            itself,
+            circles: Vec::new(),
+            circle_of: HashMap::new(),
             pointed: HashSet::new(),
         }
     }
@@ -271,6 +281,7 @@ impl<'a> CallGraph<'a> {
             node.unnamed.push(to);
         } else if to == from {
             self.recursive.insert(from);
+            self.itself.insert(from);
         } else if !node.branches.contains(&branch) {
             if !node.targets().any(|direct| direct == to) {
                 self.pointed.insert((from, to));
@@ -289,6 +300,81 @@ impl<'a> CallGraph<'a> {
     /// To be called after the last `add`.
     pub fn find_recursion(&mut self) {
         self.recursive.extend(call_cycles(&self.nodes));
+    }
+
+    /// Uses limits for how many calls of a function can be open at once. To be
+    /// called last. Returns the functions with a limit that call themselves
+    /// also through others that need one, with those others.
+    pub fn bound(&mut self, limits: &BTreeMap<u32, u64>) -> Vec<(u32, BTreeSet<u32>)> {
+        let mut open = Vec::new();
+        let addresses: Vec<u32> = self.nodes.keys().copied().collect();
+        let group = components(&addresses, |address| {
+            self.nodes[&address].targets().collect::<Vec<_>>()
+        });
+        let mut groups: BTreeMap<u32, u32> = BTreeMap::new();
+        for address in limits.keys().filter(|a| self.recursive.contains(a)) {
+            groups.entry(group[address]).or_insert(*address);
+        }
+        for (root, first) in groups {
+            let members = self.nodes.iter().filter(|(at, _)| group[at] == root);
+            let member = |(at, node): (&u32, &'_ Node<'a>)| {
+                let itself = self.itself.contains(at);
+                (*at, node.frame, itself, node.branches.clone())
+            };
+            let members: Vec<_> = members.map(member).collect();
+            let members = members.iter().map(|(at, frame, itself, branches)| {
+                let member = circles::Member {
+                    frame: *frame,
+                    branches,
+                    itself: *itself,
+                };
+                (*at, member)
+            });
+            let members: BTreeMap<u32, _> = members.collect();
+            match circles::count(&members, limits) {
+                Ok(circle) => {
+                    for at in members.keys() {
+                        self.recursive.remove(at);
+                        self.circle_of.insert(*at, self.circles.len());
+                    }
+                    self.circles.push(circle);
+                }
+                Err(others) => open.push((first, others)),
+            }
+        }
+        open
+    }
+
+    /// Names of the functions whose recursion `depth` counts in full.
+    pub fn bounded(&self) -> BTreeSet<String> {
+        let names = self.circle_of.keys().map(|at| self.nodes[at].name);
+        names.map(str::to_owned).collect()
+    }
+
+    /// What `address` needs without the functions of `step`.
+    fn own(&self, address: u32) -> u64 {
+        match self.circle_of.get(&address) {
+            Some(circle) => self.circles[*circle].own[&address],
+            None => self.nodes[&address].frame,
+        }
+    }
+
+    /// The function called at this place in the list, and the bytes that are in
+    /// use then. A circle that is counted is one step.
+    fn step(&self, address: u32, index: usize) -> Option<(u32, u64)> {
+        if let Some(circle) = self.circle_of.get(&address) {
+            let (to, free) = self.circles[*circle].exits.get(index)?;
+            return Some((*to, self.own(address).saturating_sub(*free)));
+        }
+        let node = &self.nodes[&address];
+        node.branches.get(index).map(|branch| match branch {
+            Branch::Call(to) => (*to, node.frame),
+            Branch::Jump(to) => (*to, 0),
+        })
+    }
+
+    fn steps(&self, address: u32) -> impl Iterator<Item = (u32, u64)> + '_ {
+        (0..).map_while(move |index| self.step(address, index))
     }
 
     /// Whether `from` calls `to` only through a pointer.
@@ -360,6 +446,10 @@ impl<'a> CallGraph<'a> {
         self.recursive.contains(&address)
     }
 
+    pub fn name(&self, address: u32) -> Option<&str> {
+        self.nodes.get(&address).map(|node| node.name)
+    }
+
     /// The function's own frame, 0 if it is not known.
     pub fn frame(&self, address: u32) -> u64 {
         self.nodes.get(&address).map_or(0, |node| node.frame)
@@ -396,7 +486,7 @@ impl<'a> CallGraph<'a> {
         // What is below a circle depends on where it is entered.
         let addresses: Vec<u32> = self.nodes.keys().copied().collect();
         let group = components(&addresses, |address| {
-            self.nodes[&address].targets().collect::<Vec<_>>()
+            self.steps(address).map(|(to, _)| to).collect::<Vec<_>>()
         });
         let mut members: HashMap<_, usize> = HashMap::new();
         for root in group.values() {
@@ -428,7 +518,7 @@ impl<'a> CallGraph<'a> {
     }
 
     /// Deepest known stack use from `start` downwards. Recursion is cut, not
-    /// multiplied.
+    /// multiplied, except with `bound`.
     pub fn depth(&self, start: u32) -> Option<Depth> {
         self.nodes.get(&start)?;
         let mut best = HashMap::new();
@@ -436,7 +526,17 @@ impl<'a> CallGraph<'a> {
         let mut path = Vec::new();
         let mut at = Some(start);
         while let Some(address) = at {
-            path.push(self.nodes[&address].name.to_owned());
+            let name = |at: &u32| self.nodes[at].name.to_owned();
+            match self.circle_of.get(&address) {
+                Some(circle) => {
+                    let names = self.circles[*circle].path(address).into_iter();
+                    path.extend(names.map(|(at, times)| match times {
+                        1 => name(&at),
+                        _ => format!("{} (up to {times} times)", name(&at)),
+                    }));
+                }
+                None => path.push(name(&address)),
+            }
             at = best[&address].1;
         }
         Some(Depth {
@@ -452,23 +552,18 @@ impl<'a> CallGraph<'a> {
         let mut open = std::collections::HashSet::from([start]);
         let mut stack = vec![(start, 0usize)];
         while let Some((address, next)) = stack.last_mut() {
-            let node = &self.nodes[address];
-            if let Some(Branch::Call(to) | Branch::Jump(to)) = node.branches.get(*next) {
+            if let Some((to, _)) = self.step(*address, *next) {
                 *next += 1;
-                if !best.contains_key(to) && open.insert(*to) {
-                    stack.push((*to, 0));
+                if !best.contains_key(&to) && open.insert(to) {
+                    stack.push((to, 0));
                 }
                 continue;
             }
-            let mut result = (node.frame, None);
-            for branch in &node.branches {
-                let (to, base) = match branch {
-                    Branch::Call(to) => (to, node.frame),
-                    Branch::Jump(to) => (to, 0),
-                };
-                if let Some((below, _)) = best.get(to) {
+            let mut result = (self.own(*address), None);
+            for (to, base) in self.steps(*address) {
+                if let Some((below, _)) = best.get(&to) {
                     if base.saturating_add(*below) > result.0 {
-                        result = (base.saturating_add(*below), Some(*to));
+                        result = (base.saturating_add(*below), Some(to));
                     }
                 }
             }

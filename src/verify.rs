@@ -190,17 +190,25 @@ pub fn verify(
     usage: Option<&StackUsage>,
     strict: bool,
 ) -> Result<Vec<Finding>> {
-    verify_with(elf, report, targets, usage, strict, &BTreeSet::new())
+    verify_with(elf, report, targets, usage, strict, &Settled::default())
 }
 
-/// `settled`: functions whose calls through pointers the caller counts itself.
+/// Names of functions for which the caller counts something itself.
+#[derive(Debug, Default)]
+pub(crate) struct Settled {
+    /// Calls through pointers
+    pub pointers: BTreeSet<String>,
+    /// Recursion
+    pub recursion: BTreeSet<String>,
+}
+
 pub(crate) fn verify_with(
     elf: &Elf,
     report: &Report,
     targets: &[Target],
     usage: Option<&StackUsage>,
     strict: bool,
-    settled: &BTreeSet<String>,
+    settled: &Settled,
 ) -> Result<Vec<Finding>> {
     let every: Vec<Target>;
     let targets = if targets.is_empty() {
@@ -239,7 +247,7 @@ fn check(
     usage: Option<&StackUsage>,
     graph: &CallGraph<'_>,
     strict: bool,
-    settled: &BTreeSet<String>,
+    settled: &Settled,
 ) -> Finding {
     let named = elf.candidates(&target.name);
     let candidates = match &target.file {
@@ -482,7 +490,8 @@ fn check(
                 }
             }
         }
-        limits.indirect.retain(|name| !settled.contains(name));
+        limits.indirect.retain(|n| !settled.pointers.contains(n));
+        limits.recursive.retain(|n| !settled.recursion.contains(n));
         for (names, what) in [
             (limits.indirect, POINTERS),
             (limits.recursive, "Recursion is counted only once; found in"),

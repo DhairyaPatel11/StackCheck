@@ -1,10 +1,14 @@
 //! `stackcheck deepest` and the column "With calls" of puncover-rs.
 
 mod common;
-use common::{elf, func, halves, with_processor};
+use common::{elf, func, halves, report, with_processor, BASE};
 use stackcheck::calls::CallGraph;
 use stackcheck::elf::Elf;
+use stackcheck::pointers::{self, Given};
+use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
+use stackcheck::tasks::{self, Rtos, Task, Tasks};
+use stackcheck::verify::Status;
 use stackcheck::{cli, deepest};
 
 fn run(args: &[&str]) -> (u8, String) {
@@ -122,5 +126,105 @@ fn the_command_shows_what_is_missing() {
     assert!(table.contains("| Function | With calls |"), "{table}");
     for bad in ["0", "-1", "x"] {
         assert_eq!(run(&["deepest", file, &format!("--top={bad}")]).0, 2);
+    }
+}
+
+fn limit(name: &str, most: u64) -> Given {
+    Given::Recursion(name.to_owned(), most)
+}
+
+#[test]
+fn recursion_with_a_limit_is_counted() {
+    let find = |given: &[Given]| deepest::find(&image(), None, given, 20).map_err(|e| e.0);
+    let of = |given: &[Given], name: &str| {
+        let found = find(given).unwrap();
+        let row = found.rows.into_iter().find(|r| r.function == name);
+        let row = row.unwrap();
+        (row.bytes, row.limits.is_empty(), row.path)
+    };
+    // 10 rounds of 8 and 8 bytes. From round, one call of round comes first.
+    let (bytes, closed, path) = of(&[limit("ring", 10)], "ring");
+    assert_eq!((bytes, closed), (160, true));
+    assert_eq!(path, ["ring (up to 10 times)", "round (up to 10 times)"]);
+    assert_eq!(of(&[limit("ring", 10)], "round").0, 168);
+    assert_eq!(of(&[limit("ring", 1)], "ring").0, 16);
+    assert_eq!(of(&[limit("ring", 2), limit("round", 5)], "ring").0, 56);
+    // The others stay as they were.
+    assert_eq!(of(&[limit("ring", 10)], "top").0, 104);
+    assert_eq!(find(&[limit("ring", 10)]).unwrap().open, 1);
+    let elf = image();
+    let mut graph = CallGraph::with_estimates(&elf, &StackUsage::default());
+    assert!(graph.bound(&[(BASE + 64, 10)].into()).is_empty());
+    for (address, bytes, _) in graph.depths().unwrap() {
+        assert_eq!(graph.depth(address).unwrap().bytes, bytes, "0x{address:X}");
+    }
+    // No number is large enough to wrap around.
+    let most = u32::MAX.into();
+    assert_eq!(of(&[limit("ring", most)], "ring").0, 16 * most);
+
+    for (given, reason) in [
+        (vec![limit("top", 3)], "top does not call itself"),
+        (vec![limit("nothing", 3)], "no function \"nothing\""),
+        (vec![limit("ring", 3), limit("ring", 4)], "given twice"),
+    ] {
+        let error = find(&given).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn a_limit_is_a_function_and_a_number() {
+    let read = |text| pointers::parse_recursion(text).ok();
+    assert_eq!(read("a.c:walk = 12"), Some(limit("a.c:walk", 12)));
+    for bad in [
+        "walk",
+        "walk=",
+        "walk=0",
+        "walk=-1",
+        "=3",
+        "walk=99999999999",
+    ] {
+        assert_eq!(read(bad), None, "{bad}");
+    }
+}
+
+/// With a report and without, a limit replaces the note.
+#[test]
+fn a_task_needs_what_its_recursion_needs() {
+    let elf = image();
+    let results = |stack: u64, given: &[Given], with_report: bool| {
+        let task = Task {
+            entry: "ring".into(),
+            address: BASE + 64,
+            file: None,
+            stack,
+            created_by: "main".into(),
+            rtos: Rtos::FreeRtos,
+            created_at: None,
+        };
+        let found = Tasks {
+            found: vec![task],
+            unresolved: Vec::new(),
+        };
+        let pointers = pointers::find(&elf, given).unwrap();
+        let mut rows = if with_report {
+            let frames: &[common::Frame] = &[("ring", Some(8)), ("round", Some(8))];
+            let text = report(&[("ring", None, frames)]);
+            let report = Report::parse(text.as_bytes(), None).unwrap();
+            tasks::check(&elf, &found, Some(&report), None, &pointers, true).unwrap()
+        } else {
+            tasks::calculate(&elf, &found, None, &pointers, true)
+        };
+        let row = rows.remove(0);
+        let recursion = |text: &str| text.contains("Recursion is counted");
+        let noted = row.issues.iter().any(|i| recursion(&i.message));
+        (row.status(), row.calls, noted)
+    };
+    for with_report in [true, false] {
+        let without = results(1000, &[], with_report);
+        assert_eq!(without, (Status::Unbounded, Some(16), true));
+        let with = |stack| results(stack, &[limit("ring", 10)], with_report);
+        assert_eq!(with(1000), (Status::Ok, Some(160), false));
+        assert_eq!(with(200).0, Status::StackTooSmall);
     }
 }
