@@ -18,7 +18,7 @@ pub struct Usage {
     pub unbounded: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct StackUsage {
     pub entries: Vec<Usage>,
 }

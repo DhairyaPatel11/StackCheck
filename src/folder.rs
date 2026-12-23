@@ -64,6 +64,7 @@ pub struct Checked {
     pub same: Vec<String>,
     /// How many `.su` files were used.
     pub usage: usize,
+    pub stack_usage: Option<StackUsage>,
     pub need: Option<Need>,
     /// Flash and RAM of each function and variable.
     pub sizes: builds::Sizes,
@@ -400,6 +401,7 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
         path: shown(&paths[0]),
         same: paths[1..].iter().map(|p| shown(p)).collect(),
         usage: 0,
+        stack_usage: None,
         need: None,
         sizes: builds::Sizes::new(),
         fits: None,
@@ -441,7 +443,7 @@ fn run(
     checked.need = Some(need);
     checked.sizes = builds::sizes(elf);
 
-    let usage = match &options.su_dir {
+    let own = match &options.su_dir {
         Some(folder) => {
             let usage = StackUsage::read_dir(folder)?;
             checked.usage = usage.files();
@@ -449,7 +451,7 @@ fn run(
         }
         None => own_usage(paths, found, checked)?,
     };
-    let usage = usage.as_ref();
+    let usage = own.as_ref();
 
     let given: &[Given] = &options.interrupts.calls;
     let pointers = pointers::find(elf, given)?;
@@ -464,8 +466,8 @@ fn run(
 
     // `--skip` names handlers, functions that create tasks, or functions that
     // give a buffer to a DMA. Only the checks know which are which.
-    let mut own = options.interrupts.clone();
-    let skipped = std::mem::take(&mut own.skipped);
+    let mut chosen = options.interrupts.clone();
+    let skipped = std::mem::take(&mut chosen.skipped);
     let chip = options.mcu.as_ref().map(|mcu| mcu.name.as_str());
     let mut buffers = dma::check(elf, chip.filter(|c| dma::Family::of(c).is_some()), &[])?;
     let mut left_out = BTreeSet::new();
@@ -503,13 +505,13 @@ fn run(
         ));
     }
     checked.dma = Some(buffers);
-    let mut result = interrupts::check(elf, usage, &own);
+    let mut result = interrupts::check(elf, usage, &chosen);
     let mut creators = skipped.clone();
     if let Ok(first) = &result {
         let handles = |name: &String| first.rows.iter().any(|r| r.handler == *name);
-        (own.skipped, creators) = skipped.into_iter().partition(handles);
-        if !own.skipped.is_empty() {
-            result = interrupts::check(elf, usage, &own);
+        (chosen.skipped, creators) = skipped.into_iter().partition(handles);
+        if !chosen.skipped.is_empty() {
+            result = interrupts::check(elf, usage, &chosen);
         }
     }
     match result {
@@ -530,6 +532,7 @@ fn run(
             "--skip {name}: not an interrupt handler, and it gives no buffer to a DMA"
         ));
     }
+    checked.stack_usage = own;
     Ok(())
 }
 

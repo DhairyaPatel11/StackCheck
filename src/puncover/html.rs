@@ -5,8 +5,11 @@ use super::Mode;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-const CODE_BAR: &str = "rgba(0,0,255,0.07)";
-const VARIABLE_BAR: &str = "rgba(255, 0, 0, 0.07)";
+/// Behind the numbers: code and variables. The first pair is that of 0.8.0.
+const BARS: [[&str; 2]; 2] = [
+    ["rgba(0,0,255,0.07)", "rgba(255, 0, 0, 0.07)"],
+    ["rgba(10,108,176,0.22)", "rgba(160,66,133,0.22)"],
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortBy {
@@ -105,7 +108,7 @@ fn encode(path: &str) -> String {
 }
 
 /// Thousands separators; zero is left blank.
-fn bytes(value: u64) -> String {
+pub(super) fn bytes(value: u64) -> String {
     let mut out = String::new();
     let mut value = value;
     while value >= 1000 {
@@ -165,6 +168,10 @@ pub struct Pages<'a> {
 }
 
 impl Pages<'_> {
+    fn bars(&self) -> [&'static str; 2] {
+        BARS[usize::from(self.collector.mode == Mode::Fixed)]
+    }
+
     fn symbol(&self, id: usize) -> &Symbol {
         &self.collector.symbols[id]
     }
@@ -275,18 +282,9 @@ impl Pages<'_> {
     }
 
     pub(super) fn page(&self, title: &str, content: &str) -> String {
-        let more = match self.collector.mode {
-            Mode::Compat { .. } => "",
-            Mode::Fixed => {
-                r#"
-                <ul class="nav navbar-nav">
-                  <li><a href="/memory/">Memory</a></li>
-                  <li><a href="/interrupts/">Interrupts</a></li>
-                  <li><a href="/pointers/">Pointers</a></li>
-                  <li><a href="/advice/">Advice</a></li>
-                </ul>"#
-            }
-        };
+        if self.collector.mode == Mode::Fixed {
+            return self.shell(title, content);
+        }
         format!(
             r#"<!doctype html>
 <html lang="en">
@@ -303,7 +301,7 @@ impl Pages<'_> {
               <div class="container-fluid">
                 <div class="navbar-header">
                   <a class="navbar-brand" href="/">Puncover</a>
-                </div>{more}
+                </div>
               </div>
             </nav>
         </div>
@@ -317,6 +315,52 @@ impl Pages<'_> {
             <span class="secondary">– MIT license</span>
     </div>
     </div>
+</body>
+</html>
+"#,
+            escape(title)
+        )
+    }
+
+    /// The page around the content, unlike in 0.8.0.
+    fn shell(&self, title: &str, content: &str) -> String {
+        let mut links = String::new();
+        for (address, name) in [
+            ("/", "Overview"),
+            ("/problems/", "Problems"),
+            ("/stacks/", "Stacks"),
+            ("/interrupts/", "Interrupts"),
+            ("/memory/", "Memory"),
+            ("/code/", "Code"),
+            ("/pointers/", "Pointers"),
+            ("/advice/", "Advice"),
+        ] {
+            let current = match name == title {
+                true => " aria-current=\"page\"",
+                false => "",
+            };
+            let _ = writeln!(links, "<a href=\"{address}\"{current}>{name}</a>");
+        }
+        let firmware = self.collector.identity.first();
+        let firmware = firmware.map_or(String::new(), |name| format!(" - {}", escape(name)));
+        format!(
+            r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/static/css/stackcheck.css">
+<title>{}{firmware}</title>
+</head>
+<body>
+<header class="top"><nav>
+<span class="name">StackCheck</span>
+{links}<form action="/search/" method="GET"><input type="search" name="q" aria-label="Name, file or address" placeholder="Name, file or address"></form>
+</nav></header>
+<main>
+{content}
+</main>
+<footer>The code pages are a Rust port of <a href="https://github.com/HBehrens/puncover">Puncover</a> by Heiko Behrens, MIT license.</footer>
 </body>
 </html>
 "#,
@@ -353,6 +397,14 @@ impl Pages<'_> {
             self.heading("Static", false, SortBy::Variables),
         );
         let sum = |ids: &[usize]| ids.iter().map(|id| self.element_sizes(*id)).sum::<Sizes>();
+        let float_label = match self.collector.mode {
+            Mode::Compat { .. } => "<span class=\"label label-warning\">calls float</span>",
+            Mode::Fixed => "<span class=\"tag\">calls float</span>",
+        };
+        let space = match self.collector.mode {
+            Mode::Compat { .. } => " &nbsp;",
+            Mode::Fixed => "",
+        };
         for (ids, others, what, icon) in [
             (folders, files, "folders", "icon-folder"),
             (files, folders, "files", "icon-file"),
@@ -367,20 +419,20 @@ impl Pages<'_> {
                 let element = &self.collector.elements[id];
                 let size = self.element_sizes(id);
                 let float = if element.calls_float_function {
-                    "<span class=\"label label-warning\">calls float</span>"
+                    float_label
                 } else {
                     ""
                 };
                 let _ = writeln!(
                     out,
-                    "<tr><td><a href=\"{}\" class=\"{icon}\"> &nbsp;{}</a></td> <td>{float}</td> \
+                    "<tr><td><a href=\"{}\" class=\"{icon}\">{space}{}</a></td> <td>{float}</td> \
                      <td class=\"col_size\" style=\"{}\">{}</td> \
                      <td class=\"col_size\" style=\"{}\">{}</td></tr>",
                     self.url(&element.path),
                     escape(element.name()),
-                    bar(size.code, group.code, CODE_BAR),
+                    bar(size.code, group.code, self.bars()[0]),
                     total(size.code),
-                    bar(size.variables, group.variables, VARIABLE_BAR),
+                    bar(size.variables, group.variables, self.bars()[1]),
                     total(size.variables),
                 );
             }
@@ -418,11 +470,15 @@ impl Pages<'_> {
         ]
         .into_iter()
         .filter(|(shown, ..)| *shown)
-        .map(|(_, class, text)| format!("<span class=\"label label-{class}\">{text}</span> "))
+        .map(|(_, class, text)| match self.collector.mode {
+            Mode::Compat { .. } => format!("<span class=\"label label-{class}\">{text}</span> "),
+            // These are facts, neither good nor bad.
+            Mode::Fixed => format!("<span class=\"tag\">{text}</span> "),
+        })
         .collect()
     }
 
-    fn symbols(&self, functions: &[usize], variables: &[usize]) -> String {
+    pub(super) fn symbols(&self, functions: &[usize], variables: &[usize]) -> String {
         // Puncover does not have the column for a function with its calls.
         let compat = matches!(self.collector.mode, Mode::Compat { .. });
         let columns = if compat { 0 } else { 1 };
@@ -470,7 +526,7 @@ impl Pages<'_> {
                 self.remarks(symbol),
                 symbol.stack_size.map(bytes).unwrap_or_default(),
                 below(id),
-                bar(symbol.size.unwrap_or(0), code, CODE_BAR),
+                bar(symbol.size.unwrap_or(0), code, self.bars()[0]),
                 symbol.size.map(bytes).unwrap_or_default(),
             );
         }
@@ -492,7 +548,7 @@ impl Pages<'_> {
                  <td class=\"col_size\" style=\"{}\">{}</td></tr>",
                 4 + columns,
                 escape(&self.symbol(id).display_name),
-                bar(size, ram, VARIABLE_BAR),
+                bar(size, ram, self.bars()[1]),
                 total(size),
             );
         }
@@ -594,6 +650,14 @@ impl Pages<'_> {
     }
 
     pub fn overview(&self) -> String {
+        match self.collector.mode {
+            Mode::Fixed => self.summary(),
+            Mode::Compat { .. } => self.page("Overview", &self.code()),
+        }
+    }
+
+    /// Folders, files, and links to everything else about the code.
+    pub(super) fn code(&self) -> String {
         let elements = &self.collector.elements;
         let folders = self.collector.root_folders();
         // 0.8.0 forgets files that are not in any folder.
@@ -601,13 +665,12 @@ impl Pages<'_> {
             .filter(|_| self.collector.mode == Mode::Fixed)
             .filter(|id| elements[*id].is_file && elements[*id].parent.is_none())
             .collect();
-        let content = format!(
+        format!(
             "<h2>Folders</h2>\n{}\n\
              <a class=\"btn btn-default\" href=\"/all/\">Show all symbols</a>\n\
              <a class=\"btn btn-default\" href=\"/rack/\">Analyze text snippet</a>\n",
             self.directory(&folders, &files)
-        );
-        self.page("Overview", &content)
+        )
     }
 
     pub fn all(&self) -> String {
@@ -661,37 +724,95 @@ impl Pages<'_> {
             ),
         };
         let mut out = self.breadcrumbs(symbol.file, symbol.line);
-        let _ = writeln!(
-            out,
-            "<table class=\"table table-condensed\">\n<tbody>\n\
-             <tr><th>Function</th> <td colspan=\"5\"><span class=\"icon-function\">{}</span></td></tr>\n\
-             <tr><th rowspan=\"2\"></th> <th>Address</th> <th>Remarks</th> <th>Stack</th> \
-             <th>Code</th> <th>Static</th></tr>\n\
-             <tr><td>0x{}</td> <td>{}</td> <td>{stack}</td> <td>{}</td> <td></td></tr>\n\
-             <tr><th>{callers}</th> <td colspan=\"5\">{}</td></tr>\n\
-             <tr><th>{callees}</th> <td colspan=\"5\">{}</td></tr>\n\
-             </tbody>\n</table>",
-            escape(&symbol.display_name),
-            escape(&symbol.digits),
-            self.remarks(symbol),
-            symbol.size.map(bytes).unwrap_or_default(),
-            links(&symbol.callers),
-            links(&symbol.callees),
-        );
+        if self.collector.mode == Mode::Fixed {
+            out += &self.facts(
+                id,
+                &callers,
+                &links(&symbol.callers),
+                &callees,
+                &links(&symbol.callees),
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "<table class=\"table table-condensed\">\n<tbody>\n\
+                 <tr><th>Function</th> <td colspan=\"5\"><span class=\"icon-function\">{}</span></td></tr>\n\
+                 <tr><th rowspan=\"2\"></th> <th>Address</th> <th>Remarks</th> <th>Stack</th> \
+                 <th>Code</th> <th>Static</th></tr>\n\
+                 <tr><td>0x{}</td> <td>{}</td> <td>{stack}</td> <td>{}</td> <td></td></tr>\n\
+                 <tr><th>{callers}</th> <td colspan=\"5\">{}</td></tr>\n\
+                 <tr><th>{callees}</th> <td colspan=\"5\">{}</td></tr>\n\
+                 </tbody>\n</table>",
+                escape(&symbol.display_name),
+                escape(&symbol.digits),
+                self.remarks(symbol),
+                symbol.size.map(bytes).unwrap_or_default(),
+                links(&symbol.callers),
+                links(&symbol.callees),
+            );
+        }
+        // What a reader looks for first comes first.
+        let worst = self.worst_case(id);
+        let fixed = self.collector.mode == Mode::Fixed;
+        if fixed {
+            out += &worst;
+            out += "<h2>Instructions</h2>\n";
+        }
         if let Some(previous) = symbol.previous {
             let _ = writeln!(out, "<pre>{}</pre>", self.sized_link(previous));
         }
-        out += "<pre>\n";
-        for line in &symbol.asm {
-            out += &self.assembly(line);
-            out.push('\n');
+        if symbol.asm.is_empty() && self.collector.mode == Mode::Fixed {
+            out +=
+                "<p>To see the instructions, start with <code>--gcc-tools-base</code>, or with arm-none-eabi-objdump on the PATH.</p>\n";
+        } else {
+            out += "<pre>\n";
+            for line in &symbol.asm {
+                out += &self.assembly(line);
+                out.push('\n');
+            }
+            out += "</pre>\n";
         }
-        out += "</pre>\n";
         if let Some(next) = symbol.next {
             let _ = writeln!(out, "<pre>{}</pre>", self.sized_link(next));
         }
-        out += &self.worst_case(id);
+        if !fixed {
+            out += &worst;
+        }
         self.page(&symbol.display_name, &out)
+    }
+
+    /// The first part of the page about a function, unlike in 0.8.0.
+    fn facts(&self, id: usize, callers: &str, from: &str, callees: &str, to: &str) -> String {
+        let symbol = self.symbol(id);
+        let least = match self.collector.uncertain().contains(&id) {
+            true => "&ge; ",
+            false => "",
+        };
+        let stack = match symbol.stack_size {
+            None => "unknown".to_owned(),
+            Some(own) => format!(
+                "{} B <span class=\"secondary\">({})</span>",
+                bytes(own),
+                escape(&symbol.stack_qualifiers)
+            ),
+        };
+        let list = |title: &str, links: &str| match links {
+            "" => format!("<dt>{title}</dt><dd></dd>\n"),
+            links => format!("<dt>{title}</dt><dd>{links}</dd>\n"),
+        };
+        format!(
+            "<h1>{}</h1>\n<p>{}</p>\n<table>\n<thead><tr><th>Address</th> <th class=\"n\">Code</th> \
+             <th class=\"n\">Own stack</th> <th class=\"n\">Stack with calls</th> <th width=\"40%\"></th></tr></thead>\n\
+             <tbody><tr><td><code>0x{}</code></td> <td class=\"n\">{} B</td> <td class=\"n\">{stack}</td> \
+             <td class=\"n\">{least}{} B</td> <td></td></tr></tbody>\n</table>\n<dl class=\"facts\">{}{}</dl>\n",
+            escape(&symbol.display_name),
+            self.remarks(symbol),
+            escape(&symbol.digits),
+            bytes(symbol.size.unwrap_or(0)),
+            bytes(symbol.deepest_callee.0),
+            list(callers, from),
+            list(callees, to),
+        )
     }
 
     fn worst_case(&self, id: usize) -> String {
@@ -700,7 +821,10 @@ impl Pages<'_> {
         below.reverse();
         let mut out = String::new();
         if above.len() > 1 || !below.is_empty() {
-            out += "<h1>Stack Worst-Case Scenarios</h1>\n";
+            out += match self.collector.mode {
+                Mode::Compat { .. } => "<h1>Stack Worst-Case Scenarios</h1>\n",
+                Mode::Fixed => "<h2>Deepest calls below and above</h2>\n",
+            };
         }
         if self.collector.mode == Mode::Fixed {
             out += &self.gaps(id);

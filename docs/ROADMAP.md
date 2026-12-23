@@ -23,25 +23,56 @@
 | v0.16 | Interrupts without a handler | done for Cortex-M |
 | v0.17 | Semihosting that was left in | done |
 | v0.18 | Size of FreeRTOS's heap | done for heap_1, 2 and 4 |
+| v0.19 | Web pages for all results; honest savings, advice and an MCP server for AI agents | done; not tried with an AI client |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
 ## Build list
 
-Ranked by how often people report the problem and how surely the firmware shows it.
-Each needs only ARM GCC to test.
+Ranked by how often people report the problem and how surely the firmware shows it. Each
+needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 4 | A crash is hard to explain | Register values from a fault, looked up in the firmware |
-| 5 | Unclear where flash and RAM went | Map file or symbols, as a tree whose sum is exact |
-| 6 | Tasks share newlib's heap without a lock | `__malloc_lock` does nothing |
-| 7 | A FreeRTOS task returns | End of the task function |
-| 8 | Unclear why a library function is linked | "Archive member included" in the map file |
+| 1 | A crash is hard to explain | Register values from a fault, looked up in the firmware |
+| 2 | Two tasks use newlib's heap, which has no lock | `__malloc_lock` does nothing ([example](https://forums.freertos.org/t/6687)) |
+| 3 | The `.bin` file is enormous | A section with contents, stored far from the flash |
+| 4 | Unclear why a library function is linked | "Archive member included" in the map file; only the first reason is there |
+| 5 | Wrong start: vector table, first stack address, FPU, constructors | Vector table and reset code |
+| 6 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
+| 7 | Results name a function, but not the line | `.debug_line`, versions 2 to 5; also for SARIF and editors |
+| 8 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
 | 9 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
-| 10 | The web pages cannot be shared | A folder of HTML files |
-| 11 | Vector table address, FPU, constructors or RAM copies are wrong at startup | Reset code |
-| 12 | Waiting inside a critical section; mutexes taken in opposite order | Order of calls; only possible, not certain |
+| 10 | A FreeRTOS task returns | End of the task function |
+| 11 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
+| 12 | `malloc` grows into the main stack | `_sbrk` without a limit |
+| 13 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
+| 14 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
+| 15 | The web pages cannot be shared | A folder of HTML files |
+
+Before 1.0: a declared public interface, a version number in the JSON output, stored examples
+of it in the tests, a file with accepted results and reasons.
+
+For the agent: findings that point to the line that must change, and a set of firmware
+projects with a known answer to measure how well an agent does.
+
+Needs a board, a simulator or a download, so it is not on the list: comparing calculated with
+measured stacks, and trying the MCP server with real AI clients.
+
+## The web pages
+
+Meant to look like a datasheet, not a dashboard: exact numbers aligned to the right, thin
+rules, no score and no gauge. Taken from tools that embedded developers know:
+
+- [Ozone](https://www.segger.com/downloads/jlink/UM08025): totals marked as a lower bound
+- [idf.py size](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/idf-size.html):
+  used, free and total for each memory
+- [elfvis](https://merck.substack.com/p/elfvis-binary-size-treemap-viewer): sections at their true address
+- [SystemView](https://doc.segger.com/UM08027_SystemView.html): interrupts above tasks, by priority
+
+Rules: a result has a sign and a word, not only a colour. What could not be checked is said
+next to the result. No scripts and nothing from the internet. The five colours for memory
+were checked for people who cannot tell some colours apart, light and dark.
 
 ## Known problem
 

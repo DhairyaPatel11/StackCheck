@@ -225,7 +225,7 @@ pub enum Priority {
 }
 
 impl Priority {
-    fn value(&self) -> Option<u8> {
+    pub(crate) fn value(&self) -> Option<u8> {
         match self {
             Priority::Known(value) => Some(*value),
             Priority::Unset => Some(0),

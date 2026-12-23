@@ -2,6 +2,14 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck ui` shows everything that `check` finds as web pages, without GCC tools. New
+  pages: overview, problems, stacks with FreeRTOS's heap, and search. The pages have a new
+  design with a dark version. `puncover-rs --compat` keeps the old one.
+- `stackcheck compare --for-savings` tells whether a change really saves memory: not if
+  something is gone or a check became worse.
+- `stackcheck advise` gives the advice without GCC tools, and says what is left out.
+- `stackcheck explain` tells what a result means. `stackcheck mcp` lets AI agents use the
+  checks over the Model Context Protocol.
 - `stackcheck heap` and `check` add up the tasks, queues, timers and other memory that
   FreeRTOS's heap has to hold, and report a heap that is too small (`HEAP_TOO_SMALL`).
   Memory that another task gives back, and a smaller second attempt, are no mistake.

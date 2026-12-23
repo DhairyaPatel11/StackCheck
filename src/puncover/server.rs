@@ -48,6 +48,7 @@ fn asset(name: &str) -> Option<Response> {
     const SVG: &str = "image/svg+xml";
     let (kind, body): (_, &[u8]) = match name {
         "css/bootstrap.min.css" => ("text/css", include_bytes!("static/bootstrap.min.css")),
+        "css/stackcheck.css" => ("text/css", include_bytes!("static/stackcheck.css")),
         "css/style.css" => ("text/css", include_bytes!("static/style.css")),
         "fonts/glyphicons-halflings-regular.woff2" => {
             ("font/woff2", include_bytes!("static/glyphicons.woff2"))
@@ -108,6 +109,16 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
     match path {
         "/" => return Response::html(pages.overview()),
         "/all/" => return Response::html(pages.all()),
+        "/code/" if collector.mode == Mode::Fixed => {
+            return Response::html(pages.page("Code", &pages.code()));
+        }
+        "/problems/" if collector.mode == Mode::Fixed => {
+            return Response::html(pages.problems(field(query, "kind").as_deref()));
+        }
+        "/stacks/" if collector.mode == Mode::Fixed => return Response::html(pages.stack_page()),
+        "/search/" if collector.mode == Mode::Fixed => {
+            return Response::html(pages.search(&field(query, "q").unwrap_or_default()));
+        }
         "/advice/" if collector.mode == Mode::Fixed => return Response::html(pages.advice()),
         "/pointers/" if collector.mode == Mode::Fixed => return Response::html(pages.pointers()),
         "/interrupts/" if collector.mode == Mode::Fixed => {

@@ -29,7 +29,8 @@ Check the firmware named in: $ARGUMENTS
    run again with `--priority HANDLER=LEVEL`.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
-   trusted, and what to change. The README lists every result.
+   trusted, and what to change. `stackcheck explain RESULT` has the meaning and the
+   limits. For somebody who wants to look around, name `stackcheck ui FOLDER`.
    If function pointers may lead to more than was counted, run `stackcheck pointers
    ELF --su-dir DIR`. Find the targets of `PARTLY` and `OPEN` calls in the source, show
    the user where, and run the check again with `--call "CALLER->CALLEE"`.

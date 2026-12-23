@@ -1,0 +1,143 @@
+//! The web pages that show what `stackcheck check` finds.
+
+use stackcheck::elf::Elf;
+use stackcheck::folder::{self, Options};
+use stackcheck::mcu;
+use stackcheck::puncover::{collector::Collector, server};
+
+fn firmware(name: &str, chip: Option<&str>) -> Collector {
+    let path = format!("examples/build/{name}/firmware.elf");
+    let options = Options {
+        mcu: chip.map(|c| mcu::find(c).unwrap()),
+        ..Options::default()
+    };
+    let mut checked = folder::check(&path, &options).unwrap().firmware.remove(0);
+    let usage = checked.stack_usage.take();
+    let mut model = Collector::from_elf(Elf::read(&path).unwrap(), usage).unwrap();
+    model.mcu = options.mcu;
+    model.checked = Some(checked);
+    model.identity = vec!["<b>firmware.elf".into(), "today".into()];
+    model
+}
+
+fn page(model: &Collector, address: &str) -> String {
+    let answer = server::respond(model, "GET", address, "");
+    assert_eq!(answer.status, 200, "{address}");
+    let text = String::from_utf8(answer.body).unwrap();
+    // Everything comes from this server, and nothing runs.
+    for bad in ["<script", "src=\"http", "stylesheet\" href=\"http"] {
+        assert!(!text.contains(bad), "{address}: {bad}");
+    }
+    let count = |tag: &str| text.matches(tag).count();
+    for (start, end) in [
+        ("<table", "</table>"),
+        ("<div", "</div>"),
+        ("<section", "</section>"),
+        ("<tr", "</tr>"),
+        ("<td", "</td>"),
+        ("<span", "</span>"),
+        ("<dl", "</dl>"),
+    ] {
+        assert_eq!(count(start), count(end), "{address}: {start}");
+    }
+    text
+}
+
+#[test]
+fn the_overview_starts_with_the_result() {
+    let model = firmware("interrupts", Some("STM32F411CE"));
+    let text = page(&model, "/");
+    let place = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
+    let order = [
+        "&lt;b&gt;firmware.elf",
+        "problems</a> found",
+        "It fits <a",
+        "Stacks, tightest first",
+        "Where everything lies",
+        "What these numbers leave out",
+    ];
+    assert!(order.windows(2).all(|w| place(w[0]) < place(w[1])));
+    assert!(text.contains(">.text</b>"));
+}
+
+#[test]
+fn problems_can_be_filtered() {
+    let model = firmware("interrupts", None);
+    let findings = |address: &str| page(&model, address).matches("class=\"finding").count();
+    let all = model.checked.as_ref().unwrap().issues().len();
+    assert!(all > 1);
+    assert_eq!(findings("/problems/"), all);
+    let some = findings("/problems/?kind=PRIORITY_TOO_HIGH");
+    assert!(some > 0 && some < all, "{some}");
+    // Something that is not there shows everything, not nothing.
+    assert_eq!(findings("/problems/?kind=%3Cscript%3E"), all);
+}
+
+#[test]
+fn stacks_and_the_heap_are_shown() {
+    let text = page(&firmware("heap", None), "/stacks/");
+    assert!(text.contains("FreeRTOS heap <span class=\"is is-bad\">HEAP_TOO_SMALL"));
+    assert!(text.contains("created by <a"));
+    assert!(text.contains("title=\"There is 2592 B\""), "{text}");
+}
+
+#[test]
+fn buffers_for_dma_are_on_the_memory_page() {
+    let text = page(&firmware("dma", Some("STM32F407VG")), "/memory/");
+    assert!(text.contains("DMA_UNREACHABLE"));
+    assert!(!page(&firmware("heap", None), "/memory/").contains("Buffers for DMA"));
+}
+
+/// Never a clean result if a check could not run.
+#[test]
+fn what_was_not_checked_is_said() {
+    let mut model = firmware("heap", None);
+    let checked = model.checked.as_mut().unwrap();
+    (checked.tasks, checked.interrupts, checked.heap) = (None, None, None);
+    (checked.startup, checked.dma) = (None, None);
+    checked.failed.clear();
+    assert!(page(&model, "/").contains("is-good\">No problem found."));
+    let checked = model.checked.as_mut().unwrap();
+    checked.failed.push("Tasks: <no> reason".into());
+    let text = page(&model, "/");
+    assert!(!text.contains("is-good\">No problem") && text.contains("1 thing</a>"));
+    assert!(page(&model, "/problems/").contains("Tasks: &lt;no&gt; reason"));
+}
+
+#[test]
+fn search_finds_names_and_addresses() {
+    let model = firmware("interrupts", None);
+    let elf = model.memory.as_ref().unwrap();
+    let main = elf.functions.iter().find(|f| f.name == "main").unwrap();
+    assert!(page(&model, "/search/?q=MAIN").contains("/main/\""));
+    let inside = format!("/search/?q=0x{:x}", main.address + 2);
+    let text = page(&model, &inside);
+    assert!(text.contains("<h2>1 result for") && text.contains("/main/\""));
+    let text = page(&model, "/search/?q=%3Cscript%3E");
+    assert!(text.contains("<h2>0 results for &lt;script&gt;"));
+    for address in ["/search/", "/code/", "/all/", "/pointers/", "/advice/"] {
+        page(&model, address);
+    }
+}
+
+#[test]
+fn a_function_shows_its_stack_before_its_code() {
+    let model = firmware("interrupts", None);
+    let id = model.named("main").unwrap();
+    let address = format!("/path/{}/", model.symbols[id].qualified_name());
+    let address = address.replace('<', "%3C").replace('>', "%3E");
+    let text = page(&model, &address);
+    assert!(text.contains("Stack with calls") && text.contains("<h2>Instructions"));
+}
+
+/// The pages of 0.8.0 stay as they are.
+#[test]
+fn compat_has_none_of_this() {
+    use stackcheck::puncover::Mode;
+    let model = Collector::new(Mode::Compat { windows: false }, false);
+    for address in ["/problems/", "/stacks/", "/search/?q=a", "/code/"] {
+        assert_eq!(server::respond(&model, "GET", address, "").status, 404);
+    }
+    let text = String::from_utf8(server::respond(&model, "GET", "/", "").body).unwrap();
+    assert!(text.contains("bootstrap.min.css") && !text.contains("stackcheck.css"));
+}

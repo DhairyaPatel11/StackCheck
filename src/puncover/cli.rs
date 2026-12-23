@@ -4,9 +4,10 @@ use super::collector::Collector;
 use super::tools::GccTools;
 use super::{advice, export, server, Mode};
 use crate::elf::Elf;
+use crate::folder::{self, Checked};
 use crate::json::{self, Value};
 use crate::render::clean;
-use crate::{err, mcu, tasks, Error, Result};
+use crate::{digest, err, mcu, tasks, Error, Result};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -319,6 +320,19 @@ pub fn run(args: &[String]) -> Result<String> {
     let build = || {
         let mut model = Collector::build(&tools, &elf, &root, su_dir.as_deref(), &calls, mode)?;
         model.mcu = chosen.clone();
+        if let (Mode::Fixed, true, Some(path)) = (mode, model.memory.is_some(), elf.to_str()) {
+            let options = folder::Options {
+                mcu: chosen.clone(),
+                su_dir: su_dir.clone(),
+                ..folder::Options::default()
+            };
+            // Without this, the other pages still work.
+            let checks = folder::check(path, &options);
+            model.checked = checks.ok().and_then(|mut c| c.firmware.pop());
+            if let Some(checked) = &model.checked {
+                model.identity = identity(&elf, checked);
+            }
+        }
         Ok(model)
     };
 
@@ -352,6 +366,22 @@ pub fn run(args: &[String]) -> Result<String> {
     }
 
     let host = options.get("host").unwrap_or("127.0.0.1");
+    print!("{output}");
+    let open = !options.flag("no-open-browser");
+    serve(host, port, open, &elf, (built, model), build)?;
+    Ok(String::new())
+}
+
+/// Shows the pages until the program is stopped. `build` reads the firmware
+/// again when it has changed.
+fn serve(
+    host: &str,
+    port: Option<u16>,
+    open: bool,
+    elf: &Path,
+    mut shown: (SystemTime, Arc<Collector>),
+    build: impl Fn() -> Result<Collector> + Send + Sync,
+) -> Result<()> {
     let listener = match port {
         Some(port) => TcpListener::bind((host, port)),
         None => TcpListener::bind((host, 5000)).or_else(|_| TcpListener::bind((host, 8000))),
@@ -361,21 +391,96 @@ pub fn run(args: &[String]) -> Result<String> {
         .local_addr()
         .map_err(|e| Error(format!("cannot listen: {e}")))?;
     let url = format!("http://{address}/");
-    println!("{output}Showing the firmware at {url}  (Ctrl+C stops)");
-    if !options.flag("no-open-browser") {
+    println!("Showing the firmware at {url}  (Ctrl+C stops)");
+    if open {
         open_browser(&url);
     }
-    let mut shown = (built, model);
     server::serve(&listener, || {
-        let now = modified(&elf)?;
+        let now = modified(elf)?;
         if now != shown.0 {
             println!("The firmware changed; reading it again.");
             shown = (now, Arc::new(build()?));
         }
         Ok(shown.1.clone())
     })
-    .map_err(|e| Error(format!("web server stopped: {e}")))?;
-    Ok(String::new())
+    .map_err(|e| Error(format!("web server stopped: {e}")))
+}
+
+/// The first line of the overview.
+fn identity(elf: &Path, checked: &Checked) -> Vec<String> {
+    let name = elf.file_name().map(|n| n.to_string_lossy().into_owned());
+    let mut facts = vec![name.unwrap_or_default()];
+    if let Ok(data) = std::fs::read(elf) {
+        facts.push(format!("SHA-256 {}", &digest::sha256(&data)[..12]));
+    }
+    let time = modified(elf).ok();
+    let seconds = time.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+    if let Some(seconds) = seconds {
+        let time = export::format_time(seconds.as_secs());
+        facts.push(format!("built {} {} UTC", &time[..10], &time[11..16]));
+    }
+    facts.push(match checked.usage {
+        0 => "no .su files".into(),
+        1 => "1 .su file".into(),
+        n => format!("{n} .su files"),
+    });
+    facts
+}
+
+/// `stackcheck ui`: everything that `stackcheck check` finds, as web pages.
+/// Tools from GCC are only used if they are there, to show instructions.
+/// `prefix` says where, as for `--gcc-tools-base`.
+pub fn show(
+    path: &str,
+    options: &folder::Options,
+    prefix: Option<&str>,
+    port: Option<u16>,
+    open: bool,
+) -> Result<()> {
+    let model = |path: &str| -> Result<(PathBuf, Collector)> {
+        let mut found = folder::check(path, options)?.firmware;
+        if found.len() > 1 {
+            let names: Vec<String> = found.iter().map(|f| format!("\n  {}", f.path)).collect();
+            return err(format!(
+                "there are several firmware files; name one of them:{}",
+                names.concat()
+            ));
+        }
+        let Some(mut checked) = found.pop() else {
+            return err(format!("no firmware in {path}"));
+        };
+        let elf = PathBuf::from(&checked.path);
+        let usage = checked.stack_usage.take();
+        let tools = prefix.map(GccTools::new).or_else(GccTools::find);
+        let tools = tools.as_ref().map(|tools| (tools, elf.as_path()));
+        let read = || Elf::read(&checked.path);
+        let mut model = match Collector::with_tools(read()?, usage.clone(), tools) {
+            // Without instructions, everything else can still be shown.
+            Err(error) if tools.is_some() => {
+                eprintln!("WARNING: {}", clean(&error.to_string()));
+                Collector::from_elf(read()?, usage)?
+            }
+            model => model?,
+        };
+        model.identity = identity(&elf, &checked);
+        model.mcu = options.mcu.clone();
+        model.checked = Some(checked);
+        Ok((elf, model))
+    };
+    let (elf, first) = model(path)?;
+    let built = modified(&elf)?;
+    let again = || {
+        let path = elf.to_str().unwrap_or(path);
+        model(path).map(|(_, model)| model)
+    };
+    serve(
+        "127.0.0.1",
+        port,
+        open,
+        &elf,
+        (built, Arc::new(first)),
+        again,
+    )
 }
 
 fn write_report(collector: &Collector, options: &Options, elf: &Path, path: &str) -> Result<()> {

@@ -233,6 +233,15 @@ fn damaged_tool_output_never_crashes_puncover_rs() {
                 let _ = server::respond(&collector, "GET", "/memory/", "");
                 let _ = server::respond(&collector, "GET", "/interrupts/", "");
                 let _ = server::respond(&collector, "GET", "/pointers/", "");
+                for page in [
+                    "/",
+                    "/problems/",
+                    "/stacks/",
+                    "/code/",
+                    "/search/?q=0x8000100",
+                ] {
+                    let _ = server::respond(&collector, "GET", page, "");
+                }
             }
         }
     });
@@ -381,4 +390,40 @@ fn error_messages_cannot_control_the_terminal() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(!output.stderr.contains(&0x1b));
+}
+
+/// The pages about what `check` finds, for firmware that was damaged.
+#[test]
+fn damaged_firmware_never_crashes_the_result_pages() {
+    use stackcheck::folder;
+    let folder = std::env::temp_dir().join(format!("stackcheck-pages-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("firmware.elf");
+    let examples = ["heap", "interrupts", "dma"].map(|n| load(&format!("{n}/firmware.elf")));
+    let mut shown = 0;
+    // One file on the disk, so one thread.
+    for round in 0..rounds() {
+        let random = &mut Random((round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let damaged = random.damage(&examples[(round % 3) as usize]);
+        std::fs::write(&path, &damaged).unwrap();
+        let options = folder::Options::default();
+        let Ok(mut found) = folder::check(path.to_str().unwrap(), &options) else {
+            continue;
+        };
+        let Some(mut checked) = found.firmware.pop() else {
+            continue;
+        };
+        let usage = checked.stack_usage.take();
+        let Ok(mut model) = Elf::parse(damaged).and_then(|elf| Collector::from_elf(elf, usage))
+        else {
+            continue;
+        };
+        model.checked = Some(checked);
+        for page in ["/", "/problems/", "/stacks/", "/memory/", "/interrupts/"] {
+            assert_eq!(server::respond(&model, "GET", page, "").status, 200);
+        }
+        shown += 1;
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(shown > 0);
 }

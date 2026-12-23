@@ -3,6 +3,7 @@
 use super::tools::GccTools;
 use super::{lines, Mode};
 use crate::elf::Elf;
+use crate::folder::Checked;
 use crate::mcu::Mcu;
 use crate::su::StackUsage;
 use crate::{Error, Result};
@@ -100,6 +101,10 @@ pub struct Collector {
     pub usage: Option<StackUsage>,
     /// Chosen with `--mcu`; the memory page starts with it.
     pub mcu: Option<Mcu>,
+    /// What `stackcheck check` finds.
+    pub checked: Option<Checked>,
+    /// Name of the file, its age and the like, for the first line.
+    pub identity: Vec<String>,
     by_address: HashMap<u64, usize>,
     by_name: HashMap<String, usize>,
     by_qualified_name: HashMap<String, usize>,
@@ -120,6 +125,8 @@ impl Collector {
             memory: None,
             usage: None,
             mcu: None,
+            checked: None,
+            identity: Vec::new(),
             by_address: HashMap::new(),
             by_name: HashMap::new(),
             by_qualified_name: HashMap::new(),

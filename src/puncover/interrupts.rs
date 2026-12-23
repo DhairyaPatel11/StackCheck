@@ -71,7 +71,22 @@ impl Pages<'_> {
         out += "<table class=\"table table-bordered table-hover table-condensed\">\n\
                 <thead><tr><th>Handler</th> <th>Interrupt</th> <th>Priority</th> \
                 <th class=\"col_size\">Stack</th> <th width=\"100%\">Result</th></tr></thead>\n<tbody>\n";
-        for row in &found.rows {
+        // The most urgent first, as the processor sees them.
+        let mut rows: Vec<&interrupts::Row> = found.rows.iter().collect();
+        let value = |row: &interrupts::Row| row.priority.value();
+        rows.sort_by_key(|row| (value(row).is_none(), value(row)));
+        let mut limit = found.limit.filter(|_| found.freertos);
+        for row in rows {
+            let below = value(row).is_none() || value(row) >= limit;
+            if let Some(from) = limit.filter(|_| below) {
+                let _ = writeln!(
+                    out,
+                    "<tr class=\"divider\"><td colspan=\"5\">From priority {} on, FreeRTOS may be \
+                     used with functions that end in FromISR</td></tr>",
+                    found.level(from)
+                );
+                limit = None;
+            }
             let name = escape(&clean(&row.handler));
             let id = self.collector.at_address(u64::from(row.address));
             let name = id.map_or(name.clone(), |id| {

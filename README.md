@@ -45,6 +45,21 @@ everything, and `FOLDER` can also be one `.elf` file.
 The exit code is 1 if any firmware has a problem, and 2 if there is no problem but
 something could not be checked. Reports are not looked at; use `verify` for those.
 
+## See it in the browser
+
+```text
+stackcheck ui build --mcu STM32F411CE
+```
+
+opens the same results as web pages on your own computer: the problems first, how much flash
+and RAM is left, the tightest stacks, every section at its true address, interrupts in the
+order of their priority, and the size and calls of every function. The search finds names,
+files and addresses. The pages follow the light or dark setting of your system, need no
+internet connection and run no scripts. They are read again when you build again.
+
+With `--gcc-tools-base C:/arm/bin/arm-none-eabi-` they also show the instructions of each
+function.
+
 ## Check the DMA buffers
 
 Some RAM is connected to the processor only. A DMA buffer there compiles and links, but the
@@ -296,8 +311,7 @@ stackcheck memory firmware.elf --flash 512K --ram 96K
 
 The first lists 25 microcontrollers and which of them have enough flash and RAM. The
 others check one, and exit with 1 if the firmware does not fit. This needs only the
-ELF. The web pages of puncover-rs show the same under **Memory**, with a menu to
-choose the board.
+ELF. The web pages show the same under **Memory**, with a menu to choose the board.
 
 It also says when the code was compiled for a different processor. It cannot say
 whether your pins and drivers exist on that chip. The main stack, and a heap that
@@ -306,13 +320,14 @@ grows while running, are counted only if the linker script reserves them.
 ## Use less memory
 
 ```text
-puncover-rs firmware.elf --build-dir build --advise
+stackcheck advise firmware.elf --su-dir build
 ```
 
 lists where the firmware could use less, largest first: task stacks that are larger
 than needed, tables that could be `const`, large buffers and stack frames, unused and
 identical functions, `double` arithmetic, printf, and missing compiler options. It
-runs offline. The web pages show the same under **Advice**.
+runs offline and needs no GCC tools. It also says what it could not check and what it left
+out. The web pages show the same under **Advice**.
 
 These are leads. Whether a change is right depends on the source, and that is a job
 for you or an AI agent. In [Claude Code](https://claude.com/claude-code), the skill
@@ -320,6 +335,31 @@ for you or an AI agent. In [Claude Code](https://claude.com/claude-code), the sk
 again after each one that you accept. Copy `.claude/skills/optimize-memory` into your
 project to use it there. For other agents, the Advice page has a text to paste. The
 agent sends the code it reads to its provider; StackCheck itself sends nothing.
+
+A smaller number is easy to get by leaving something out. So the skill keeps a copy of the
+old build, and only counts what this command calls `SAVED`:
+
+```text
+stackcheck compare old-build build --for-savings
+```
+
+It says `REVIEW` if a function, variable or task is gone, or a check became worse, and
+`NOT_COMPARABLE` for a different program. Name what you removed on purpose with
+`--expect-removed`. Whether the firmware still does the same is for your own tests.
+
+### Direct access for AI agents
+
+`stackcheck mcp --root .` offers `check`, `advise`, `compare`, `function` and `explain` over
+the Model Context Protocol. It reads only below that folder and changes nothing. For Claude
+Code, put this into `.mcp.json` in your project:
+
+```json
+{ "mcpServers": { "stackcheck": { "command": "stackcheck", "args": ["mcp", "--root", "."] } } }
+```
+
+It was tested with both current versions of the protocol by sending it messages, not yet
+with an AI client. `stackcheck explain STACK_TOO_SMALL` says what a result means, what to do,
+and what it does not prove, for people and agents.
 
 ## Reports you cannot trust
 
