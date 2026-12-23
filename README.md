@@ -152,7 +152,13 @@ Semihosting that is only linked, or only used after a failure such as `abort`, i
 not a mistake. If the code looks for a debugger first, add `--skip FUNCTION`.
 `stackcheck check` includes this. [What is not covered](docs/FINDINGS.md#semihosting).
 
-The same command finds start values that the linker script leaves in RAM (`NOT_IN_FLASH`).
+The same command finds firmware that cannot start at all: a misaligned vector table, an
+assembly handler without `.thumb_func`, `SCB->VTOR` set to the bootloader's table, a stack that
+starts in the wrong place (add `--mcu NAME` to compare it with the chip's RAM), an FPU that
+nothing switches on, and C++ constructors that never run.
+[What is compared](docs/FINDINGS.md#startup-code).
+
+It also finds start values that the linker script leaves in RAM (`NOT_IN_FLASH`).
 With a debugger they are there; after power-off they are not, and the `.bin` file is hundreds
 of megabytes large.
 
@@ -521,6 +527,10 @@ always fails the check, even when the reported path does not go through it.
 | `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
 | `HEAP_TOO_SMALL` | FreeRTOS's heap cannot hold what is created | `heap` |
 | `HEAP_NOT_LOCKED` | Several tasks use `malloc`, and nothing locks its heap | `tasks`, `check` |
+| `BAD_VECTOR_TABLE` | The vector table is misaligned, has a handler without the Thumb bit, or `VTOR` points elsewhere | `startup` |
+| `BAD_STACK_START` | The main stack starts at no multiple of 8, or behind the chip's RAM (`--mcu`) | `startup` |
+| `FPU_OFF` | Code uses the FPU, and nothing switches it on | `startup` |
+| `CONSTRUCTORS_NOT_RUN` | Global C++ objects are never set up | `startup` |
 | `NOT_IN_FLASH` | Start values are stored in RAM, so they are gone after power-off | `startup` |
 | `SEMIHOSTING` | The firmware stops without a debugger | `startup` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |

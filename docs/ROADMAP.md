@@ -26,6 +26,7 @@
 | v0.19 | Web pages for all results; honest savings, advice and an MCP server for AI agents | done; not tried with an AI client |
 | v0.20 | Explain a crash from its registers, with file and line | done; not tried with a crash on a chip |
 | v0.21 | Two tasks that use an unlocked `malloc`; contents stored outside the flash | done |
+| v0.22 | Startup code: vector table, stack start, FPU, constructors | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -37,17 +38,16 @@ needs only ARM GCC to test.
 | | Problem | Seen in the firmware as |
 |---|---|---|
 | 1 | Unclear why a library function is linked | "Archive member included" in the map file; only the first reason is there |
-| 2 | Wrong start: vector table, first stack address, FPU, constructors | Vector table and reset code |
-| 3 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
-| 4 | Results name a function, but not the line | `src/lines.rs` finds the line; still to be added to every result, SARIF and editors |
-| 5 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
-| 6 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
-| 7 | A FreeRTOS task returns | End of the task function |
-| 8 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
-| 9 | `malloc` grows into the main stack | `_sbrk` without a limit |
-| 10 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
-| 11 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
-| 12 | The web pages cannot be shared | A folder of HTML files |
+| 2 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
+| 3 | Results name a function, but not the line | `src/lines.rs` finds the line; still to be added to every result, SARIF and editors |
+| 4 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
+| 5 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
+| 6 | A FreeRTOS task returns | End of the task function |
+| 7 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
+| 8 | `malloc` grows into the main stack | `_sbrk` without a limit |
+| 9 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
+| 10 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
+| 11 | The web pages cannot be shared | A folder of HTML files |
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.

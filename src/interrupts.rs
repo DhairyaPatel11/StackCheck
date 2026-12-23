@@ -615,7 +615,7 @@ fn vector_table(
         .into_iter()
         .filter_map(|at| {
             let top = elf.word(at)?;
-            let ram = (0x1000_0000..0x4000_0000).contains(&top) && top % 4 == 0;
+            let ram = (0x1000_0000..0x4000_0000).contains(&top) && (top % 4 == 0 || top % 8 == 7);
             let reset = is_code(at.checked_add(4)).filter(|_| ram)?;
             // The two that every Cortex-M needs: NMI and HardFault
             is_code(at.checked_add(8))?;

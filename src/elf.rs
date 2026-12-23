@@ -86,6 +86,8 @@ pub struct Elf {
     pub static_thread_bytes: u32,
     /// Values of the symbols in `PLACES`.
     pub places: BTreeMap<String, u32>,
+    /// Names without a type, as labels in assembly have.
+    pub labels: BTreeMap<u32, String>,
     /// Address and size of every variable.
     pub objects: Vec<(u32, u32)>,
     /// Size and name of the variable at an address.
@@ -255,6 +257,7 @@ impl Elf {
         let mut static_threads = Vec::new();
         let mut table = (None, None);
         let mut places = BTreeMap::new();
+        let mut labels = BTreeMap::new();
         let mut objects = Vec::new();
         let mut variables: BTreeMap<u32, (u32, String)> = BTreeMap::new();
         let mut named = 0usize;
@@ -275,6 +278,9 @@ impl Elf {
             if kind != STT_FILE && section != 0 {
                 if PLACES.contains(&name.as_str()) {
                     places.insert(name.clone(), value);
+                }
+                if kind == STT_NOTYPE && !name.starts_with('$') {
+                    labels.insert(value, name.clone());
                 }
                 if kind == STT_OBJECT && size > 0 {
                     objects.push((value, size));
@@ -334,6 +340,7 @@ impl Elf {
                 _ => 0,
             },
             places,
+            labels,
             objects,
             variables,
             build,
@@ -500,6 +507,31 @@ impl Elf {
             });
             lists.map(|s| (s.address, s.size)).find(inside)
         })
+    }
+
+    /// Address and size of the lists of functions that run before `main`.
+    pub fn start_lists(&self) -> Vec<(u32, u32)> {
+        let lists = self.sections.iter().filter(|s| {
+            matches!(s.kind, SHT_INIT_ARRAY | SHT_PREINIT_ARRAY) && s.flags & SHF_ALLOC != 0
+        });
+        lists.map(|s| (s.address, s.size)).collect()
+    }
+
+    /// Whether this value is stored anywhere in the program, or is built by
+    /// two instructions.
+    pub fn has_word(&self, wanted: u32) -> bool {
+        let loaded = self
+            .sections
+            .iter()
+            .filter(|s| s.flags & SHF_ALLOC != 0 && s.kind != SHT_NOBITS);
+        let stored = loaded.clone().any(|s| {
+            let bytes = slice(&self.data, s.offset, s.size).unwrap_or_default();
+            let skipped = (s.address.wrapping_neg() & 3) as usize;
+            let mut words = bytes.get(skipped..).unwrap_or_default().chunks_exact(4);
+            words.any(|w| w == wanted.to_le_bytes())
+        });
+        let (low, high) = self.immediate_halves();
+        stored || low.contains(&(wanted as u16)) && high.contains(&((wanted >> 16) as u16))
     }
 
     /// Whether instructions are stored at `address`.

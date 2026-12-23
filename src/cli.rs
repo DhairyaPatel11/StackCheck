@@ -110,8 +110,10 @@ USAGE
                                repeatable
 
   stackcheck startup FIRMWARE.elf [options]
-      Find mistakes that stop the firmware as soon as it runs without a
-      debugger, such as semihosting that was left in.
+      Find mistakes that keep the firmware from starting, or from starting
+      without a debugger: semihosting, a wrong vector table or stack start,
+      an FPU that is off, constructors that never run.
+      --mcu NAME               also compare the stack with this chip's RAM
       --skip FUNCTION          its semihosting only runs with a debugger;
                                repeatable
       --call                   as for pointers
@@ -674,14 +676,17 @@ fn run_heap(rest: &[String]) -> Result<Outcome> {
 }
 
 fn run_startup(rest: &[String]) -> Result<Outcome> {
-    let names = ["--skip", "--call", "--format"];
+    let names = ["--skip", "--call", "--format", "--mcu"];
     let args = Args::parse(rest, &["FIRMWARE.elf"], &names, &["--json"])?;
     let format = args.format()?;
     let elf = Elf::read(&args.positional[0])?;
     let skipped = args.options.iter().filter(|(name, _)| name == "--skip");
     let skipped: Vec<String> = skipped.map(|(_, value)| value.clone()).collect();
     let pointers = pointers::find(&elf, &args.calls()?)?;
-    let found = startup::check(&elf, &pointers, &skipped)?;
+    let mut found = startup::check(&elf, &pointers, &skipped)?;
+    if let Some(mcu) = args.option("--mcu").map(mcu::find).transpose()? {
+        found.rows.extend(startup::outside(&elf, &mcu));
+    }
     Ok(Outcome {
         stdout: render::startup(&found, format),
         code: u8::from(!found.passed()),

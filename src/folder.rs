@@ -493,7 +493,11 @@ fn run(
         let text = format!("--skip {name} leaves out the semihosting of this function.");
         checked.notes.push(text);
     }
-    let starting = startup::check(elf, &pointers, &quiet)?;
+    let mut starting = startup::check(elf, &pointers, &quiet)?;
+    let mcu = options.mcu.as_ref();
+    starting
+        .rows
+        .extend(mcu.and_then(|mcu| startup::outside(elf, mcu)));
     checked.startup = Some(starting);
     let is_function = |name: &&String| elf.functions.iter().any(|f| f.name == **name);
     let named: Vec<String> = skipped.iter().filter(is_function).cloned().collect();

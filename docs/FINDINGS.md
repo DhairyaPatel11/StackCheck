@@ -289,6 +289,32 @@ Limits:
 - A `__malloc_lock` that does anything is trusted.
 - Interrupts are covered by `RISKY_IN_ISR`.
 
+## Startup code
+
+`tests/start.cpp` is compiled with one mistake at a time, for a Cortex-M4 with `-O0`, `-Os` and
+`-O2`:
+
+| Change | Result |
+|---|---|
+| None | nothing |
+| `CPACR` is not written; the FPU is used, or not | `FPU_OFF`, or nothing |
+| `__libc_init_array` is not called | `CONSTRUCTORS_NOT_RUN` |
+| `.thumb_func` is missing at an assembly handler | `BAD_VECTOR_TABLE` |
+| 16 bytes stand before the table | `BAD_VECTOR_TABLE` |
+| Table at 0x08004000 and `VTOR` set to it, or to 0x08000000 | nothing, or `BAD_VECTOR_TABLE` |
+| The same, and `VTOR` is not written | a note |
+| The stack starts at the last byte, or the last word, of the RAM | `BAD_STACK_START` |
+
+Limits:
+
+- A table that is copied to RAM, or a `VTOR` value that is worked out, is not checked.
+- Alignment is compared with the size of the table, not with how many interrupts the chip has.
+- The FPU counts as switched on if any code knows the address of `CPACR`. Whether that runs, and
+  runs early enough, is not checked. A bootloader that did it before is not seen: the result is
+  then wrong.
+- `--mcu` compares only a stack that starts from 0x20000000 on.
+- Constructors are found only if the ELF has a section of the type for them (`.init_array`).
+
 ## Contents outside the flash
 
 `stackcheck startup` compares where contents are stored with where the code is. The tests link four

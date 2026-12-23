@@ -1,5 +1,9 @@
 //! Mistakes that stop the firmware as soon as it runs without a debugger.
 
+mod vectors;
+
+pub use vectors::outside;
+
 use crate::calls::CallGraph;
 use crate::constants;
 use crate::elf::{puncover_name, Elf, Function};
@@ -67,6 +71,7 @@ pub fn check(elf: &Elf, pointers: &Pointers, skipped: &[String]) -> Result<Start
     let mut found = Startup::default();
     semihosting(elf, &all_functions(elf), pointers, skipped, &mut found)?;
     stored(elf, &mut found);
+    vectors::check(elf, pointers, &mut found);
     Ok(found)
 }
 

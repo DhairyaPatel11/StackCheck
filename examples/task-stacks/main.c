@@ -43,6 +43,8 @@ static const osThreadAttr_t control_attributes = {
 
 void Reset_Handler(void)
 {
+    /* Switches the FPU on. */
+    *(volatile uint32_t *)0xe000ed88 |= 0xf << 20;
     xTaskCreate(logger_task, "logger", 64, 0, 1, 0);
     start(filter_task, 128);
     osThreadNew(control_task, 0, &control_attributes);

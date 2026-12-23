@@ -171,7 +171,7 @@ fn command_line_verdicts() {
     }
     let json = run(&["--mcu", "Blue Pill", "--json"]).unwrap().stdout;
     let json = stackcheck::json::parse(json.as_bytes()).unwrap();
-    assert_eq!(json.get("flash_needed").unwrap().as_u64(), Some(308));
+    assert_eq!(json.get("flash_needed").unwrap().as_u64(), Some(324));
     let note = run(&["--mcu", "Blue Pill", "--format", "github"]).unwrap();
     assert!(note
         .stdout

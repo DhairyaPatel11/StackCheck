@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `startup` also checks the vector table, the start of the main stack, the FPU and C++
+  constructors: `BAD_VECTOR_TABLE`, `BAD_STACK_START`, `FPU_OFF`, `CONSTRUCTORS_NOT_RUN`.
 - `HEAP_NOT_LOCKED`: several tasks use `malloc` of the C library, whose lock is empty.
 - `NOT_IN_FLASH`: start values that the linker script stores in RAM, which also makes the
   `.bin` file enormous.

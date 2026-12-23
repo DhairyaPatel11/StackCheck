@@ -902,3 +902,104 @@ fn contents_outside_the_flash_are_found() {
         }
     }
 }
+
+/// `tests/start.cpp` with one mistake at a time.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn mistakes_of_the_startup_code_are_found() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("start");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/start.cpp");
+    let (flash, top, moved) = (0x0800_0000u32, 0x2002_0000u32, 0x0800_4000u32);
+    let words = "LONG(1) LONG(2) LONG(3) LONG(4)";
+    let build = |name: &str, base: u32, top: u32, before: &str, option: &str| {
+        let script = format!(
+            "ENTRY(Reset_Handler)\nMEMORY {{ F (rx) : ORIGIN = {base}, LENGTH = 128K\n\
+             R (rwx) : ORIGIN = 0x20000000, LENGTH = 128K }}\n_estack = {top};\n\
+             SECTIONS {{ .text : {{ {before} KEEP(*(.vectors)) *(.text*) *(.rodata*) }} > F\n\
+             .preinit_array : {{ __preinit_array_start = .; __preinit_array_end = .; }} > F\n\
+             .init_array : {{ __init_array_start = .; KEEP(*(.init_array*)) \
+             __init_array_end = .; }} > F\n\
+             .data : {{ *(.data*) }} > R AT > F\n.bss : {{ *(.bss*) *(COMMON) }} > R }}\n"
+        );
+        let script_path = folder.join(format!("{name}.ld"));
+        std::fs::write(&script_path, script).unwrap();
+        ["-O0", "-Os", "-O2"].map(|level| {
+            let firmware = folder.join(format!("{name}{level}.elf"));
+            let mut command = Command::new(format!("{prefix}g++"));
+            command.args([
+                "-mthumb",
+                "-mcpu=cortex-m4",
+                "-mfpu=fpv4-sp-d16",
+                "-mfloat-abi=hard",
+            ]);
+            command.args(["-fno-exceptions", "-fno-rtti", "-nostartfiles", level]);
+            command
+                .args(option.split_whitespace())
+                .arg(&source)
+                .arg("-T")
+                .arg(&script_path);
+            let output = command.arg("-o").arg(&firmware).output().unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{name}: {errors}");
+            Elf::read(firmware.to_str().unwrap()).unwrap()
+        })
+    };
+    let ok = Status::Ok;
+    let cases = [
+        ("good", flash, top, "", "", ok),
+        ("no-fpu", flash, top, "", "-DNOFPU", Status::FpuOff),
+        ("no-float", flash, top, "", "-DNOFPU -DNOFLOAT", ok),
+        (
+            "constructors",
+            flash,
+            top,
+            "",
+            "-DNOCTORS",
+            Status::ConstructorsNotRun,
+        ),
+        (
+            "no-thumb",
+            flash,
+            top,
+            "",
+            "-DNOTHUMB",
+            Status::BadVectorTable,
+        ),
+        ("last-byte", flash, top - 1, "", "", Status::BadStackStart),
+        ("last-word", flash, top - 4, "", "", Status::BadStackStart),
+        ("misaligned", flash, top, words, "", Status::BadVectorTable),
+        ("moved", moved, top, "", "-DVTOR=0x08004000", ok),
+        ("moved-only", moved, top, "", "", ok),
+        (
+            "wrong-place",
+            moved,
+            top,
+            "",
+            "-DVTOR=0x08000000",
+            Status::BadVectorTable,
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (name, base, top, before, option, expected) in cases {
+            let build = &build;
+            scope.spawn(move || {
+                for elf in build(name, base, top, before, option) {
+                    let none = pointers::find(&elf, &[]).unwrap();
+                    let found = startup::check(&elf, &none, &[]).unwrap();
+                    let status = found.rows.first().map_or(ok, |r| r.issues[0].status);
+                    assert!(
+                        status == expected && found.rows.len() < 2,
+                        "{name}: {found:?}"
+                    );
+                    assert_eq!(
+                        found.notes.len(),
+                        usize::from(name == "moved-only"),
+                        "{name}"
+                    );
+                }
+            });
+        }
+    });
+}

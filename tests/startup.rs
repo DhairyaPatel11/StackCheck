@@ -1,7 +1,7 @@
 //! `stackcheck startup`: mistakes that stop the firmware without a debugger.
 
 mod common;
-use common::{elf, func, halves, with_processor, Symbol};
+use common::{elf, func, halves, with_processor, Symbol, BASE};
 use stackcheck::elf::Elf;
 use stackcheck::startup::{asking, check, Startup};
 use stackcheck::verify::Status;
@@ -120,4 +120,98 @@ fn an_address_built_by_two_instructions_is_used() {
     };
     assert!(!checked(&with(13), &[]).passed());
     assert!(checked(&with(12), &[]).passed());
+}
+
+/// A vector table of 20 words at offset 0, `Reset_Handler` at 80 and `other`
+/// at 84. The start address of `elf` is not used then.
+fn with_table(change: impl Fn(&mut [u32; 20]), reset: [u16; 2], more: &[u16]) -> Elf {
+    let other = BASE + 84 + 1;
+    let mut table = [other; 20];
+    (table[0], table[1]) = (0x2000_1000, BASE + 80 + 1);
+    change(&mut table);
+    let mut code: Vec<u16> = table
+        .iter()
+        .flat_map(|w| [*w as u16, (*w >> 16) as u16])
+        .collect();
+    code.extend(reset);
+    code.extend([0x4770, 0xbf00]);
+    code.extend(more);
+    let object = Symbol {
+        info: 1,
+        value: BASE,
+        ..func("vectors", 0, 80)
+    };
+    let symbols = [object, func("Reset_Handler", 80, 4), func("other", 84, 4)];
+    let mut bytes = with_processor(elf(&halves(&code), &symbols), 13, b'M');
+    bytes[24..28].copy_from_slice(&(BASE + 81).to_le_bytes());
+    Elf::parse(bytes).unwrap()
+}
+
+/// The result, or `Ok`.
+fn status(elf: &Elf) -> Status {
+    let found = checked(elf, &[]);
+    found
+        .rows
+        .first()
+        .map_or(Status::Ok, |r| r.issues[0].status)
+}
+
+const STOP: [u16; 2] = [0xe7fe, 0xbf00];
+
+#[test]
+fn the_stack_must_start_at_a_multiple_of_eight() {
+    for (top, expected) in [
+        (0x2000_1000, Status::Ok),
+        (0x2000_1008, Status::Ok),
+        (0x2000_1004, Status::BadStackStart),
+        (0x2000_0fff, Status::BadStackStart),
+    ] {
+        assert_eq!(
+            status(&with_table(|t| t[0] = top, STOP, &[])),
+            expected,
+            "{top:x}"
+        );
+    }
+}
+
+#[test]
+fn the_stack_must_start_inside_the_chosen_chip() {
+    let chip = stackcheck::mcu::find("STM32F103C8").unwrap(); // 20 KB
+    for (top, inside) in [
+        (0x2000_5000, true),
+        (0x2000_5008, false),
+        (0x1000_9000, true),
+    ] {
+        let elf = with_table(|t| t[0] = top, STOP, &[]);
+        assert_eq!(
+            stackcheck::startup::outside(&elf, &chip).is_none(),
+            inside,
+            "{top:x}"
+        );
+    }
+}
+
+#[test]
+fn a_handler_without_the_thumb_bit_is_found() {
+    assert_eq!(status(&with_table(|t| t[17] = 0, STOP, &[])), Status::Ok);
+    let elf = with_table(|t| t[17] = BASE + 84, STOP, &[]);
+    let found = checked(&elf, &[]);
+    assert_eq!(found.rows[0].function, "other");
+    assert_eq!(found.rows[0].issues[0].status, Status::BadVectorTable);
+    assert!(found.rows[0].issues[0].message.contains("IRQ 1"));
+    // Reserved places can hold any number.
+    assert_eq!(
+        status(&with_table(|t| t[8] = 0x1234_5678, STOP, &[])),
+        Status::Ok
+    );
+}
+
+#[test]
+fn the_fpu_must_be_switched_on() {
+    // vadd.f32 s0, s0, s0
+    let float = [0xee30, 0x0a00];
+    assert_eq!(status(&with_table(|_| (), float, &[])), Status::FpuOff);
+    // The address of the register is known somewhere.
+    let on = with_table(|_| (), float, &[0xed88, 0xe000]);
+    assert_eq!(status(&on), Status::Ok);
 }
