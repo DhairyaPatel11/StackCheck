@@ -28,6 +28,8 @@ pub enum Known {
     },
     /// An address on the function's own stack, from where it started.
     Frame(u32),
+    /// Somewhere on the stack, in a function whose stack is not followed.
+    Stack,
     /// `argument->first`, or `argument->first->then`, by offset.
     Field {
         argument: u8,
@@ -36,10 +38,12 @@ pub enum Known {
     },
     Unknown,
 }
-use Known::{Argument, Const, Field, Frame, Memory, Near, System, Unknown};
+use Known::{Argument, Const, Field, Frame, Memory, Near, Stack, System, Unknown};
 
 /// Smaller constants are offsets, not addresses of variables.
 const FIRST_VARIABLE: u32 = 0x1000;
+/// Larger ones are small negative numbers.
+const LAST_VARIABLE: u32 = 0xffff_0000;
 
 /// The registers that control interrupts, among others.
 const SYSTEM: std::ops::Range<u32> = 0xe000_e000..0xe000_f000;
@@ -57,10 +61,13 @@ impl Known {
             (Frame(a), Const(b)) | (Const(b), Frame(a)) => Frame(a.wrapping_add(b)),
             // Somewhere on the stack; `State::watch` notices it.
             (Frame(a), _) | (_, Frame(a)) => Frame(a),
+            (Stack, _) | (_, Stack) => Stack,
             (Near(_), Near(_)) => Unknown,
             (Near(a), Const(b)) | (Const(b), Near(a)) => Near(a.wrapping_add(b)),
             (Near(a), _) | (_, Near(a)) => Near(a),
-            (Const(a), _) | (_, Const(a)) if a >= FIRST_VARIABLE => Near(a),
+            (Const(a), _) | (_, Const(a)) if (FIRST_VARIABLE..LAST_VARIABLE).contains(&a) => {
+                Near(a)
+            }
             _ => Unknown,
         }
     }
@@ -290,9 +297,7 @@ fn start(slots: bool) -> State {
     for (n, register) in registers.iter_mut().take(4).enumerate() {
         *register = Argument(n as u8);
     }
-    if slots {
-        registers[13] = Frame(0);
-    }
+    registers[13] = if slots { Frame(0) } else { Stack };
     State {
         r: registers,
         slots: BTreeMap::new(),

@@ -440,7 +440,7 @@ impl<'a> Firmware<'a> {
                     self.follow(caller, value, level + 1, seen, call);
                 }
             }
-            Known::Near(_) | Known::Frame(_) | Known::System | Known::Unknown => {
+            Known::Near(_) | Known::Frame(_) | Known::Stack | Known::System | Known::Unknown => {
                 call.complete = false
             }
         }

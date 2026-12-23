@@ -6,8 +6,8 @@ use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    builds, compare, digest, err, folder, interrupts, map, mcu, pointers, tasks, verify, Error,
-    Result,
+    builds, compare, digest, dma, err, folder, interrupts, map, mcu, pointers, tasks, verify,
+    Error, Result,
 };
 
 const HELP: &str = "\
@@ -16,7 +16,7 @@ StackCheck - can you trust this stack report?
 USAGE
   stackcheck check [FOLDER] [options]
       Find all firmware in a build folder and run every check on it: tasks,
-      interrupts, the main stack and memory. Needs no report. GCC's .su files
+      interrupts, the main stack, DMA buffers and memory. Needs no report. GCC's .su files
       are used if they are there, which is more exact. FOLDER can also be one
       firmware file; without it, the current folder is checked.
       --mcu NAME               also check that it fits on this chip or board
@@ -81,6 +81,14 @@ USAGE
       --mcu NAME               check this chip or board only, such as
                                STM32F407VG or 'Blue Pill'
       --flash SIZE --ram SIZE  check your own sizes, such as 512K and 96K
+
+  stackcheck dma FIRMWARE.elf [options]
+      Find the buffers that are given to a DMA controller, and check that it
+      can reach them. For STM32 with ST's HAL or LL, or direct register use.
+      --mcu NAME               which microcontroller; without it, an STM32F4,
+                               F7 or H7 is recognised
+      --skip FUNCTION          leave out the buffers that FUNCTION names;
+                               repeatable
 
   stackcheck map [FILE.map | FOLDER] [--details]
       If the firmware is too big to be linked: how much is too much, what
@@ -243,6 +251,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
     match command.as_str() {
         "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
         "memory" => run_memory(rest),
+        "dma" => run_dma(rest),
         "map" => run_map(rest),
         "inspect" => {
             let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
@@ -468,6 +477,24 @@ fn run_memory(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::memory(&need, &rows, checked, format),
         code: u8::from(checked && !passed),
+    })
+}
+
+fn run_dma(rest: &[String]) -> Result<Outcome> {
+    let names = ["--mcu", "--skip", "--format"];
+    let args = Args::parse(rest, &["FIRMWARE.elf"], &names, &["--json"])?;
+    let format = args.format()?;
+    let elf = Elf::read(&args.positional[0])?;
+    let skipped = args.options.iter().filter(|(name, _)| name == "--skip");
+    let skipped: Vec<String> = skipped.map(|(_, value)| value.clone()).collect();
+    let found = dma::check(&elf, args.option("--mcu"), &skipped)?;
+    let code = match (found.is_open(), found.passed()) {
+        (true, _) => 2,
+        (_, passed) => u8::from(!passed),
+    };
+    Ok(Outcome {
+        stdout: render::dma(&found, format),
+        code,
     })
 }
 

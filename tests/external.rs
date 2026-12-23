@@ -609,3 +609,31 @@ fn map_agrees_with_the_linker() {
         );
     }
 }
+
+/// Functions in `examples/dma` say in their name what must be found.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn buffers_are_right_or_unknown() {
+    std::thread::scope(|scope| {
+        for level in ["-O0", "-Og", "-Os", "-O2", "-O3"] {
+            for (index, processor) in ["-mcpu=cortex-m4", "-mcpu=cortex-m3"].iter().enumerate() {
+                scope.spawn(move || {
+                    let place = format!("dma{index}{level}/firmware.elf");
+                    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(place);
+                    generate::single("dma", &path, &[processor, level]).unwrap();
+                    let elf = Elf::read(path.to_str().unwrap()).unwrap();
+                    let found = stackcheck::dma::check(&elf, Some("STM32F407VG"), &[]).unwrap();
+                    assert_eq!(found.rows.len(), 15, "{processor} {level}: {found:?}");
+                    for row in &found.rows {
+                        let expected = match row.function.split('_').next().unwrap() {
+                            "ok" => Status::Ok,
+                            "bad" | "HAL" => Status::DmaUnreachable,
+                            _ => Status::UnknownBuffer,
+                        };
+                        assert_eq!(row.status(), expected, "{processor} {level}: {row:?}");
+                    }
+                });
+            }
+        }
+    });
+}

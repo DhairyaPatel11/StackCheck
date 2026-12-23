@@ -7,8 +7,8 @@ use crate::mcu::{self, Mcu, Need, Verdict};
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::verify::Issue;
-use crate::{builds, digest, err, tasks, Error, Result};
-use std::collections::HashMap;
+use crate::{builds, digest, dma, err, tasks, Error, Result};
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -63,6 +63,7 @@ pub struct Checked {
     /// `None` without FreeRTOS or Zephyr.
     pub tasks: Option<Vec<tasks::Row>>,
     pub interrupts: Option<Interrupts>,
+    pub dma: Option<dma::Dma>,
     /// Calls through pointers: known, partly known and open.
     pub pointers: [usize; 3],
     pub notes: Vec<String>,
@@ -83,6 +84,9 @@ impl Checked {
             }
             let main = found.stack.issues.iter();
             all.extend(main.map(|i| ("Main stack".to_owned(), i)));
+        }
+        for row in self.dma.iter().flat_map(|found| &found.rows) {
+            all.extend(row.issues.iter().map(|i| (row.function.clone(), i)));
         }
         all
     }
@@ -369,6 +373,7 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
         fits: None,
         tasks: None,
         interrupts: None,
+        dma: None,
         pointers: [0; 3],
         notes: Vec::new(),
         failed: Vec::new(),
@@ -423,10 +428,31 @@ fn run(
         checked.pointers[kind] += 1;
     }
 
-    // `--skip` names handlers or functions that create tasks. Only the check
-    // itself knows which functions are handlers.
+    // `--skip` names handlers, functions that create tasks, or functions that
+    // give a buffer to a DMA. Only the checks know which are which.
     let mut own = options.interrupts.clone();
     let skipped = std::mem::take(&mut own.skipped);
+    let chip = options.mcu.as_ref().map(|mcu| mcu.name.as_str());
+    let mut buffers = dma::check(elf, chip.filter(|c| dma::Family::of(c).is_some()), &[])?;
+    let mut left_out = BTreeSet::new();
+    buffers.rows.retain(|r| {
+        let skip = skipped.contains(&r.function);
+        if skip {
+            left_out.insert(r.function.clone());
+        }
+        !skip
+    });
+    for name in &left_out {
+        let text = format!("--skip {name} leaves out the DMA buffers of this function.");
+        checked.notes.push(text);
+    }
+    if buffers.is_open() {
+        checked.notes.push(format!(
+            "{} buffers for DMA were not checked. Name the microcontroller with --mcu, or use stackcheck dma.",
+            buffers.rows.len()
+        ));
+    }
+    checked.dma = Some(buffers);
     let mut result = interrupts::check(elf, usage, &own);
     let mut creators = skipped.clone();
     if let Ok(first) = &result {
@@ -449,8 +475,10 @@ fn run(
             Ok(rows) => checked.tasks = Some(rows),
             Err(Error(reason)) => checked.failed.push(format!("Tasks: {reason}")),
         }
-    } else if let Some(name) = creators.first() {
-        return err(format!("--skip {name}: not an interrupt handler"));
+    } else if let Some(name) = creators.iter().find(|name| !left_out.contains(*name)) {
+        return err(format!(
+            "--skip {name}: not an interrupt handler, and it gives no buffer to a DMA"
+        ));
     }
     Ok(())
 }

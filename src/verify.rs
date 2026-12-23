@@ -30,6 +30,8 @@ pub enum Status {
     Unbounded,
     OverBudget,
     StackTooSmall,
+    DmaUnreachable,
+    UnknownBuffer,
     UnknownStack,
     Ok,
 }
@@ -55,6 +57,8 @@ impl Status {
             Status::RiskyInIsr => "RISKY_IN_ISR",
             Status::PriorityTooHigh => "PRIORITY_TOO_HIGH",
             Status::UnknownPriority => "UNKNOWN_PRIORITY",
+            Status::DmaUnreachable => "DMA_UNREACHABLE",
+            Status::UnknownBuffer => "UNKNOWN_BUFFER",
             Status::UnknownStack => "UNKNOWN_STACK",
             Status::Ok => "OK",
         }

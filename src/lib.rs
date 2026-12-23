@@ -10,6 +10,7 @@ pub mod cli;
 pub mod compare;
 mod constants;
 pub mod digest;
+pub mod dma;
 pub mod elf;
 pub mod folder;
 pub mod graph;

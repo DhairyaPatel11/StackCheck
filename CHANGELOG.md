@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck dma` and `check` find buffers that are given to the DMA of an STM32, and report
+  those in memory that it cannot reach, such as CCM and DTCM RAM.
 - `stackcheck map` reads the linker's map file. If the firmware is too big to be linked, it
   shows by how much, what takes the space, and ideas to make it smaller.
 - `stackcheck interrupts` and `check` report handlers that can reach `malloc`, `printf`, C++

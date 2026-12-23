@@ -190,6 +190,29 @@ interrupt mistakes that both have.
 Not covered: a renamed function or task looks like one removed and one new, and a task
 whose stack need grew without running out is only listed, unless you set `--max-growth`.
 
+## DMA buffers
+
+| Microcontroller | DMA1 and DMA2 cannot reach | Source |
+|---|---|---|
+| STM32F3 | CCM RAM, 0x10000000 | ST AN4296, table 2 |
+| STM32G4 | CCM RAM at 0x10000000; its second address works | ST AN4296, table 2 |
+| STM32F4 | CCM RAM, 0x10000000 | Zephyr's and NuttX's documentation, ST community |
+| STM32H7 | ITCM and DTCM RAM, 0x20000000 to 0x2001FFFF | ST, "DMA is not working on STM32H7 devices" |
+| STM32H7, BDMA | Everything except SRAM4 and the backup RAM | the same article |
+| STM32F7 | ITCM RAM; ST's sources on it were not all in agreement | ST community |
+| STM32L4 | Nothing | ST RM0351, bus matrix |
+
+F0, F1 and G0 have one RAM, which the DMA reaches. Which arguments of the HAL are buffers was
+compared with 21 headers of ST's HAL for the STM32F4. `examples/dma` has 15 functions named
+after their expected result; all are right at `-O0`, `-Og`, `-Os`, `-O2` and `-O3` for a
+Cortex-M3 and M4. **It has not been tried with firmware that contains ST's real HAL**, or on
+a board.
+
+Not covered: other makers' chips, `HAL_I2C_Mem_*_DMA` and others whose buffer is not in a
+register (always `UNKNOWN_BUFFER`, if it matters), registers whose address is only known at
+run time, and the controllers inside Ethernet and USB. For the H7, it is not known which HAL
+calls use the BDMA, and whether the data cache is handled is not checked.
+
 ## Map files
 
 For 180 links with GCC 11.3 (a C++ program with the large and the small C library, and the

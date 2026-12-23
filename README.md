@@ -45,6 +45,28 @@ everything, and `FOLDER` can also be one `.elf` file.
 The exit code is 1 if any firmware has a problem, and 2 if there is no problem but
 something could not be checked. Reports are not looked at; use `verify` for those.
 
+## Check the DMA buffers
+
+Some RAM is connected to the processor only. A DMA buffer there compiles and links, but the
+transfer fails or never ends: the CCM RAM of the STM32F3, F4 and G4, and the DTCM RAM of
+the STM32H7, where many projects keep all their variables.
+
+```text
+stackcheck dma firmware.elf --mcu STM32F407VG
+```
+
+```text
+[DMA_UNREACHABLE] start_receiving
+  rx_buffer at 0x10000000, for HAL_UART_Receive_DMA
+  rx_buffer is in the CCM RAM (0x10000000), which the DMA cannot reach. Move it to the RAM at 0x20000000.
+```
+
+It finds buffers given to ST's HAL and LL, also through your own functions, and addresses
+written straight to the registers of DMA1, DMA2 and the BDMA. An STM32F4, F7 or H7 is
+recognised by itself; name others with `--mcu`. If a buffer's place cannot be read and it
+matters, you get `UNKNOWN_BUFFER`; check it by hand and add `--skip FUNCTION`.
+`stackcheck check` includes all of this. [What is not covered](docs/FINDINGS.md#dma-buffers).
+
 ## When the firmware is too big to link
 
 `region FLASH overflowed by 1868 bytes` leaves you without a firmware file, but the linker
@@ -350,6 +372,8 @@ always fails the check, even when the reported path does not go through it.
 | `RISKY_IN_ISR` | An interrupt handler can reach the heap, `printf` or a delay | `interrupts` |
 | `PRIORITY_TOO_HIGH` | A handler calls FreeRTOS but is too urgent for it | `interrupts` |
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
+| `DMA_UNREACHABLE` | A DMA buffer is in memory that the DMA cannot reach | `dma` |
+| `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
 | `TOO_BIG` | Not enough flash or RAM | `memory`, `map` |
 | `RAM_SPLIT` | Fits only if some variables move to another block of RAM | `memory` |

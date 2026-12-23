@@ -70,7 +70,7 @@ pub fn generate(output: &Path) -> Result<(), String> {
             .iter()
             .map(|scenario| scope.spawn(move || build(scenario, output)))
             .collect();
-        for (name, level) in [("interrupts", "-Os"), ("pointers", "-O2")] {
+        for (name, level) in [("interrupts", "-Os"), ("pointers", "-O2"), ("dma", "-O2")] {
             let elf = output.join(name).join("firmware.elf");
             single(name, &elf, &["-mcpu=cortex-m4", level])?;
         }
@@ -79,8 +79,8 @@ pub fn generate(output: &Path) -> Result<(), String> {
     })
 }
 
-/// `examples/interrupts` or `examples/pointers`. They need no report, and so
-/// no Puncover.
+/// `examples/interrupts`, `examples/pointers` or `examples/dma`. They need no
+/// report, and so no Puncover.
 pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String> {
     let prefix = env::var("STACKCHECK_GCC_PREFIX").ok();
     let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
@@ -90,12 +90,17 @@ pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String>
     let folder = output.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let output = std::path::absolute(output).map_err(|e| e.to_string())?;
+    let script = if name == "dma" {
+        "link.ld"
+    } else {
+        "../interrupts/link.ld"
+    };
     run(Command::new(gcc)
         .current_dir(source)
         .args(["-mthumb", "-ffreestanding", "-nostdlib", "-fno-lto"])
         .arg("-Wl,-z,max-page-size=4096")
         .args(options)
-        .args(["-T", "../interrupts/link.ld", "firmware.c", "-o"])
+        .args(["-T", script, "firmware.c", "-o"])
         .arg(output))
 }
 

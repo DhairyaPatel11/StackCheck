@@ -14,7 +14,7 @@ use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
 use stackcheck::tasks;
 use stackcheck::verify::{verify, Target};
-use stackcheck::{builds, map};
+use stackcheck::{builds, dma, map};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -149,7 +149,8 @@ fn damaged_files_never_crash_the_checks() {
 
 #[test]
 fn damaged_firmware_never_crashes_the_interrupt_check() {
-    let examples = ["interrupts", "pointers"].map(|name| load(&format!("{name}/firmware.elf")));
+    let examples =
+        ["interrupts", "pointers", "dma"].map(|name| load(&format!("{name}/firmware.elf")));
     let options = |strict| interrupts::Options {
         strict,
         ..Default::default()
@@ -171,6 +172,10 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
         };
         let Ok(elf) = Elf::parse(data) else { return };
         builds::sizes(&elf);
+        let chip = [None, Some("STM32F407VG"), Some("STM32H743ZI")][random.below(3)];
+        if let Ok(found) = dma::check(&elf, chip, &[]) {
+            render::dma(&found, Format::Markdown);
+        }
         for strict in [false, true] {
             if let (Ok(found), Ok(with)) = (tasks::find(&elf, &[]), pointers::find(&elf, &[])) {
                 tasks::calculate(&elf, &found, None, &with, false);

@@ -2,6 +2,7 @@
 
 use crate::builds::{self, Change, Pair, Problem};
 use crate::compare::Row;
+use crate::dma::Dma;
 use crate::elf::{Elf, Function};
 use crate::folder::{Checked, Checks};
 use crate::interrupts::{self, Interrupts, Priority};
@@ -758,7 +759,11 @@ fn hidden_notes(f: &Checked) -> usize {
         let rows = found.rows.iter().map(|r| r.notes.len());
         found.stack.notes.len() + rows.sum::<usize>()
     });
-    tasks.chain(interrupts).sum()
+    let dma = f.dma.iter().map(|found| {
+        let rows = found.rows.iter().map(|r| r.notes.len());
+        found.notes.len() + rows.sum::<usize>()
+    });
+    tasks.chain(interrupts).chain(dma).sum()
 }
 
 /// One line for each check.
@@ -807,6 +812,14 @@ fn summary(f: &Checked) -> Vec<(&'static str, String)> {
         }
         lines.push(("Main stack", text));
     }
+    if let Some(found) = f.dma.as_ref().filter(|d| !d.rows.is_empty()) {
+        let bad = found.rows.iter().filter(|r| !r.issues.is_empty()).count();
+        let text = match found.is_open() {
+            true => format!("{} found, not checked", found.rows.len()),
+            false => count(found.rows.len(), bad),
+        };
+        lines.push(("DMA buffers", text));
+    }
     let [known, partly, open] = f.pointers;
     if known + partly + open > 0 {
         let text = format!("{known} calls known, {partly} partly known, {open} open");
@@ -822,7 +835,9 @@ fn parts(f: &Checked, format: Format) -> Vec<String> {
     let interrupts_ = f.interrupts.as_ref().map(|found| interrupts(found, format));
     let memory_ = f.need.as_ref().zip(f.fits.as_ref());
     let memory_ = memory_.map(|(need, row)| memory(need, std::slice::from_ref(row), true, format));
-    [memory_, tasks_, interrupts_]
+    let dma_ = f.dma.as_ref().filter(|d| !d.rows.is_empty());
+    let dma_ = dma_.map(|found| dma(found, format));
+    [memory_, tasks_, interrupts_, dma_]
         .into_iter()
         .flatten()
         .collect()
@@ -843,6 +858,7 @@ fn checked_json(f: &Checked) -> Value {
         let rows: Vec<MemoryRow> = f.fits.iter().cloned().collect();
         part(memory(need, &rows, f.fits.is_some(), Format::Json))
     });
+    let dma_ = f.dma.as_ref().map(|d| part(dma(d, Format::Json)));
     let [known, partly, open] = f.pointers.map(|n| n as u64);
     object([
         ("file", f.path.clone().into()),
@@ -852,6 +868,7 @@ fn checked_json(f: &Checked) -> Value {
         ("memory", memory_.unwrap_or(Value::Null)),
         ("tasks", tasks_.unwrap_or(Value::Null)),
         ("interrupts", interrupts_.unwrap_or(Value::Null)),
+        ("dma", dma_.unwrap_or(Value::Null)),
         (
             "pointer_calls",
             object([
@@ -1347,6 +1364,111 @@ pub fn memory(need: &Need, rows: &[MemoryRow], checked: bool, format: Format) ->
 
 pub const MEMORY_LIMITS: &str = "Not counted: the main stack and a heap that grows while running, \
 unless your linker script reserves them. Pins and drivers are not checked.";
+
+pub fn dma(found: &Dma, format: Format) -> String {
+    let title = match (found.is_open(), found.rows.is_empty()) {
+        (true, _) => "NOT_CHECKED",
+        (_, true) => "NOTHING_FOUND",
+        _ => verdict(found.passed()),
+    };
+    let result = |r: &crate::dma::Row| match found.is_open() {
+        true => "NOT_CHECKED",
+        false => r.status().code(),
+    };
+    let place = |r: &crate::dma::Row| r.address.map(hex);
+    let mut out = String::new();
+    match format {
+        Format::Json => {
+            let rows = found.rows.iter().map(|r| {
+                let issues = r.issues.iter().map(issue_json);
+                object([
+                    ("function", r.function.clone().into()),
+                    ("status", result(r).into()),
+                    ("used_by", r.user.clone().into()),
+                    ("buffer", r.buffer.clone().into()),
+                    ("address", place(r).into()),
+                    ("issues", issues.collect::<Vec<_>>().into()),
+                    ("notes", r.notes.clone().into()),
+                ])
+            });
+            let value = object([
+                (
+                    "passed",
+                    (!found.is_open() && found.passed() && !found.rows.is_empty()).into(),
+                ),
+                ("result", title.into()),
+                ("microcontroller", found.chip.clone().into()),
+                ("buffers", rows.collect::<Vec<_>>().into()),
+                ("notes", found.notes.clone().into()),
+            ]);
+            return format!("{value}\n");
+        }
+        Format::Markdown => {
+            let _ = writeln!(
+                out,
+                "### StackCheck DMA buffers: {title}\n\n| Function | Buffer | Address | Used by | Result | Details |\n|---|---|---|---|---|---|"
+            );
+            for r in &found.rows {
+                let messages = r.issues.iter().map(|i| &i.message);
+                let details: Vec<&str> = messages.chain(&r.notes).map(String::as_str).collect();
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} | {} | {} |",
+                    cell(&r.function),
+                    cell(&r.buffer),
+                    place(r).unwrap_or("-".into()),
+                    cell(&r.user),
+                    result(r),
+                    cell(&details.join(" "))
+                );
+            }
+            for note in &found.notes {
+                let _ = writeln!(out, "\n{}", cell(note));
+            }
+            return out;
+        }
+        Format::Text | Format::Github => {}
+    }
+    for r in &found.rows {
+        let _ = writeln!(out, "[{}] {}", result(r), clean(&r.function));
+        let place = place(r).map_or(String::new(), |at| format!(" at {at}"));
+        let _ = writeln!(out, "  {}{place}, for {}", clean(&r.buffer), clean(&r.user));
+        for issue in &r.issues {
+            let _ = writeln!(out, "  {}", clean(&issue.message));
+        }
+        for note in &r.notes {
+            let _ = writeln!(out, "  Note: {}", clean(note));
+        }
+    }
+    if found.rows.is_empty() {
+        out += "No buffers for DMA found. Only STM32 firmware is searched.\n";
+    } else {
+        out.push('\n');
+    }
+    if !found.chip.is_empty() {
+        let _ = writeln!(out, "Microcontroller: {}", clean(&found.chip));
+    }
+    for note in &found.notes {
+        let _ = writeln!(out, "Note: {}", clean(note));
+    }
+    if found.is_open() {
+        out += "It is not known which microcontroller this is, so nothing was checked. Add --mcu NAME.\n";
+    }
+    let _ = writeln!(out, "{title}");
+    if format == Format::Github {
+        out = without_commands(&out);
+        for r in &found.rows {
+            for issue in &r.issues {
+                let title = format!("StackCheck {}", issue.status.code());
+                out += &annotation(&title, &format!("{}: {}", r.function, issue.message));
+            }
+        }
+        if found.is_open() {
+            out += &annotation("StackCheck NOT_CHECKED", "DMA buffers: add --mcu NAME");
+        }
+    }
+    out
+}
 
 /// `path` and what its map file says.
 pub fn maps(maps: &[(String, Map)], details: bool, format: Format) -> String {
