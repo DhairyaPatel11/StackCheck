@@ -15,6 +15,7 @@ pub mod folder;
 pub mod graph;
 pub mod interrupts;
 pub mod json;
+pub mod map;
 pub mod mcu;
 mod names;
 pub mod pointers;

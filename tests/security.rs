@@ -4,7 +4,6 @@
 
 mod common;
 use common::{elf, func};
-use stackcheck::builds;
 use stackcheck::elf::Elf;
 use stackcheck::interrupts;
 use stackcheck::mcu;
@@ -15,6 +14,7 @@ use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
 use stackcheck::tasks;
 use stackcheck::verify::{verify, Target};
+use stackcheck::{builds, map};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -215,6 +215,19 @@ fn damaged_tool_output_never_crashes_puncover_rs() {
                 let _ = server::respond(&collector, "GET", "/memory/", "");
                 let _ = server::respond(&collector, "GET", "/interrupts/", "");
                 let _ = server::respond(&collector, "GET", "/pointers/", "");
+            }
+        }
+    });
+}
+
+#[test]
+fn damaged_map_files_never_crash() {
+    let text = include_str!("data/too-big.map.txt");
+    many(|random| {
+        let damaged = random.damage(text.as_bytes());
+        if let Ok(map) = map::parse(&String::from_utf8_lossy(&damaged)) {
+            for format in [Format::Text, Format::Json, Format::Markdown] {
+                render::maps(&[("firmware.map".into(), map.clone())], true, format);
             }
         }
     });

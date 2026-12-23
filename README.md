@@ -45,6 +45,36 @@ everything, and `FOLDER` can also be one `.elf` file.
 The exit code is 1 if any firmware has a problem, and 2 if there is no problem but
 something could not be checked. Reports are not looked at; use `verify` for those.
 
+## When the firmware is too big to link
+
+`region FLASH overflowed by 1868 bytes` leaves you without a firmware file, but the linker
+still writes its map file if you link with `-Wl,-Map=build/firmware.map`:
+
+```text
+stackcheck map build
+```
+
+```text
+[TOO_BIG] build/firmware.map
+  FLASH          91.3 KB of     16 KB  75.3 KB too much
+  RAM             2892 B of    1024 B  1868 B too much
+
+  FLASH by file
+    49.2 KB  libc.a
+    34.7 KB  libstdc++.a
+  ...
+  Largest parts of FLASH
+     8428 B  d_print_comp_inner (libstdc++.a)
+     7288 B  _vfprintf_r (libc.a)
+  ...
+  Ideas
+  - The large C library takes 50.2 KB. The small one is chosen with --specs=nano.specs.
+  - Code that prints C++ names after an unhandled exception takes 28.4 KB. ...
+```
+
+It works for every processor that the GNU linker supports, and also when everything fits.
+`--details` lists every part. An idea is a lead to try, not a promise.
+
 ## See what a change cost
 
 Keep a copy of an earlier build folder, then compare:
@@ -321,7 +351,7 @@ always fails the check, even when the reported path does not go through it.
 | `PRIORITY_TOO_HIGH` | A handler calls FreeRTOS but is too urgent for it | `interrupts` |
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
-| `TOO_BIG` | Not enough flash or RAM | `memory` |
+| `TOO_BIG` | Not enough flash or RAM | `memory`, `map` |
 | `RAM_SPLIT` | Fits only if some variables move to another block of RAM | `memory` |
 | `WRONG_CORE` | Compiled for a processor that this chip does not have | `memory` |
 | `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |

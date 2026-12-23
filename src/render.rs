@@ -6,6 +6,7 @@ use crate::elf::{Elf, Function};
 use crate::folder::{Checked, Checks};
 use crate::interrupts::{self, Interrupts, Priority};
 use crate::json::{object, Value};
+use crate::map::{Map, Region};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::pointers;
 use crate::tasks;
@@ -1346,3 +1347,156 @@ pub fn memory(need: &Need, rows: &[MemoryRow], checked: bool, format: Format) ->
 
 pub const MEMORY_LIMITS: &str = "Not counted: the main stack and a heap that grows while running, \
 unless your linker script reserves them. Pins and drivers are not checked.";
+
+/// `path` and what its map file says.
+pub fn maps(maps: &[(String, Map)], details: bool, format: Format) -> String {
+    let passed = maps.iter().all(|(_, map)| map.fits());
+    if format == Format::Json {
+        let list = maps.iter().map(|(path, map)| map_json(path, map));
+        let value = object([
+            ("passed", passed.into()),
+            ("maps", list.collect::<Vec<_>>().into()),
+        ]);
+        return format!("{value}\n");
+    }
+    let markdown = format == Format::Markdown;
+    let mut out = String::new();
+    if markdown {
+        let _ = writeln!(out, "## StackCheck size: {}", verdict(passed));
+    }
+    for (path, map) in maps {
+        let code = if map.fits() { "OK" } else { "TOO_BIG" };
+        if markdown {
+            let _ = writeln!(out, "\n### {}: {code}\n", cell(path));
+            out += "| Memory | Used | Size | Result |\n|---|---:|---:|---|\n";
+        } else {
+            let _ = writeln!(out, "[{code}] {}", clean(path));
+        }
+        for region in map.regions.iter().filter(|r| r.used > 0) {
+            let (used, size) = (show(region.used), show(region.length));
+            let result = result_of(region);
+            let name = &region.name;
+            if markdown {
+                let _ = writeln!(out, "| {} | {used} | {size} | {result} |", cell(name));
+            } else {
+                let name = clean(name);
+                let _ = writeln!(out, "  {name:<12} {used:>9} of {size:>9}  {result}");
+            }
+        }
+        for region in &map.regions {
+            let wanted = region.excess() > 0 || details || map.fits();
+            if !wanted || region.used == 0 {
+                continue;
+            }
+            if let Some(other) = &region.overlaps {
+                let text = format!(
+                    "{} begins inside the part that is too much, so what is there can be counted for {0}.",
+                    other
+                );
+                let text = if markdown { cell(&text) } else { clean(&text) };
+                let _ = writeln!(out, "\n  Note: {text}");
+            }
+            let most = if details { usize::MAX } else { LARGEST };
+            let files = region
+                .files
+                .iter()
+                .map(|(name, size)| (name.clone(), *size));
+            let title = format!("{} by file", region.name);
+            out += &size_table(&title, files.collect(), most, markdown);
+            let pieces = region.pieces.iter().map(|p| {
+                let name = if p.name == p.file {
+                    p.name.clone()
+                } else {
+                    format!("{} ({})", p.name, p.file)
+                };
+                (name, p.size)
+            });
+            let title = format!("Largest parts of {}", region.name);
+            out += &size_table(&title, pieces.collect(), most, markdown);
+        }
+        if !map.ideas.is_empty() {
+            out += if markdown {
+                "\n**Ideas**\n\n"
+            } else {
+                "\n  Ideas\n"
+            };
+        }
+        for idea in &map.ideas {
+            let idea = if markdown { cell(idea) } else { idea.clone() };
+            let _ = writeln!(out, "{}- {idea}", if markdown { "" } else { "  " });
+        }
+        if !markdown {
+            out.push('\n');
+        }
+        let too_big = map.regions.iter().filter(|r| r.excess() > 0);
+        for region in too_big.filter(|_| format == Format::Github) {
+            let text = format!("{path}: {} is {}", region.name, result_of(region));
+            out += &annotation("StackCheck TOO_BIG", &text);
+        }
+    }
+    if !markdown {
+        let _ = writeln!(out, "{}", verdict(passed));
+    }
+    out
+}
+
+fn result_of(region: &Region) -> String {
+    match region.excess() {
+        0 => format!("{} free", show(region.length - region.used)),
+        excess => format!("{} too much", show(excess)),
+    }
+}
+
+fn size_table(title: &str, rows: Vec<(String, u64)>, most: usize, markdown: bool) -> String {
+    let mut out = String::new();
+    if markdown {
+        let _ = writeln!(out, "\n| {} | Size |\n|---|---:|", cell(title));
+    } else {
+        let _ = writeln!(out, "\n  {}", clean(title));
+    }
+    let left = rows.iter().skip(most).map(|(_, size)| size).sum::<u64>();
+    let more = rows.len().saturating_sub(most);
+    let mut rows: Vec<(String, u64)> = rows.into_iter().take(most).collect();
+    if more > 0 {
+        rows.push((format!("{more} more"), left));
+    }
+    for (name, size) in rows {
+        let _ = if markdown {
+            writeln!(out, "| {} | {} |", cell(&name), show(size))
+        } else {
+            writeln!(out, "  {:>9}  {}", show(size), clean(&name))
+        };
+    }
+    out
+}
+
+fn map_json(path: &str, map: &Map) -> Value {
+    let regions = map.regions.iter().map(|r| {
+        let files = r
+            .files
+            .iter()
+            .map(|(name, size)| object([("name", name.clone().into()), ("bytes", (*size).into())]));
+        let pieces = r.pieces.iter().map(|p| {
+            object([
+                ("name", p.name.clone().into()),
+                ("file", p.file.clone().into()),
+                ("bytes", p.size.into()),
+            ])
+        });
+        object([
+            ("name", r.name.clone().into()),
+            ("used", r.used.into()),
+            ("size", r.length.into()),
+            ("too_much", r.excess().into()),
+            ("padding", r.rest.into()),
+            ("files", files.collect::<Vec<_>>().into()),
+            ("parts", pieces.collect::<Vec<_>>().into()),
+        ])
+    });
+    object([
+        ("map", path.into()),
+        ("fits", map.fits().into()),
+        ("memory", regions.collect::<Vec<_>>().into()),
+        ("ideas", map.ideas.clone().into()),
+    ])
+}

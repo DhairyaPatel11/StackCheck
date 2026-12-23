@@ -1,0 +1,56 @@
+Archive member included to satisfy reference by file (symbol)
+
+Discarded input sections
+
+ .text.unused   0x00000000       0x10 main.o
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+FLASH            0x08000000         0x00000100         xr
+RAM              0x20000000         0x00000080         xrw
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+LOAD main.o
+                0x20000080                _stack_top = (ORIGIN (RAM) + LENGTH (RAM))
+
+.text           0x08000000      0x108
+ *(.vectors)
+ .vectors       0x08000000       0x40 startup.o
+ *(.text*)
+ .text.main     0x08000040       0x60 C:/my project/main.o
+                0x08000040                main
+ .text.a_function_with_a_long_name
+                0x080000a0       0x30 C:/my project/main.o
+ .text          0x080000d0       0x10 c:/gcc/lib/libc_nano.a(lib_a-memset.o)
+ *fill*         0x080000e0        0x8 
+ .rodata.str1.4
+                0x080000e8       0x20 C:/my project/main.o
+                                 0x24 (size before relaxing)
+ .rodata.str1.4
+                0x08000108       0x10 other.o
+
+.data           0x20000000       0x20 load address 0x08000108
+ .data.table    0x20000000       0x20 C:/my project/main.o
+
+.bss            0x20000020       0x30 load address 0x08000128
+ .bss.buffer    0x20000020       0x28 C:/my project/main.o
+ COMMON         0x20000048        0x8 other.o
+
+._user_heap_stack
+                0x20000050       0x10 load address 0x08000128
+                0x20000060                . = (. + _Min_Heap_Size)
+OUTPUT(firmware.elf elf32-littlearm)
+
+.debug_info     0x00000000    0x90000
+ .debug_info    0x00000000    0x90000 main.o
+
+.ARM.attributes
+                0x00000000       0x30
+
+Cross Reference Table
+
+Symbol                                            File
+.text 0x08000000 0x99999

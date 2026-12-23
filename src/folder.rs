@@ -41,6 +41,8 @@ pub struct Found {
     /// Linked files for 32-bit ARM processors.
     pub firmware: Vec<PathBuf>,
     pub usage: Vec<PathBuf>,
+    /// Map files of the linker.
+    pub maps: Vec<PathBuf>,
     /// Programs for other processors, such as tools that run on the PC.
     pub other: usize,
     files: usize,
@@ -180,6 +182,11 @@ pub fn check(path: &str, options: &Options) -> Result<Checks> {
         let mut text = format!(
             "no firmware for a Cortex-M processor found in {path}; build it first, and give the folder with the linked .elf file"
         );
+        if !found.maps.is_empty() {
+            text += &format!(
+                "\nIf it was too big to be linked, see what takes the space: stackcheck map {path}"
+            );
+        }
         for reason in &checks.left_out {
             text += &format!("\nLeft out {reason}");
         }
@@ -196,6 +203,21 @@ fn shown(path: &Path) -> String {
     } else {
         text
     }
+}
+
+/// All map files in a folder, or the one that `path` names.
+pub fn maps(path: &str) -> Result<Vec<String>> {
+    if !Path::new(path).is_dir() {
+        return Ok(vec![path.to_owned()]);
+    }
+    let mut found = Found::default();
+    search(Path::new(path), 0, &mut found)?;
+    if found.maps.is_empty() {
+        return err(format!(
+            "no .map file found in {path}; add -Wl,-Map=firmware.map when you link"
+        ));
+    }
+    Ok(found.maps.iter().map(|p| shown(p)).collect())
 }
 
 /// Whether `path` is a folder or an ELF file, and not a report.
@@ -252,6 +274,7 @@ pub fn search(folder: &Path, depth: usize, found: &mut Found) -> Result<()> {
         let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase());
         match extension.as_deref() {
             Some("su") => found.usage.push(path),
+            Some("map") => found.maps.push(path),
             None | Some("elf" | "axf" | "out") => match processor(&path)? {
                 Some(true) => found.firmware.push(path),
                 Some(false) => found.other += 1,

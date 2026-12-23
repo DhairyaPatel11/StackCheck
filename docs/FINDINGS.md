@@ -190,6 +190,28 @@ interrupt mistakes that both have.
 Not covered: a renamed function or task looks like one removed and one new, and a task
 whose stack need grew without running out is only listed, unless you set `--max-growth`.
 
+## Map files
+
+For 180 links with GCC 11.3 (a C++ program with the large and the small C library, and the
+sensor logger, at `-O0`, `-Os` and `-O2`, with and without `--gc-sections`, for four memory
+sizes), the use of every region was equal to what the linker reported, to the byte: 117
+links that failed for lack of space and 63 that worked. Three maps of ESP32 firmware could
+be read as well, but were not compared with the linker's numbers.
+
+Two ideas were tried on the C++ program at `-Os`: `--specs=nano.specs` reduced its flash
+from 92,928 to 8,797 B, and an own terminate handler to 62,388 B. Others depend on the
+firmware.
+
+Not covered: map files of LLVM's lld, Arm Compiler and IAR, which give an error. Without
+`-ffunction-sections`, a map shows whole files instead of single functions.
+
+## Interrupts and the C library
+
+`RISKY_IN_ISR` was tried with GCC's newlib and newlib-nano: `printf`, `puts`, `malloc`,
+`free`, `new` and `delete` are found, `assert` and `memset` are not reported. The Nordic,
+Teensy and sensor logger firmware has no such call in a handler. Library functions are
+recognised by name, so a renamed or inlined one is not found.
+
 ## Memory
 
 `stackcheck memory` adds up the sections that take flash or RAM, and gaps below 1 KB

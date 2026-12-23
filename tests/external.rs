@@ -570,3 +570,42 @@ fn advice_and_sizes_on_real_code() {
 
     assert!(has(&build("-O0"), "not-optimised"));
 }
+
+/// The linker says itself by how many bytes the firmware is too big.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn map_agrees_with_the_linker() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("map");
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = std::fs::read_to_string("examples/interrupts/link.ld").unwrap();
+    for (index, (flash, ram)) in [("128K", "4K"), ("256", "4K"), ("128K", "64"), ("256", "64")]
+        .into_iter()
+        .enumerate()
+    {
+        let small = script.replace("LENGTH = 128K", &format!("LENGTH = {flash}"));
+        let small = small.replace("LENGTH = 4K", &format!("LENGTH = {ram}"));
+        let path = |end: &str| folder.join(format!("{index}{end}"));
+        std::fs::write(path(".ld"), small).unwrap();
+        let output = std::process::Command::new(format!("{prefix}gcc"))
+            .args(["-mcpu=cortex-m4", "-mthumb", "-Os", "-ffreestanding"])
+            .args(["-nostdlib", "examples/interrupts/firmware.c", "-T"])
+            .arg(path(".ld"))
+            .arg(format!("-Wl,-Map={}", path(".map").display()))
+            .arg("-o")
+            .arg(path(".elf"))
+            .output()
+            .unwrap();
+        let messages = String::from_utf8_lossy(&output.stderr).into_owned();
+        let map = stackcheck::map::read(path(".map").to_str().unwrap()).unwrap();
+        assert_eq!(map.fits(), output.status.success(), "{messages}");
+        for region in map.regions.iter().filter(|r| r.excess() > 0) {
+            let expected = format!("`{}' overflowed by {} byte", region.name, region.excess());
+            assert!(messages.contains(&expected), "{expected}: {messages}");
+        }
+        assert_eq!(
+            messages.matches("overflowed by").count(),
+            index.count_ones() as usize
+        );
+    }
+}

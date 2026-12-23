@@ -6,7 +6,8 @@ use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    builds, compare, digest, err, folder, interrupts, mcu, pointers, tasks, verify, Error, Result,
+    builds, compare, digest, err, folder, interrupts, map, mcu, pointers, tasks, verify, Error,
+    Result,
 };
 
 const HELP: &str = "\
@@ -81,6 +82,11 @@ USAGE
                                STM32F407VG or 'Blue Pill'
       --flash SIZE --ram SIZE  check your own sizes, such as 512K and 96K
 
+  stackcheck map [FILE.map | FOLDER] [--details]
+      If the firmware is too big to be linked: how much is too much, what
+      takes the space, and what could make it smaller. Reads the map file that
+      the GNU linker writes with -Wl,-Map=firmware.map, also when it fails.
+
   stackcheck compare OLD NEW [options]
       Compare two build folders, or two .elf files: flash, RAM, the stack of
       every task, and which functions and variables changed. Fails if the new
@@ -104,7 +110,7 @@ USAGE
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (check, verify, tasks, interrupts, pointers, memory and compare)
+OUTPUT (all checks above except inspect and stamp)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -237,6 +243,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
     match command.as_str() {
         "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
         "memory" => run_memory(rest),
+        "map" => run_map(rest),
         "inspect" => {
             let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
             let elf = Elf::read(&args.positional[0])?;
@@ -461,6 +468,23 @@ fn run_memory(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::memory(&need, &rows, checked, format),
         code: u8::from(checked && !passed),
+    })
+}
+
+fn run_map(rest: &[String]) -> Result<Outcome> {
+    let flags = ["--details", "--json"];
+    let args = Args::parse(rest, &["[FOLDER]"], &["--format"], &flags)?;
+    let format = args.format()?;
+    let path = args.positional.first().map_or(".", String::as_str);
+    let mut maps = Vec::new();
+    for path in folder::maps(path)? {
+        let map = map::read(&path)?;
+        maps.push((path, map));
+    }
+    let details = args.option("--details").is_some();
+    Ok(Outcome {
+        stdout: render::maps(&maps, details, format),
+        code: u8::from(maps.iter().any(|(_, map)| !map.fits())),
     })
 }
 

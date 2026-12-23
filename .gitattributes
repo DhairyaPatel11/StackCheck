@@ -2,3 +2,4 @@
 *.elf binary
 *.su text eol=lf
 *.woff2 binary
+tests/data/* text eol=lf

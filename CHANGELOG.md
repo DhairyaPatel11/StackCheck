@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck map` reads the linker's map file. If the firmware is too big to be linked, it
+  shows by how much, what takes the space, and ideas to make it smaller.
 - `stackcheck interrupts` and `check` report handlers that can reach `malloc`, `printf`, C++
   `new`, `HAL_Delay` or a waiting Zephyr function (`RISKY_IN_ISR`).
 - `stackcheck compare` also takes two build folders or `.elf` files. It shows what flash, RAM
