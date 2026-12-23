@@ -356,6 +356,28 @@ impl Collector {
         both.saturating_sub(self.cycle_size(id))
     }
 
+    /// Functions whose stack use with everything they call is only a minimum.
+    pub fn uncertain(&self) -> BTreeSet<usize> {
+        let unsure = |s: &Symbol| {
+            s.stack_size.is_none()
+                || s.performs_indirect_call
+                || s.stack_qualifiers == "dynamic"
+                || s.calls_itself
+                || !s.cycle.is_empty()
+        };
+        let functions = self.functions().into_iter();
+        let mut queue: Vec<usize> = functions.filter(|id| unsure(&self.symbols[*id])).collect();
+        let mut seen: BTreeSet<usize> = queue.iter().copied().collect();
+        while let Some(at) = queue.pop() {
+            for caller in &self.symbols[at].callers {
+                if seen.insert(*caller) {
+                    queue.push(*caller);
+                }
+            }
+        }
+        seen
+    }
+
     /// Finds everything above or below `id` that makes its total uncertain.
     pub fn gaps(&self, id: usize) -> Gaps {
         let reach = |neighbours: fn(&Symbol) -> &Vec<usize>| {

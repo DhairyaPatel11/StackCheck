@@ -349,11 +349,95 @@ impl<'a> CallGraph<'a> {
         (seen, closed)
     }
 
+    /// The function's own frame, 0 if it is not known.
+    pub fn frame(&self, address: u32) -> u64 {
+        self.nodes.get(&address).map_or(0, |node| node.frame)
+    }
+
+    /// The same bytes as `depth` for every function, and whether `limits` is
+    /// empty. `None` if recursion makes that too much work.
+    pub fn depths(&self) -> Option<Vec<(u32, u64, bool)>> {
+        const MOST_WORK: usize = 50_000_000;
+        let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (from, node) in &self.nodes {
+            for to in node.targets() {
+                callers.entry(to).or_default().push(*from);
+            }
+        }
+        // Everything that leads to one of these.
+        let above = |mut queue: Vec<u32>| {
+            let mut seen: HashSet<u32> = queue.iter().copied().collect();
+            while let Some(at) = queue.pop() {
+                let next = callers.get(&at).into_iter().flatten();
+                queue.extend(next.filter(|from| seen.insert(**from)));
+            }
+            seen
+        };
+        let limited = self.nodes.iter().filter(|(address, node)| {
+            node.indirect
+                || node.unbounded
+                || node.sizes != 1
+                || !node.readable
+                || !node.unnamed.is_empty()
+                || self.recursive.contains(address)
+        });
+        let limited = above(limited.map(|(address, _)| *address).collect());
+        // What is below a circle depends on where it is entered.
+        let addresses: Vec<u32> = self.nodes.keys().copied().collect();
+        let group = components(&addresses, |address| {
+            self.nodes[&address].targets().collect::<Vec<_>>()
+        });
+        let mut members: HashMap<_, usize> = HashMap::new();
+        for root in group.values() {
+            *members.entry(*root).or_default() += 1;
+        }
+        let circles = group.iter().filter(|(_, root)| members[*root] > 1);
+        let circular = above(circles.map(|(address, _)| *address).collect());
+        let mut shared = HashMap::new();
+        let mut work = 0usize;
+        let mut all = Vec::with_capacity(addresses.len());
+        for address in addresses {
+            let bytes = if circular.contains(&address) {
+                let mut own = HashMap::new();
+                self.explore(address, &mut own);
+                work += own.len();
+                if work > MOST_WORK {
+                    return None;
+                }
+                own[&address].0
+            } else {
+                if !shared.contains_key(&address) {
+                    self.explore(address, &mut shared);
+                }
+                shared[&address].0
+            };
+            all.push((address, bytes, !limited.contains(&address)));
+        }
+        Some(all)
+    }
+
     /// Deepest known stack use from `start` downwards. Recursion is cut, not
-    /// multiplied. Iterative, because call chains come from an untrusted file.
+    /// multiplied.
     pub fn depth(&self, start: u32) -> Option<Depth> {
         self.nodes.get(&start)?;
-        let mut best: HashMap<u32, (u64, Option<u32>)> = HashMap::new();
+        let mut best = HashMap::new();
+        self.explore(start, &mut best);
+        let mut path = Vec::new();
+        let mut at = Some(start);
+        while let Some(address) = at {
+            path.push(self.nodes[&address].name.to_owned());
+            at = best[&address].1;
+        }
+        Some(Depth {
+            bytes: best[&start].0,
+            path,
+        })
+    }
+
+    /// Adds `start` and everything below it to `best`, each with its bytes and
+    /// the next function on its deepest path. Iterative, because call chains
+    /// come from an untrusted file.
+    fn explore(&self, start: u32, best: &mut HashMap<u32, (u64, Option<u32>)>) {
         let mut open = std::collections::HashSet::from([start]);
         let mut stack = vec![(start, 0usize)];
         while let Some((address, next)) = stack.last_mut() {
@@ -381,16 +465,6 @@ impl<'a> CallGraph<'a> {
             best.insert(*address, result);
             stack.pop();
         }
-        let mut path = Vec::new();
-        let mut at = Some(start);
-        while let Some(address) = at {
-            path.push(self.nodes[&address].name.to_owned());
-            at = best[&address].1;
-        }
-        Some(Depth {
-            bytes: best[&start].0,
-            path,
-        })
     }
 }
 

@@ -387,6 +387,8 @@ fn pages_link_to_the_right_function_and_escape_names() {
     let (status, page) = get("/path/main.c/main/");
     assert_eq!(status, 200);
     assert!(page.contains("href=\"/path/a.c/work/\"") && page.contains("href=\"/path/b.c/work/\""));
+    // `main` calls functions whose stack use is not known.
+    assert!(get("/all/").1.contains(">With calls</a>"));
     // Files outside any folder are listed too.
     assert!(get("/").1.contains("href=\"/path/main.c/\""));
     for url in ["/all/", "/all/?sort=code_desc", "/?sort=%22%3E%3Cscript%3E"] {
@@ -727,4 +729,36 @@ fn jumps_through_pointers_are_listed() {
     assert!(!listed(Mode::Fixed, &[("bx", "lr")]));
     assert!(!listed(Mode::Fixed, &[("ldr.w", "pc, [r2, r3, lsl #2]")]));
     assert!(!listed(Mode::Fixed, &[("ldr.w", "pc, [pc, #0]")]));
+}
+
+#[test]
+fn a_function_is_also_shown_with_everything_it_calls() {
+    let assembly = code(0x100, "leaf", &[])
+        + &code(0x200, "main", &[(0x100, "leaf")])
+        + &code(0x300, "other", &[(0x400, "secret")])
+        + &code(0x400, "secret", &[]);
+    let sizes = nm(0x100, 2, "leaf", "/project/a.c:1")
+        + &nm(0x200, 6, "main", "/project/a.c:5")
+        + &nm(0x300, 6, "other", "/project/a.c:9")
+        + &nm(0x400, 2, "secret", "/project/a.c:13");
+    let su = "a.c:1:1:leaf\t40\tstatic\na.c:5:1:main\t7\tstatic\na.c:9:1:other\t9\tstatic\n";
+    for mode in [Mode::Fixed, COMPAT] {
+        let mut c = build(mode, &assembly, &sizes);
+        c.read_stack_usage(&su_files(
+            &format!("below{}", mode == COMPAT),
+            &[("a.su", su)],
+        ))
+        .unwrap();
+        c.build_call_trees();
+        let page = |url: &str| String::from_utf8(server::respond(&c, "GET", url, "").body).unwrap();
+        let all = page("/all/?sort=total_desc");
+        if mode == COMPAT {
+            assert!(!all.contains("With calls"), "{all}");
+            continue;
+        }
+        assert!(all.contains("<td class=\"col_size\">47</td>"), "{all}");
+        assert!(all.contains("&ge; 9</td>"), "{all}");
+        let at = |name: &str| all.find(&format!("/{name}/")).unwrap();
+        assert!(at("main") < at("leaf") && at("leaf") < at("other"));
+    }
 }

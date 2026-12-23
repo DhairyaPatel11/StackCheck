@@ -19,8 +19,29 @@
 | v0.12 | Heap, `printf` and delays in interrupt handlers | done |
 | v0.13 | What takes the space when linking fails | done |
 | v0.14 | DMA buffers in memory that the DMA cannot reach (STM32) | done |
+| v0.15 | Functions that need the most stack, with their calls | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
+
+## Build list
+
+Ranked by how often people report the problem and how surely the firmware shows it.
+Each needs only ARM GCC to test.
+
+| | Problem | Seen in the firmware as |
+|---|---|---|
+| 1 | An enabled interrupt has no handler, often because `extern "C"` is missing in C++; FreeRTOS's own handlers are not installed | Vector table, interrupt enable registers |
+| 2 | Semihosting is left in, so the firmware stops without a debugger | `bkpt 0xab` that can be reached |
+| 3 | FreeRTOS's heap is too small for what is created | Size of `ucHeap`, arguments of the create functions |
+| 4 | A crash is hard to explain | Register values from a fault, looked up in the firmware |
+| 5 | Unclear where flash and RAM went | Map file or symbols, as a tree whose sum is exact |
+| 6 | Tasks share newlib's heap without a lock | `__malloc_lock` does nothing |
+| 7 | A FreeRTOS task returns | End of the task function |
+| 8 | Unclear why a library function is linked | "Archive member included" in the map file |
+| 9 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
+| 10 | The web pages cannot be shared | A folder of HTML files |
+| 11 | Vector table address, FPU, constructors or RAM copies are wrong at startup | Reset code |
+| 12 | Waiting inside a critical section; mutexes taken in opposite order | Order of calls; only possible, not certain |
 
 ## Known problem
 

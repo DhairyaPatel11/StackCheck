@@ -1,7 +1,9 @@
 //! Turns results into text, JSON, Markdown or GitHub annotations.
 
 use crate::builds::{self, Change, Pair, Problem};
+use crate::calls::Limits;
 use crate::compare::Row;
+use crate::deepest::{self, Deepest};
 use crate::dma::Dma;
 use crate::elf::{Elf, Function};
 use crate::folder::{Checked, Checks};
@@ -12,7 +14,7 @@ use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::pointers;
 use crate::tasks;
 use crate::verify::{Finding, Issue, Status};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1115,6 +1117,94 @@ fn pair_json(p: &Pair) -> Value {
         ("not_checked", p.failed.clone().into()),
         ("notes", p.notes.clone().into()),
     ])
+}
+
+/// The functions that need the most stack.
+pub fn deepest(found: &Deepest, format: Format) -> String {
+    let reasons = |l: &Limits| -> Vec<(&'static str, Vec<String>)> {
+        let names = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>();
+        [
+            ("calls through pointers", names(&l.indirect)),
+            ("recursion, counted once", names(&l.recursive)),
+            ("no fixed limit", names(&l.unbounded)),
+            ("size not known", names(&(&l.unknown | &l.unread))),
+        ]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .collect()
+    };
+    if format == Format::Json {
+        let rows = found.rows.iter().map(|r| {
+            let limits = reasons(&r.limits).into_iter();
+            object([
+                ("function", r.function.clone().into()),
+                ("address", hex(r.address).into()),
+                ("own_bytes", r.own.into()),
+                ("stack_bytes", r.bytes.into()),
+                ("minimum_only", (!r.limits.is_empty()).into()),
+                ("path", r.path.clone().into()),
+                (
+                    "not_counted",
+                    limits
+                        .map(|(reason, names)| {
+                            object([("reason", reason.into()), ("functions", names.into())])
+                        })
+                        .collect::<Vec<_>>()
+                        .into(),
+                ),
+            ])
+        });
+        let value = object([
+            ("functions", rows.collect::<Vec<_>>().into()),
+            ("all_functions", (found.all as u64).into()),
+            ("minimum_only", (found.open as u64).into()),
+        ]);
+        return format!("{value}\n");
+    }
+    let total = |r: &deepest::Row| match r.limits.is_empty() {
+        true => format!("{} B", r.bytes),
+        false => format!("at least {} B", r.bytes),
+    };
+    let mut out = String::new();
+    if format == Format::Markdown {
+        out += "### StackCheck deepest\n\n| Function | With calls | Own | Deepest calls |\n|---|---:|---:|---|\n";
+        for r in &found.rows {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} B | {} |",
+                cell(&r.function),
+                total(r),
+                r.own,
+                cell(&r.path.join(" -> "))
+            );
+        }
+        return out;
+    }
+    for r in &found.rows {
+        let _ = writeln!(
+            out,
+            "{}  {}, own frame {} B\n  {}",
+            clean(&r.function),
+            total(r),
+            r.own,
+            clean(&r.path.join(" -> "))
+        );
+        for (reason, names) in reasons(&r.limits) {
+            let _ = writeln!(
+                out,
+                "  Not counted: {reason} ({})",
+                clean(&shorten(&names, 4))
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\n{} of {} functions shown. For {} of them all, the size is only a minimum.",
+        found.rows.len(),
+        found.all,
+        found.open
+    );
+    out
 }
 
 /// Calls through function pointers, and where they lead.

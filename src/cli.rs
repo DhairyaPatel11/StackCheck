@@ -6,8 +6,8 @@ use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    builds, compare, digest, dma, err, folder, interrupts, map, mcu, pointers, tasks, verify,
-    Error, Result,
+    builds, compare, deepest, digest, dma, err, folder, interrupts, map, mcu, pointers, tasks,
+    verify, Error, Result,
 };
 
 const HELP: &str = "\
@@ -65,6 +65,12 @@ USAGE
       --vectors 0xADDRESS      vector table, if there are several
       --strict                 also fail on function-pointer calls, recursion
                                and vector tables in RAM
+
+  stackcheck deepest FIRMWARE.elf [options]
+      List the functions that need the most stack together with everything
+      they call, and their deepest calls.
+      --top N                  how many functions to list; 20 without it
+      --su-dir, --call         as for pointers
 
   stackcheck pointers FIRMWARE.elf [options]
       Show which functions each call through a function pointer can reach.
@@ -262,6 +268,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "verify" => run_verify(rest),
         "tasks" => run_tasks(rest),
         "interrupts" => run_interrupts(rest),
+        "deepest" => run_deepest(rest),
         "pointers" => run_pointers(rest),
         "compare" => run_compare(rest),
         "stamp" => {
@@ -424,6 +431,30 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::interrupts(&found, format),
         code: u8::from(!found.passed()),
+    })
+}
+
+fn run_deepest(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["FIRMWARE.elf"],
+        &["--su-dir", "--call", "--top", "--format"],
+        &["--json"],
+    )?;
+    let format = args.format()?;
+    let top = match args.option("--top") {
+        None => 20,
+        Some(text) => match text.parse() {
+            Ok(number) if number > 0 => number,
+            _ => return err("--top must be a number above 0"),
+        },
+    };
+    let elf = Elf::read(&args.positional[0])?;
+    let usage = args.usage()?;
+    let found = deepest::find(&elf, usage.as_ref(), &args.calls()?, top)?;
+    Ok(Outcome {
+        stdout: render::deepest(&found, format),
+        code: 0,
     })
 }
 

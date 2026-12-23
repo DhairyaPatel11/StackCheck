@@ -2,6 +2,7 @@
 
 use super::collector::{Collector, Symbol};
 use super::Mode;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 const CODE_BAR: &str = "rgba(0,0,255,0.07)";
@@ -12,6 +13,8 @@ pub enum SortBy {
     Name,
     Code,
     Stack,
+    /// Together with everything it calls.
+    Total,
     Variables,
 }
 
@@ -37,6 +40,7 @@ impl Sort {
             "name" => SortBy::Name,
             "code" => SortBy::Code,
             "stack" => SortBy::Stack,
+            "total" => SortBy::Total,
             "vars" => SortBy::Variables,
             _ => return None,
         };
@@ -57,6 +61,7 @@ impl Sort {
             SortBy::Name => "name",
             SortBy::Code => "code",
             SortBy::Stack => "stack",
+            SortBy::Total => "total",
             SortBy::Variables => "vars",
         }
     }
@@ -139,6 +144,7 @@ fn plural(count: usize) -> &'static str {
 struct Sizes {
     code: u64,
     stack: u64,
+    total: u64,
     variables: u64,
 }
 
@@ -147,6 +153,7 @@ impl std::iter::Sum for Sizes {
         items.fold(Self::default(), |a, b| Self {
             code: a.code.saturating_add(b.code),
             stack: a.stack.saturating_add(b.stack),
+            total: a.total.max(b.total),
             variables: a.variables.saturating_add(b.variables),
         })
     }
@@ -169,6 +176,7 @@ impl Pages<'_> {
             Sizes {
                 code: size,
                 stack: symbol.stack_size.unwrap_or(0),
+                total: symbol.deepest_callee.0,
                 variables: 0,
             }
         } else {
@@ -210,6 +218,7 @@ impl Pages<'_> {
                     SortBy::Name => (0, name(*id).to_lowercase()),
                     SortBy::Code => (size.code, String::new()),
                     SortBy::Stack => (size.stack, String::new()),
+                    SortBy::Total => (size.total, String::new()),
                     SortBy::Variables => (size.variables, String::new()),
                 };
                 (key, *id)
@@ -414,10 +423,34 @@ impl Pages<'_> {
     }
 
     fn symbols(&self, functions: &[usize], variables: &[usize]) -> String {
+        // Puncover does not have the column for a function with its calls.
+        let compat = matches!(self.collector.mode, Mode::Compat { .. });
+        let columns = if compat { 0 } else { 1 };
+        let with_calls = match compat {
+            true => String::new(),
+            false => format!(
+                "<th class=\"col_size\">{}</th> ",
+                self.heading("With calls", false, SortBy::Total)
+            ),
+        };
+        let uncertain = match compat {
+            true => BTreeSet::new(),
+            false => self.collector.uncertain(),
+        };
+        let below = |id: usize| match (compat, self.symbol(id).deepest_callee.0) {
+            (true, _) => String::new(),
+            (_, 0) => "<td class=\"col_size\"></td> ".to_owned(),
+            (_, size) if uncertain.contains(&id) => format!(
+                "<td class=\"col_size\" title=\"Not everything it calls could be counted\">\
+                 &ge; {}</td> ",
+                bytes(size)
+            ),
+            (_, size) => format!("<td class=\"col_size\">{}</td> ", bytes(size)),
+        };
         let mut out = format!(
             "<table class=\"table table-bordered table-hover table-condensed\">\n<thead><tr>\
              <th width=\"100%\">{}</th> <th>Remarks</th> <th class=\"col_size\">{}</th> \
-             <th class=\"col_size\">{}</th> <th class=\"col_size\">{}</th></tr></thead>\n<tbody>\n",
+             {with_calls}<th class=\"col_size\">{}</th> <th class=\"col_size\">{}</th></tr></thead>\n<tbody>\n",
             self.heading("Name", true, SortBy::Name),
             self.heading("Stack", true, SortBy::Stack),
             self.heading("Code", true, SortBy::Code),
@@ -430,12 +463,13 @@ impl Pages<'_> {
             let _ = writeln!(
                 out,
                 "<tr><td><a href=\"{}\" class=\"icon-function\">{}</a></td> <td>{}</td> \
-                 <td class=\"col_size\">{}</td> <td class=\"col_size\" style=\"{}\">{}</td> \
+                 <td class=\"col_size\">{}</td> {}<td class=\"col_size\" style=\"{}\">{}</td> \
                  <td class=\"col_size\"></td></tr>",
                 self.symbol_url(id),
                 escape(&symbol.display_name),
                 self.remarks(symbol),
                 symbol.stack_size.map(bytes).unwrap_or_default(),
+                below(id),
                 bar(symbol.size.unwrap_or(0), code, CODE_BAR),
                 symbol.size.map(bytes).unwrap_or_default(),
             );
@@ -443,8 +477,9 @@ impl Pages<'_> {
         if functions.len() > 1 && !variables.is_empty() {
             let _ = writeln!(
                 out,
-                "<tr><th colspan=\"3\">&sum; {} functions</th> <th class=\"col_size\">{}</th> \
+                "<tr><th colspan=\"{}\">&sum; {} functions</th> <th class=\"col_size\">{}</th> \
                  <th></th></tr>",
+                3 + columns,
                 functions.len(),
                 total(code)
             );
@@ -453,8 +488,9 @@ impl Pages<'_> {
             let size = self.sizes(id).variables;
             let _ = writeln!(
                 out,
-                "<tr><td colspan=\"4\"><span class=\"icon-variable\">{}</span></td> \
+                "<tr><td colspan=\"{}\"><span class=\"icon-variable\">{}</span></td> \
                  <td class=\"col_size\" style=\"{}\">{}</td></tr>",
+                4 + columns,
                 escape(&self.symbol(id).display_name),
                 bar(size, ram, VARIABLE_BAR),
                 total(size),
@@ -463,7 +499,8 @@ impl Pages<'_> {
         if variables.len() > 1 && !functions.is_empty() {
             let _ = writeln!(
                 out,
-                "<tr><th colspan=\"4\">&sum; {} variables</th> <th class=\"col_size\">{}</th></tr>",
+                "<tr><th colspan=\"{}\">&sum; {} variables</th> <th class=\"col_size\">{}</th></tr>",
+                4 + columns,
                 variables.len(),
                 total(ram)
             );
@@ -474,9 +511,10 @@ impl Pages<'_> {
         };
         let _ = writeln!(
             out,
-            "</tbody>\n<tfoot><tr><th colspan=\"3\">&sum; over all ({} function{}, {} variable{})\
+            "</tbody>\n<tfoot><tr><th colspan=\"{}\">&sum; over all ({} function{}, {} variable{})\
              </th> <th class=\"col_size\">{}</th> <th class=\"col_size\">{}</th></tr></tfoot>\n\
              </table>",
+            3 + columns,
             functions.len(),
             plural(functions.len()),
             variables.len(),

@@ -9,6 +9,7 @@ pub mod calls;
 pub mod cli;
 pub mod compare;
 mod constants;
+pub mod deepest;
 pub mod digest;
 pub mod dma;
 pub mod elf;

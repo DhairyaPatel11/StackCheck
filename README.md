@@ -193,6 +193,18 @@ comes from the linker script, or is all RAM above the variables.
 The two FreeRTOS checks do not cover Zephyr's own rules.
 [How it works and what was tested](docs/FINDINGS.md#interrupts).
 
+## Find the functions that need the most stack
+
+A stack size of 40 bytes says little if the function calls something that needs 900. This
+lists functions together with everything they call:
+
+```text
+stackcheck deepest firmware.elf --top 10
+```
+
+"At least" means that something below could not be counted, and the next line says what.
+On the web pages, the column **With calls** shows the same.
+
 ## Follow function pointers
 
 ```text
