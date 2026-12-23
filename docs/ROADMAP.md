@@ -11,6 +11,7 @@
 | v0.5 | Stack size of library functions, from machine code | done for ARM |
 | v0.5 | C++ names | done for reports from puncover-rs |
 | v0.6 | Tasks and their stacks, found in the firmware | done for FreeRTOS and Zephyr on Cortex-M |
+| v0.7 | Microcontroller check, memory advice and an AI skill | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 

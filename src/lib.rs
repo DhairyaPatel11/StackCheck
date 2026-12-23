@@ -12,6 +12,7 @@ pub mod digest;
 pub mod elf;
 pub mod graph;
 pub mod json;
+pub mod mcu;
 mod names;
 pub mod puncover;
 pub mod render;

@@ -44,6 +44,41 @@ hand, then leave it out with `--skip FUNCTION`.
 `stackcheck tasks firmware.elf` without a report just lists the tasks.
 [How it works and what was tested](docs/FINDINGS.md#tasks).
 
+## Does it fit on this microcontroller?
+
+```text
+stackcheck memory firmware.elf
+stackcheck memory firmware.elf --mcu "Blue Pill"
+stackcheck memory firmware.elf --flash 512K --ram 96K
+```
+
+The first lists 25 microcontrollers and which of them have enough flash and RAM. The
+others check one, and exit with 1 if the firmware does not fit. This needs only the
+ELF. The web pages of puncover-rs show the same under **Memory**, with a menu to
+choose the board.
+
+It also says when the code was compiled for a different processor. It cannot say
+whether your pins and drivers exist on that chip. The main stack, and a heap that
+grows while running, are counted only if the linker script reserves them.
+
+## Use less memory
+
+```text
+puncover-rs firmware.elf --build-dir build --advise
+```
+
+lists where the firmware could use less, largest first: task stacks that are larger
+than needed, tables that could be `const`, large buffers and stack frames, unused and
+identical functions, `double` arithmetic, printf, and missing compiler options. It
+runs offline. The web pages show the same under **Advice**.
+
+These are leads. Whether a change is right depends on the source, and that is a job
+for you or an AI agent. In [Claude Code](https://claude.com/claude-code), the skill
+`/optimize-memory` reads the code behind each lead, proposes changes, and measures
+again after each one that you accept. Copy `.claude/skills/optimize-memory` into your
+project to use it there. For other agents, the Advice page has a text to paste. The
+agent sends the code it reads to its provider; StackCheck itself sends nothing.
+
 ## Reports you cannot trust
 
 Two C files may each have their own `static process()`. Puncover's stack report
@@ -148,6 +183,9 @@ always fails the check, even when the reported path does not go through it.
 | `UNBOUNDED` | Function-pointer calls, recursion or ARM-mode code below the target | `--strict` |
 | `STACK_TOO_SMALL` | A task needs more than its stack | `tasks` |
 | `UNRESOLVED_TASK` | A task's entry or stack size could not be read | `tasks` |
+| `TOO_BIG` | Not enough flash or RAM | `memory` |
+| `RAM_SPLIT` | Fits only if some variables move to another block of RAM | `memory` |
+| `WRONG_CORE` | Compiled for a processor that this chip does not have | `memory` |
 | `OVER_BUDGET` | Reported use exceeds the budget (equal is fine) | |
 
 `compare` adds `GREW` (more than `--max-growth`) and `REMOVED`.
@@ -170,6 +208,7 @@ Use `--json` in scripts, `--format markdown` for summaries.
 ```
 
 `tasks: true` also checks every task; make the report with `--report-tasks`.
+`mcu: STM32F407VG` also checks that the firmware fits.
 
 Failures appear as annotations and in the job summary.
 

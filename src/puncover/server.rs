@@ -2,6 +2,8 @@
 
 use super::collector::Collector;
 use super::html::{Pages, Sort};
+use super::memory::Choice;
+use super::Mode;
 use crate::Result;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -106,6 +108,14 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
     match path {
         "/" => return Response::html(pages.overview()),
         "/all/" => return Response::html(pages.all()),
+        "/advice/" if collector.mode == Mode::Fixed => return Response::html(pages.advice()),
+        "/memory/" if collector.mode == Mode::Fixed => {
+            return Response::html(pages.memory(&Choice {
+                mcu: field(query, "mcu"),
+                flash: field(query, "flash"),
+                ram: field(query, "ram"),
+            }));
+        }
         "/rack/" => {
             return Response::html(pages.rack(&field(body, "snippet").unwrap_or_default()));
         }

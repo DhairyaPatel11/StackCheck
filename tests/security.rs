@@ -5,7 +5,8 @@
 mod common;
 use common::{elf, func};
 use stackcheck::elf::Elf;
-use stackcheck::puncover::{collector::Collector, Mode};
+use stackcheck::mcu;
+use stackcheck::puncover::{advice, collector::Collector, server, Mode};
 use stackcheck::render::{self, Format};
 use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
@@ -115,6 +116,10 @@ fn damaged_files_never_crash_the_checks() {
         let read = usage.add("a.su", &String::from_utf8_lossy(&pick(random, su, 2)));
         let Ok(elf) = elf else { return };
         let _ = render::inspection(&elf, false);
+        let need = mcu::need(&elf);
+        for one in mcu::all() {
+            let _ = mcu::check(&elf, &need, &one);
+        }
         let found = tasks::find(&elf, &[]);
         if let Ok(found) = &found {
             let _ = tasks::check(&elf, found, None, None, false);
@@ -141,6 +146,7 @@ fn damaged_tool_output_never_crashes_puncover_rs() {
         8000002:\tb084      \tsub\tsp, #16\n 8000004:\tf000 f802 \tbl\t800000c <work>\n \
         8000008:\te8df f003 \ttbb\t[pc, r3]\n\n0800000c <work>:\n 800000c:\t4718      \tbx\tr3\n";
     let sizes = "08000000 0000000c T main\t/p/main.c:4\n0800000c 00000002 t work\t/p/a b.c:9\n";
+    let firmware = load("task-stacks/firmware.elf");
     many(|random| {
         let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
         let (a, s) = (
@@ -152,6 +158,13 @@ fn damaged_tool_output_never_crashes_puncover_rs() {
             collector.parse_assembly(&text(a.clone()));
             collector.parse_sizes(&text(s.clone()));
             let _ = collector.enhance(Path::new("/p"));
+            if mode == Mode::Fixed {
+                collector.memory = Elf::parse(random.damage(&firmware)).ok();
+                let leads = advice::find(&collector);
+                let _ = advice::text(&collector, &leads);
+                let _ = server::respond(&collector, "GET", "/advice/", "");
+                let _ = server::respond(&collector, "GET", "/memory/", "");
+            }
         }
     });
 }

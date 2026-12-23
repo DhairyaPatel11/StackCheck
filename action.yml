@@ -19,6 +19,9 @@ inputs:
   tasks:
     description: Set to true to also check the stack of every RTOS task
     default: ""
+  mcu:
+    description: Also check that the firmware fits on this microcontroller, such as STM32F407VG
+    default: ""
   stamp:
     description: Stamp file written by "stackcheck stamp"
     default: ""
@@ -41,6 +44,7 @@ runs:
         TAG: ${{ inputs.tag }}
         STAMP: ${{ inputs.stamp }}
         TASKS: ${{ inputs.tasks }}
+        MCU: ${{ inputs.mcu }}
       run: |
         args=()
         shared=()
@@ -59,4 +63,8 @@ runs:
         }
         check verify "${args[@]}" "${shared[@]}"
         if [ "$TASKS" = true ]; then check tasks "${shared[@]}"; fi
+        if [ -n "$MCU" ]; then
+          "$tool" memory "--mcu=$MCU" --format markdown -- "$ELF" >> "$GITHUB_STEP_SUMMARY" || true
+          "$tool" memory "--mcu=$MCU" --format github -- "$ELF" || result=$?
+        fi
         exit "$result"

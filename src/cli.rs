@@ -5,7 +5,7 @@ use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
-use crate::{compare, digest, err, tasks, verify, Error, Result};
+use crate::{compare, digest, err, mcu, tasks, verify, Error, Result};
 
 const HELP: &str = "\
 StackCheck - can you trust this stack report?
@@ -36,6 +36,13 @@ USAGE
       --skip FUNCTION          leave out tasks that FUNCTION creates;
                                repeatable
 
+  stackcheck memory FIRMWARE.elf [options]
+      Show how much flash and RAM the firmware needs, and which
+      microcontrollers have that much.
+      --mcu NAME               check this chip or board only, such as
+                               STM32F407VG or 'Blue Pill'
+      --flash SIZE --ram SIZE  check your own sizes, such as 512K and 96K
+
   stackcheck compare OLD.json NEW.json [options]
       Show stack changes between two builds.
       --elf FIRMWARE.elf       also verify NEW against its firmware
@@ -47,7 +54,7 @@ USAGE
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (verify, tasks and compare)
+OUTPUT (verify, tasks, memory and compare)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -144,6 +151,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
     }
     match command.as_str() {
         "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
+        "memory" => run_memory(rest),
         "inspect" => {
             let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
             let elf = Elf::read(&args.positional[0])?;
@@ -251,6 +259,40 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::tasks(&rows, &notes, report.is_some(), format),
         code: u8::from(!passed && report.is_some()),
+    })
+}
+
+fn run_memory(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["FIRMWARE.elf"],
+        &["--mcu", "--flash", "--ram", "--format"],
+        &["--json"],
+    )?;
+    let format = args.format()?;
+    let sizes = (args.option("--flash"), args.option("--ram"));
+    let chosen = match (args.option("--mcu"), sizes) {
+        (Some(name), (None, None)) => Some(mcu::find(name)?),
+        (None, (Some(flash), Some(ram))) => Some(mcu::custom(mcu::size(flash)?, mcu::size(ram)?)),
+        (None, (None, None)) => None,
+        (Some(_), _) => return err("--mcu cannot be combined with --flash and --ram"),
+        _ => return err("--flash and --ram belong together"),
+    };
+    let elf = Elf::read(&args.positional[0])?;
+    let need = mcu::need(&elf);
+    let checked = chosen.is_some();
+    let rows: Vec<render::MemoryRow> = chosen
+        .map_or_else(mcu::all, |one| vec![one])
+        .into_iter()
+        .map(|mcu| {
+            let (verdict, reasons) = mcu::check(&elf, &need, &mcu);
+            (mcu, verdict, reasons)
+        })
+        .collect();
+    let passed = rows.iter().all(|r| r.1 == mcu::Verdict::Fits);
+    Ok(Outcome {
+        stdout: render::memory(&need, &rows, checked, format),
+        code: u8::from(checked && !passed),
     })
 }
 

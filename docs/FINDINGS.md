@@ -109,6 +109,43 @@ for its embedded controller. NuttX has a
 depth. None found reads FreeRTOS and Zephyr task stacks from any ELF file. That is
 not proof that none exists; commercial tools were not tested.
 
+## Memory
+
+`stackcheck memory` adds up the sections that take flash or RAM, and gaps below 1 KB
+between them. Compared with `arm-none-eabi-size`:
+
+| Firmware | Flash, StackCheck / size | RAM, StackCheck / size |
+|---|---:|---:|
+| Sensor logger on FreeRTOS | 5160 / 5160 | 20768 / 20768 |
+| FreeRTOS test program | 13584 / 13584 | 8552 / 8552 |
+| Nordic Zephyr LTE modem | 85008 / 84998 | 52360 / 51808 |
+
+The third is larger because of gaps for alignment, which cannot be used.
+
+The sizes of 23 microcontrollers were compared with the board files of
+[PlatformIO](https://github.com/platformio/platform-ststm32/tree/develop/boards) on
+23 December 2026. RP2350 comes from
+[Raspberry Pi](https://www.raspberrypi.com/documentation/microcontrollers/rp2350.html)
+and nRF9160 from
+[Nordic](https://docs.nordicsemi.com/r/bundle/ps_nrf9160/page/memory.html). The second
+blocks of RAM come from ST's pages for the
+[STM32F407](https://www.st.com/en/microcontrollers-microprocessors/stm32f407vg.html),
+[STM32F429](https://www.st.com/en/microcontrollers-microprocessors/stm32f429zi.html) and
+[STM32H743](https://www.st.com/en/microcontrollers-microprocessors/stm32h743zi.html),
+from ST's forum for the STM32L476, and from
+[PJRC](https://www.pjrc.com/store/teensy41.html) for Teensy.
+
+## Advice
+
+A program with known waste, and the same thing done well next to it, was compiled at
+`-Os`. All seven kinds of waste in it were found, and none of the good versions were
+listed. (Missing optimisation was tested at `-O0`.) `unused` needs source lines (`-g`), because library code cannot be changed.
+
+The workflow of `/optimize-memory` was tried on a copy of the sensor logger. RAM went
+from 20768 B to 4384 B and flash stayed the same, mostly by making a FreeRTOS heap of
+20 KB fit its contents. All tasks still passed. It was not run on a board, so how much
+heap is really used at run time was calculated, not measured.
+
 ## Saved arguments
 
 GCC's `.su` size leaves out the argument registers that a function saves: those

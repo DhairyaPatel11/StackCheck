@@ -3,6 +3,7 @@
 use super::tools::GccTools;
 use super::{lines, Mode};
 use crate::elf::Elf;
+use crate::mcu::Mcu;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -93,7 +94,9 @@ pub struct Collector {
     pub symbols: Vec<Symbol>,
     pub elements: Vec<Element>,
     /// The firmware itself, for reading constants.
-    pub(super) memory: Option<Elf>,
+    pub memory: Option<Elf>,
+    /// Chosen with `--mcu`; the memory page starts with it.
+    pub mcu: Option<Mcu>,
     by_address: HashMap<u64, usize>,
     by_name: HashMap<String, usize>,
     by_qualified_name: HashMap<String, usize>,
@@ -112,6 +115,7 @@ impl Collector {
             symbols: Vec::new(),
             elements: Vec::new(),
             memory: None,
+            mcu: None,
             by_address: HashMap::new(),
             by_name: HashMap::new(),
             by_qualified_name: HashMap::new(),

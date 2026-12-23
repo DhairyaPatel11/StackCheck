@@ -2,11 +2,11 @@
 
 use super::collector::Collector;
 use super::tools::GccTools;
-use super::{export, server, Mode};
+use super::{advice, export, server, Mode};
 use crate::elf::Elf;
 use crate::json::{self, Value};
 use crate::render::clean;
-use crate::{err, tasks, Error, Result};
+use crate::{err, mcu, tasks, Error, Result};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,6 +36,11 @@ WEB PAGES
   --no-open-browser
   --non-interactive         do not start the web pages
 
+MEMORY
+  --mcu NAME                chip or board to compare with, such as STM32F407VG
+  --advise[=json]           list where the firmware could use less memory, and
+                            stop; the web pages show the same
+
 REPORT
   --generate-report         write a JSON report
   --report-max-static-stack-usage [FILE:]NAME[:::BYTES]
@@ -51,7 +56,7 @@ REPORT
   --version, --help
 ";
 
-const VALUES: [&str; 11] = [
+const VALUES: [&str; 12] = [
     "gcc-tools-base",
     "elf",
     "src-root",
@@ -63,14 +68,16 @@ const VALUES: [&str; 11] = [
     "report-filename",
     "report-max-static-stack-usage",
     "add-dynamic-calls",
+    "mcu",
 ];
-const FLAGS: [&str; 6] = [
+const FLAGS: [&str; 7] = [
     "debug",
     "no-open-browser",
     "non-interactive",
     "generate-report",
     "report-tasks",
     "compat",
+    "advise",
 ];
 
 /// Parsed options. Command-line values replace those from the config file.
@@ -98,8 +105,8 @@ impl Options {
             };
             let long = name.strip_prefix("--").map(canonical);
             match long.as_deref() {
-                Some("compat") if inline.is_some() => {
-                    values.push(("compat".to_owned(), inline.unwrap_or_default()));
+                Some(flag @ ("compat" | "advise")) if inline.is_some() => {
+                    values.push((flag.to_owned(), inline.unwrap_or_default()));
                 }
                 Some(flag) if FLAGS.contains(&flag) && inline.is_none() => {
                     values.push((flag.to_owned(), "true".to_owned()));
@@ -277,6 +284,16 @@ pub fn run(args: &[String]) -> Result<String> {
             return err("--report-tasks needs --generate-report");
         }
     }
+    let chosen = options.get("mcu").map(mcu::find).transpose()?;
+    let advise = match options.get("advise") {
+        None => None,
+        Some("true") => Some(false),
+        Some("json") => Some(true),
+        Some(_) => return err("--advise takes no value, or json"),
+    };
+    if mode != Mode::Fixed && (chosen.is_some() || advise.is_some()) {
+        return err("--mcu and --advise do not work with --compat");
+    }
     let mut calls = Vec::new();
     for call in options.all("add-dynamic-calls") {
         match call.split_once("->") {
@@ -299,7 +316,11 @@ pub fn run(args: &[String]) -> Result<String> {
         },
     };
     let su_dir = options.get("build-dir").map(str::to_owned);
-    let build = || Collector::build(&tools, &elf, &root, su_dir.as_deref(), &calls, mode);
+    let build = || {
+        let mut model = Collector::build(&tools, &elf, &root, su_dir.as_deref(), &calls, mode)?;
+        model.mcu = chosen.clone();
+        Ok(model)
+    };
 
     let built = modified(&elf)?;
     let model = Arc::new(build()?);
@@ -313,6 +334,18 @@ pub fn run(args: &[String]) -> Result<String> {
         if mode == Mode::Fixed {
             output = format!("Wrote {path}\n");
         }
+    }
+    if let Some(json) = advise {
+        if model.memory.is_none() {
+            return err("--advise needs unstripped firmware for a 32-bit ARM processor");
+        }
+        let leads = advice::find(&model);
+        output += &if json {
+            format!("{}\n", advice::value(&model, &leads))
+        } else {
+            advice::text(&model, &leads)
+        };
+        return Ok(output);
     }
     if options.flag("non-interactive") {
         return Ok(output);

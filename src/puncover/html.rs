@@ -265,7 +265,17 @@ impl Pages<'_> {
         format!("<a href=\"{}\" class=\"{class}\">{title}</a>", next.query())
     }
 
-    fn page(&self, title: &str, content: &str) -> String {
+    pub(super) fn page(&self, title: &str, content: &str) -> String {
+        let more = match self.collector.mode {
+            Mode::Compat { .. } => "",
+            Mode::Fixed => {
+                r#"
+                <ul class="nav navbar-nav">
+                  <li><a href="/memory/">Memory</a></li>
+                  <li><a href="/advice/">Advice</a></li>
+                </ul>"#
+            }
+        };
         format!(
             r#"<!doctype html>
 <html lang="en">
@@ -282,7 +292,7 @@ impl Pages<'_> {
               <div class="container-fluid">
                 <div class="navbar-header">
                   <a class="navbar-brand" href="/">Puncover</a>
-                </div>
+                </div>{more}
               </div>
             </nav>
         </div>

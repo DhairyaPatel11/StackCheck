@@ -3,6 +3,7 @@
 use crate::compare::Row;
 use crate::elf::{Elf, Function};
 use crate::json::{object, Value};
+use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::tasks;
 use crate::verify::{Finding, Issue, Status};
 use std::collections::BTreeMap;
@@ -500,3 +501,117 @@ fn without_commands(text: &str) -> String {
     }
     out
 }
+
+pub type MemoryRow = (Mcu, Verdict, Vec<String>);
+
+/// `checked` is false when all known microcontrollers are only listed.
+pub fn memory(need: &Need, rows: &[MemoryRow], checked: bool, format: Format) -> String {
+    let passed = rows.iter().all(|r| r.1 == Verdict::Fits);
+    let mut out = String::new();
+    let of = |part: u64, whole: u64| format!("{} ({}%)", show(whole), percent(part, whole));
+    match format {
+        Format::Json => {
+            let list = rows.iter().map(|(mcu, verdict, reasons)| {
+                object([
+                    ("mcu", mcu.name.clone().into()),
+                    ("board", mcu.board.clone().into()),
+                    ("flash_bytes", mcu.flash.into()),
+                    ("ram_bytes", mcu.ram.into()),
+                    ("extra_ram_bytes", mcu.extra_ram.into()),
+                    ("status", verdict.code().into()),
+                    ("reasons", reasons.clone().into()),
+                ])
+            });
+            let sections = need.parts.iter().map(|p| {
+                object([
+                    ("name", p.name.clone().into()),
+                    ("address", hex(p.address).into()),
+                    ("bytes", p.size.into()),
+                    ("flash", p.flash.into()),
+                    ("ram", p.ram.into()),
+                ])
+            });
+            let value = object([
+                ("passed", checked.then_some(passed).into()),
+                ("flash_needed", need.flash.into()),
+                ("ram_needed", need.ram.into()),
+                ("microcontrollers", list.collect::<Vec<_>>().into()),
+                ("sections", sections.collect::<Vec<_>>().into()),
+            ]);
+            return format!("{value}\n");
+        }
+        Format::Markdown => {
+            let title = if checked { verdict(passed) } else { "listed" };
+            let _ = writeln!(
+                out,
+                "### StackCheck memory: {title}\n\nThe firmware needs {} of flash and {} of RAM.\n\n\
+                 | Microcontroller | Flash | RAM | Result | Details |\n|---|---:|---:|---|---|",
+                show(need.flash),
+                show(need.ram)
+            );
+            for (mcu, verdict, reasons) in rows {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} | {} |",
+                    cell(&mcu.name),
+                    of(need.flash, mcu.flash),
+                    of(need.ram, mcu.ram + mcu.extra_ram),
+                    verdict.code(),
+                    cell(&reasons.join(" "))
+                );
+            }
+            return out;
+        }
+        Format::Text | Format::Github => {}
+    }
+    let _ = writeln!(
+        out,
+        "The firmware needs\n  Flash {:>9}\n  RAM   {:>9}",
+        show(need.flash),
+        show(need.ram)
+    );
+    if !checked {
+        let _ = writeln!(
+            out,
+            "\n{:<18} {:<19} {:>15} {:>15}  Result",
+            "Microcontroller", "Board", "Flash", "RAM"
+        );
+        for (mcu, verdict, _) in rows {
+            let _ = writeln!(
+                out,
+                "{:<18} {:<19} {:>15} {:>15}  {}",
+                mcu.name,
+                mcu.board,
+                of(need.flash, mcu.flash),
+                of(need.ram, mcu.ram + mcu.extra_ram),
+                verdict.code()
+            );
+        }
+        out += "\nCheck one with --mcu NAME.\n";
+    }
+    for (mcu, status, reasons) in rows.iter().filter(|_| checked) {
+        let _ = writeln!(out, "[{}] {}", status.code(), mcu.name);
+        let ram = mcu.ram + mcu.extra_ram;
+        for (what, needed, there) in [("Flash", need.flash, mcu.flash), ("RAM", need.ram, ram)] {
+            let _ = writeln!(
+                out,
+                "  {what:<5} {} of {} used, {} free",
+                show(needed),
+                of(needed, there),
+                show(there.saturating_sub(needed))
+            );
+        }
+        for reason in reasons {
+            let _ = writeln!(out, "  {reason}");
+        }
+        let _ = writeln!(out, "  {MEMORY_LIMITS}\n{}", verdict(passed));
+        if format == Format::Github && !passed {
+            let title = format!("StackCheck {}", status.code());
+            out += &annotation(&title, &format!("{}: {}", mcu.name, reasons.join(" ")));
+        }
+    }
+    out
+}
+
+pub const MEMORY_LIMITS: &str = "Not counted: the main stack and a heap that grows while running, \
+unless your linker script reserves them. Pins and drivers are not checked.";

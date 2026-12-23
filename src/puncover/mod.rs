@@ -7,12 +7,14 @@
 //! port can be checked against the original. [`Mode::Fixed`] is the default.
 //! Every difference between the two is a branch on [`Mode`].
 
+pub mod advice;
 pub mod cli;
 pub mod collector;
 pub mod estimate;
 pub mod export;
 pub mod html;
 pub mod lines;
+pub mod memory;
 pub mod server;
 pub mod stack;
 pub mod tools;

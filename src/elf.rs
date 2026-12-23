@@ -2,6 +2,7 @@
 //!
 //! Every offset comes from an untrusted file, so all reads are bounds-checked.
 
+use crate::mcu::Part;
 use crate::{err, Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +12,8 @@ const SHT_ARM_ATTRIBUTES: u32 = 0x7000_0003;
 const SHF_WRITE: u32 = 1;
 const SHF_ALLOC: u32 = 2;
 const SHF_EXECINSTR: u32 = 4;
+const SHF_TLS: u32 = 0x400;
+const PT_LOAD: u32 = 1;
 const SHN_LORESERVE: u16 = 0xff00;
 const STT_NOTYPE: u8 = 0;
 const STT_OBJECT: u8 = 1;
@@ -40,6 +43,7 @@ pub struct Function {
 
 #[derive(Debug, Clone, Copy)]
 struct Section {
+    name: u32,
     kind: u32,
     flags: u32,
     address: u32,
@@ -60,8 +64,22 @@ pub struct Elf {
     pub static_threads: Vec<(String, u32)>,
     /// Size of the table that holds them.
     pub static_thread_bytes: u32,
-    /// `Tag_CPU_arch` and `Tag_CPU_arch_profile` of `.ARM.attributes`.
-    architecture: (u32, u32),
+    pub build: Build,
+    /// Address the processor starts at.
+    pub entry: u32,
+}
+
+/// What `.ARM.attributes` says the code was compiled for; zero if nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Build {
+    /// `Tag_CPU_arch`
+    pub architecture: u32,
+    /// `Tag_CPU_arch_profile`
+    pub profile: u32,
+    /// `Tag_FP_arch`
+    pub floating_point: u32,
+    /// `Tag_ABI_HardFP_use`; 1 is single precision only.
+    pub hardware_floats: u32,
 }
 
 /// The name Puncover gives a symbol: compiler suffixes such as
@@ -94,10 +112,9 @@ fn string_at(table: &[u8], offset: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&tail[..end]).into_owned())
 }
 
-/// Reads `Tag_CPU_arch` (6) and `Tag_CPU_arch_profile` (7) from the first
-/// block of build attributes. Zero means not recorded.
-fn architecture(data: &[u8]) -> (u32, u32) {
-    let mut found = (0, 0);
+/// Reads the first block of build attributes.
+fn build(data: &[u8]) -> Build {
+    let mut found = Build::default();
     let header = b"aeabi\0";
     if data.first() != Some(&b'A') || data.get(5..11) != Some(header) || data.get(11) != Some(&1) {
         return found;
@@ -126,8 +143,10 @@ fn architecture(data: &[u8]) -> (u32, u32) {
         match tag.take() {
             None if matches!(value, 4 | 5) || value > 32 && value % 2 == 1 => text = true,
             None => tag = Some(value),
-            Some(6) => found.0 = value,
-            Some(7) => found.1 = value,
+            Some(6) => found.architecture = value,
+            Some(7) => found.profile = value,
+            Some(10) => found.floating_point = value,
+            Some(27) => found.hardware_floats = value,
             Some(32) => text = true,
             Some(_) => {}
         }
@@ -179,6 +198,7 @@ impl Elf {
                 .ok_or_else(truncated)?;
             let field = |n: usize| base.checked_add(n).ok_or_else(truncated).and_then(word);
             sections.push(Section {
+                name: field(0)?,
                 kind: field(4)?,
                 flags: field(8)?,
                 address: field(12)?,
@@ -253,11 +273,12 @@ impl Elf {
         if functions.is_empty() {
             return err("no function symbols: StackCheck needs an unstripped ELF");
         }
-        let architecture = sections
+        let build = sections
             .iter()
             .find(|s| s.kind == SHT_ARM_ATTRIBUTES)
             .and_then(|s| slice(&data, s.offset, s.size))
-            .map_or((0, 0), architecture);
+            .map_or_else(Build::default, build);
+        let entry = word(24)? & !1;
         let elf = Self {
             data,
             sections,
@@ -268,7 +289,8 @@ impl Elf {
                 (Some(start), Some(end)) => end.saturating_sub(start),
                 _ => 0,
             },
-            architecture,
+            build,
+            entry,
         };
         let sizes: BTreeMap<u32, u32> = elf.functions.iter().map(|f| (f.address, f.size)).collect();
         let code: u64 = sizes.values().map(|size| u64::from(*size)).sum();
@@ -279,14 +301,63 @@ impl Elf {
         Ok(elf)
     }
 
+    /// Sections that take up flash or RAM.
+    pub fn memory_parts(&self) -> Vec<Part> {
+        let data = &self.data;
+        let half = |at| u16_at(data, at).unwrap_or(0) as usize;
+        let word = |at| u32_at(data, at).unwrap_or(0);
+        let names = self.sections.get(half(50));
+        let names = names.and_then(|s| slice(data, s.offset, s.size));
+        // (address, size in memory, address its contents are stored at)
+        let segments: Vec<[u32; 3]> = (0..half(44))
+            .filter_map(|i| (word(28) as usize).checked_add(i.checked_mul(half(42))?))
+            .filter(|at| u32_at(data, *at) == Some(PT_LOAD))
+            .filter_map(|at| {
+                let field = |n: usize| u32_at(data, at.checked_add(n)?);
+                Some([field(8)?, field(20)?, field(12)?])
+            })
+            .take(1000) // real firmware has a few
+            .collect();
+        let used = self.sections.iter().filter(|s| {
+            // Zeroed thread-local data has no place of its own.
+            let template = s.flags & SHF_TLS != 0 && s.kind == SHT_NOBITS;
+            s.flags & SHF_ALLOC != 0 && s.size > 0 && !template
+        });
+        used.map(|s| {
+            let inside = |[start, size, _]: &&[u32; 3]| {
+                let offset = s.address.checked_sub(*start);
+                offset.is_some_and(|offset| offset < *size)
+            };
+            let stored_at = segments.iter().find(inside);
+            let stored_at = stored_at.map_or(s.address, |[start, _, stored]| {
+                stored.wrapping_add(s.address - start)
+            });
+            let flash = s.kind != SHT_NOBITS;
+            let sram = (0x2000_0000..0x4000_0000).contains(&s.address);
+            Part {
+                name: names.map_or(String::new(), |names| {
+                    let name = names.get(s.name as usize..).unwrap_or_default();
+                    let name = name.iter().take(64).take_while(|b| **b != 0);
+                    String::from_utf8_lossy(&name.copied().collect::<Vec<u8>>()).into_owned()
+                }),
+                address: s.address,
+                stored_at,
+                size: u64::from(s.size),
+                flash,
+                ram: s.flags & SHF_WRITE != 0 || sram || flash && stored_at != s.address,
+            }
+        })
+        .collect()
+    }
+
     pub fn is_cortex_m(&self) -> bool {
         // Armv6-M, Armv6S-M and Armv7E-M need no profile.
-        matches!(self.architecture.0, 11..=13) || self.architecture.1 == u32::from(b'M')
+        matches!(self.build.architecture, 11..=13) || self.build.profile == u32::from(b'M')
     }
 
     /// Armv8.1-M, which can sign return addresses.
     pub fn has_pointer_authentication(&self) -> bool {
-        self.architecture.0 >= 21
+        self.build.architecture >= 21
     }
 
     /// Functions Puncover would report under `name`, one per code address.
@@ -403,6 +474,51 @@ impl Elf {
             .filter(|word| is_code(*word))
             .map(|word| word & !1)
             .collect()
+    }
+
+    /// Halves of numbers that `movw` and `movt` instructions load.
+    pub fn immediate_halves(&self) -> (BTreeSet<u16>, BTreeSet<u16>) {
+        let (mut low, mut high) = (BTreeSet::new(), BTreeSet::new());
+        let code = self.sections.iter().filter(|s| {
+            let wanted = SHF_ALLOC | SHF_EXECINSTR;
+            s.kind != SHT_NOBITS && s.flags & wanted == wanted
+        });
+        for section in code {
+            let bytes = slice(&self.data, section.offset, section.size).unwrap_or_default();
+            for four in bytes.windows(4).step_by(2) {
+                let first = u16::from_le_bytes([four[0], four[1]]);
+                let second = u16::from_le_bytes([four[2], four[3]]);
+                let value = (first & 0xf) << 12
+                    | (first >> 10 & 1) << 11
+                    | (second >> 12 & 7) << 8
+                    | second & 0xff;
+                match first & 0xfbf0 {
+                    0xf240 => low.insert(value),
+                    0xf2c0 => high.insert(value),
+                    _ => false,
+                };
+            }
+        }
+        (low, high)
+    }
+
+    /// What GCC wrote about itself in the debug information, such as
+    /// `GNU C17 11.3.1 -mcpu=cortex-m4 -O2`.
+    pub fn compiler_options(&self) -> BTreeSet<String> {
+        let data = self.sections.iter().filter(|s| {
+            // Debug information is not loaded; skip symbols and their names.
+            s.flags & SHF_ALLOC == 0 && s.kind == 1
+        });
+        let mut found = BTreeSet::new();
+        for section in data {
+            let bytes = slice(&self.data, section.offset, section.size).unwrap_or_default();
+            for text in bytes.split(|b| *b == 0) {
+                if text.starts_with(b"GNU C") && text.len() < 4096 && found.len() < 1000 {
+                    found.insert(String::from_utf8_lossy(text).into_owned());
+                }
+            }
+        }
+        found
     }
 
     /// Whether `address` lies in a literal pool rather than in instructions.

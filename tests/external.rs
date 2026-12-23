@@ -2,6 +2,7 @@
 //! `cargo test --test external -- --ignored`.
 
 use stackcheck::puncover::{
+    advice,
     collector::{Collector, Symbol},
     estimate::ESTIMATED,
     tools::GccTools,
@@ -347,4 +348,109 @@ fn estimates_are_never_below_the_compiler() {
             scope.spawn(move || ["-O0", "-Os", "-O2", "-O3"].map(|l| check(index, processor, l)));
         }
     });
+}
+
+/// Known waste, and next to each piece the same thing done well.
+const WASTEFUL: &str = r#"
+#include <stdio.h>
+#include <math.h>
+volatile int out;
+volatile float in;
+int table[64] = {1, 2, 3};
+const int fine[64] = {1, 2, 3};
+char buffer[4096];
+char small[64];
+__attribute__((used)) int unused(int x) { return x * 7 + out; }
+int by_pointer(int x) { return x * 9 - out; }
+int (*volatile pointer)(int) = by_pointer;
+__attribute__((noinline)) int copy_a(int x) { out = x; out = x * 3; out = x * 5; out = x * 11; return x + 5; }
+__attribute__((noinline, noclone)) int copy_b(int x) { out = x; out = x * 3; out = x * 5; out = x * 11; return x + 5; }
+__attribute__((noinline)) void frame(void) { volatile char big[600]; big[out] = 1; out = big[2]; }
+__attribute__((noinline)) float slow(float x) { return x * 1.1; }
+__attribute__((noinline)) float fast(float x) { return x * 1.1f; }
+void _exit(int c) { for (;;) ; }
+int main(void) {
+    in = slow(in) + fast(in);
+    out = table[out] + fine[out] + buffer[out] + small[out] + pointer(2) + copy_a(1) + copy_b(1);
+    buffer[out] = small[out] = 1;
+    frame();
+    return 0;
+}
+"#;
+
+#[test]
+#[ignore = "needs ARM GCC"]
+fn advice_and_sizes_on_real_code() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("advice");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("waste.c"), WASTEFUL).unwrap();
+    let build = |level: &str| {
+        let gcc = Command::new(format!("{prefix}gcc"))
+            .args([
+                "-mthumb",
+                "-mcpu=cortex-m4",
+                "-mfpu=fpv4-sp-d16",
+                "-mfloat-abi=hard",
+            ])
+            .args([
+                level,
+                "-g",
+                "-fstack-usage",
+                "-ffunction-sections",
+                "-fno-ipa-icf",
+            ])
+            .args(["--specs=nosys.specs", "waste.c", "-o", "waste.elf"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(gcc.status.success(), "{gcc:?}");
+        let path = dir.join("waste.elf");
+        let tools = GccTools::new(&prefix);
+        let su = dir.to_str();
+        Collector::build(&tools, &path, &dir, su, &[], Mode::Fixed).unwrap()
+    };
+    let collector = build("-Os");
+    let leads = advice::find(&collector);
+    let named = |rule: &str| -> Vec<&str> {
+        let found = leads.iter().filter(|l| l.rule == rule);
+        let ids = found.flat_map(|l| &l.symbols);
+        ids.map(|id| collector.symbols[*id].name.as_str()).collect()
+    };
+    assert_eq!(named("maybe-const"), ["table"]);
+    assert_eq!(named("large-buffer"), ["buffer"]);
+    assert_eq!(named("large-frame"), ["frame"]);
+    let double = named("double-arithmetic");
+    assert!(
+        double.contains(&"slow") && !double.contains(&"fast"),
+        "{double:?}"
+    );
+    let copies = named("identical-code");
+    assert!(
+        copies.contains(&"copy_a") && copies.contains(&"copy_b"),
+        "{copies:?}"
+    );
+    let unused = named("maybe-unused");
+    assert!(unused.contains(&"unused"), "{unused:?}");
+    for used in ["by_pointer", "main", "fast", "_start", "__aeabi_dsub"] {
+        assert!(!unused.contains(&used), "{unused:?}");
+    }
+    assert!(named("not-optimised").is_empty());
+    let has = |c: &Collector, rule| advice::find(c).iter().any(|l| l.rule == rule);
+    assert!(!has(&collector, "not-optimised"));
+
+    // The same totals as GCC's own tool, or a little more for the gaps.
+    let output = Command::new(format!("{prefix}size"))
+        .arg(dir.join("waste.elf"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let numbers = text.lines().nth(1).unwrap().split_whitespace();
+    let n: Vec<u64> = numbers.take(3).map(|n| n.parse().unwrap()).collect();
+    let need = stackcheck::mcu::need(collector.memory.as_ref().unwrap());
+    let close = |ours: u64, gcc: u64| ours >= gcc && ours <= gcc + 1024;
+    assert!(close(need.flash, n[0] + n[1]), "{} {n:?}", need.flash);
+    assert!(close(need.ram, n[1] + n[2]), "{} {n:?}", need.ram);
+
+    assert!(has(&build("-O0"), "not-optimised"));
 }

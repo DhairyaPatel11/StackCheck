@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck memory` and a **Memory** page show whether the firmware fits on one of 25
+  microcontrollers, or on your own sizes.
+- `puncover-rs --advise` and an **Advice** page list where the firmware could use less
+  memory. The Claude Code skill `/optimize-memory` works through that list.
 - `stackcheck tasks` finds every FreeRTOS and Zephyr task in the firmware and checks
   its stack, including what an interrupt saves there. `puncover-rs --report-tasks`
   makes the report for it. Tasks whose creating function was inlined are reported.

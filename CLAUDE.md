@@ -18,6 +18,7 @@ docs/ROADMAP.md for what is next.
 
 `elf.rs`, `json.rs`, `report.rs`, `su.rs` read files. `calls.rs` decodes Thumb calls.
 `constants.rs` follows constants through machine code, and `tasks.rs` uses it to find RTOS tasks.
+`mcu.rs` holds the microcontrollers and the memory check; `puncover/advice.rs` finds waste, `puncover/memory.rs` draws both pages.
 `names.rs` compares C++ names with symbols. `verify.rs` decides, `compare.rs` compares builds, `render.rs` prints, `cli.rs`
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
@@ -32,6 +33,8 @@ output, `collector.rs` and `stack.rs` build the model, `estimate.rs` sizes funct
 - Standard library only: no dependencies, no `unsafe`.
 - Input files are untrusted. Bad input returns an error (exit 2), never a panic.
 - `tasks` must never guess: a wrong stack size is worse than `UNRESOLVED_TASK`.
+- Advice is a lead with a measured size. Never word it as certain, and check that good code is not listed.
+- A microcontroller needs a source for its sizes in docs/FINDINGS.md.
 - When in doubt, fail the check. A false pass is the worst bug this tool can have.
 - `UNDERREPORTED` must stay a lower bound: count anything unknown as zero.
 - An estimate must never be too low. If the code does not settle a size, return `None`.
