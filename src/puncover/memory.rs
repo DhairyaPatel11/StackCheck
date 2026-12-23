@@ -199,7 +199,8 @@ impl Pages<'_> {
     }
 
     pub fn advice(&self) -> String {
-        let leads = advice::find(self.collector);
+        let advice = advice::find(self.collector);
+        let leads = &advice.leads;
         let mut out = String::from(
             "<h2>Where it could use less memory</h2>\n\
              <p>Sizes are measured, and are the most that a change can save. Read the source \

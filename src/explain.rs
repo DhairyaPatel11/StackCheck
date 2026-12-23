@@ -1,0 +1,107 @@
+//! What each result means and what to do about it. One table for the command,
+//! the web pages and AI agents.
+
+use crate::json::{object, Value};
+use crate::{err, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub code: &'static str,
+    pub meaning: &'static str,
+    pub action: &'static str,
+    /// What the result does not prove.
+    pub limit: &'static str,
+}
+
+const fn entry(
+    code: &'static str,
+    meaning: &'static str,
+    action: &'static str,
+    limit: &'static str,
+) -> Entry {
+    Entry {
+        code,
+        meaning,
+        action,
+        limit,
+    }
+}
+
+const STACK_LIMIT: &str = "The number is what the machine code can reach. Function pointers count only as far as their targets were found.";
+const LEAD: &str = "A lead, not a fault. The size is the most that can be saved; build and measure again after the change.";
+
+pub const ENTRIES: [Entry; 46] = [
+    entry("OK", "The selected checks passed.", "Nothing, but read the notes: they name what was not counted.", "A pass is not a proof that the firmware is safe. Nothing ran on a board."),
+    entry("STACK_TOO_SMALL", "A task, or the main stack, can need more stack than it has.", "Give it more stack where it is created, or make the deepest calls use less: `stackcheck deepest` lists them. Large local arrays are the usual cause.", STACK_LIMIT),
+    entry("UNKNOWN_STACK", "The size of the main stack could not be found in the firmware.", "Look for the stack size in the linker script or startup file and give it with --stack.", "Without the size, nothing says whether the main stack is large enough."),
+    entry("UNRESOLVED_TASK", "A task is created, but its function or stack size could not be read from the machine code.", "Find the call in the source. If the task is checked in another way, leave its creator out with --skip.", "The task was not checked at all."),
+    entry("HEAP_TOO_SMALL", "FreeRTOS's heap cannot hold the tasks, queues and other objects that are created for certain.", "Raise configTOTAL_HEAP_SIZE, or make the stacks and queues smaller. Check what xTaskCreate returns.", "The need is the least possible: what depends on the device is not counted, so a pass does not prove that the heap is large enough."),
+    entry("NOT_FROM_ISR", "An interrupt handler can reach a FreeRTOS function that only tasks may call.", "Use the function that ends in FromISR, or only wake a task and do the work there.", "The path exists in the code. Whether it is taken can depend on data."),
+    entry("RISKY_IN_ISR", "An interrupt handler can reach the heap, printf or a delay.", "Move that work to a task or the main loop.", "It can work for a long time and fail rarely, when the interrupt comes at the wrong moment."),
+    entry("MISSING_HANDLER", "The firmware switches an interrupt on, but only the default handler is there.", "Write the handler with exactly the name in the startup file. In C++ it needs extern \"C\".", "The code that switches it on exists; whether it runs was not checked."),
+    entry("PRIORITY_TOO_HIGH", "A handler calls FreeRTOS, but its priority is too urgent for FreeRTOS to hold it back.", "Give the interrupt a priority number equal to or larger than configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY.", "Priorities that change while the firmware runs are not followed."),
+    entry("UNKNOWN_PRIORITY", "A handler calls FreeRTOS, and its priority could not be read from the machine code.", "Find NVIC_SetPriority in the source and give the value with --priority HANDLER=LEVEL. Without any call the priority is 0, which is too urgent.", "The priority was not checked."),
+    entry("SEMIHOSTING", "The firmware reaches a semihosting instruction, which stops it when no debugger is connected.", "Link without --specs=rdimon.specs and without initialise_monitor_handles, and send printf to a UART or RTT.", "Firmware that asks for a debugger first is not reported."),
+    entry("DMA_UNREACHABLE", "A buffer is in memory that the DMA controller cannot reach, so the transfer fails or never ends.", "Put the buffer into another RAM with a section attribute, or use another DMA controller.", "Only buffers that are named in the machine code were found."),
+    entry("UNKNOWN_BUFFER", "A DMA buffer's address is not known, and some memory in use would be wrong for it.", "Find out where the buffer is. If it is right, leave the function out with --skip.", "The buffer was not checked."),
+    entry("MISSING_SYMBOL", "The function is not in the firmware.", "Check the spelling. The compiler may have put the function into its callers.", "Nothing was checked for this name."),
+    entry("MISSING_REPORT", "The function is in the firmware, but not in the report.", "Make the report again with this function in it.", "Nothing was checked for this function."),
+    entry("WRONG_FUNCTION", "The number in the report belongs to another function.", "Name the file too, as in sensor.c:process, and make the report with puncover-rs.", "Do not use the number."),
+    entry("AMBIGUOUS", "Several pieces of code share this name, so nobody can tell which one the report means.", "Name the file, as in sensor.c:process, or rename one function.", "Do not use the number."),
+    entry("UNVERIFIED_NAME", "The name in the report is not the raw name in the firmware, as with C++.", "Make the report with puncover-rs, which records the address.", "The number may be right, but it was not verified."),
+    entry("STALE_REPORT", "The report and the firmware come from different builds.", "Make the report again from this firmware.", "Do not use any number in the report."),
+    entry("UNKNOWN_FRAME", "The total leaves out a function whose stack use is not known.", "Compile with -fstack-usage and give the folder with --su-dir.", "The real use is higher than the number."),
+    entry("UNBOUNDED_FRAME", "A function allocates an amount of stack that is not fixed, with alloca or an array of variable length.", "Use a fixed size, or check the largest one by hand.", "No tool can give a limit from the machine code."),
+    entry("AMBIGUOUS_FRAME", "Source files with the same name have different stack sizes for this function.", "Give one of the files another name.", "The larger one may be the right one."),
+    entry("UNDERREPORTED", "The machine code reaches deeper than the report says.", "Use the number from StackCheck, and make the report again with .su files.", STACK_LIMIT),
+    entry("UNBOUNDED", "Function pointers, recursion or ARM code below this function cannot be counted fully.", "Find the targets with `stackcheck pointers` and add them with --call.", "The number is only a minimum."),
+    entry("OVER_BUDGET", "The reported use is larger than the budget that was given.", "Use less stack, or raise the budget if there is room.", STACK_LIMIT),
+    entry("TOO_BIG", "The firmware needs more flash or RAM than there is.", "See `stackcheck map` for what takes the space, and `puncover-rs --advise` for places to save.", "Memory that is only used while running, such as malloc, is not part of the number."),
+    entry("RAM_SPLIT", "There is enough RAM in total, but not in one piece.", "Move some variables to the other RAM in the linker script. Check that DMA can reach it.", "Whether a variable may move depends on who uses it."),
+    entry("WRONG_CORE", "The firmware was compiled for a processor that this chip does not have.", "Compile it for this chip.", "Sizes will change when it is compiled again."),
+    entry("GREW", "A size grew by more than was allowed.", "See the list of changes for what caused it, or raise the limit on purpose.", "Growth is not a fault by itself."),
+    entry("SAVED", "The new build needs less memory, nothing is gone, and no check became worse.", "Run the project's own tests before you keep the change.", "Whether the firmware still does the same is not checked."),
+    entry("NO_SAVING", "No memory became smaller.", "Undo the change if saving memory was its only purpose.", "Memory that is only used while running is not measured."),
+    entry("TRADED", "One memory became smaller and another one larger.", "Decide whether that is worth it.", "Only the project knows which memory is short."),
+    entry("REVIEW", "Functions, variables or tasks are gone or empty, or a check became worse.", "Look at each name. Say with --expect-removed which ones were meant to go. A function may also have become part of its caller.", "A smaller number is worth nothing if something needed is missing."),
+    entry("NOT_COMPARABLE", "The two builds have little in common.", "Compare two builds of the same firmware.", "No saving can be read from the numbers."),
+    entry("NOT_CHECKED", "A check could not run.", "Read the reason in the output. It is not a pass.", "Nothing is known about this part."),
+    entry("task-stack-too-small", "A task needs more stack than it has.", "Make the stack larger where the task is created.", STACK_LIMIT),
+    entry("task-stack-too-large", "A task has much more stack than it needs.", "Check library calls and hooks that were not counted, then make the stack smaller. Never go below what `stackcheck tasks` says.", LEAD),
+    entry("maybe-const", "A variable with start values takes flash and RAM.", "If nothing writes to it, also not through a pointer, DMA or assembly, add const.", LEAD),
+    entry("large-buffer", "One of the largest variables.", "Find out who fills it and the longest content that can occur.", LEAD),
+    entry("not-optimised", "Some files were compiled without optimisation.", "Compile them with -Os and run the project's tests.", "Code with hidden mistakes, such as a missing volatile, can stop working."),
+    entry("no-function-sections", "Unused functions cannot be left out by the linker.", "Add -ffunction-sections, -fdata-sections and -Wl,--gc-sections. Mark what only the hardware uses with KEEP in the linker script.", LEAD),
+    entry("double-arithmetic", "The firmware calculates in double with library code.", "Where float is precise enough, write 1.0f and sinf. -Wdouble-promotion finds the places.", LEAD),
+    entry("printf", "The printf family takes a lot of flash and stack.", "Try --specs=nano.specs, or a smaller function for the few formats that are used.", LEAD),
+    entry("maybe-unused", "Nothing seems to call this function.", "Look for handlers, linker scripts and assembly that use it, then remove it.", LEAD),
+    entry("large-frame", "A function keeps a lot on the stack, so every task that calls it needs a larger one.", "Use a smaller buffer or work in pieces. A static buffer is only right if one task alone uses the function, and no interrupt.", LEAD),
+    entry("identical-code", "Several functions have the same machine code.", "Use one function for all of them.", LEAD),
+];
+
+pub fn find(code: &str) -> Result<&'static Entry> {
+    match ENTRIES.iter().find(|e| e.code.eq_ignore_ascii_case(code)) {
+        Some(entry) => Ok(entry),
+        None => err(format!(
+            "no result or advice is called {code:?}; `stackcheck explain` lists all"
+        )),
+    }
+}
+
+impl Entry {
+    pub fn text(&self) -> String {
+        format!(
+            "{}\n  Meaning  {}\n  Do       {}\n  Limit    {}\n",
+            self.code, self.meaning, self.action, self.limit
+        )
+    }
+
+    pub fn value(&self) -> Value {
+        object([
+            ("code", self.code.into()),
+            ("meaning", self.meaning.into()),
+            ("action", self.action.into()),
+            ("limit", self.limit.into()),
+        ])
+    }
+}

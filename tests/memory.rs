@@ -237,7 +237,7 @@ fn unused_functions_need_proof() {
         c.parse_sizes(&sizes.collect::<String>());
         c.memory = Some(Elf::parse(elf(&code, &symbols)).unwrap());
         c.add_call(0, 1);
-        let leads = advice::find(&c).into_iter();
+        let leads = advice::find(&c).leads.into_iter();
         let leads = leads.filter(|l| l.rule == "maybe-unused");
         let names = leads.map(|l| c.symbols[l.symbols[0]].name.clone());
         names.collect::<Vec<_>>()

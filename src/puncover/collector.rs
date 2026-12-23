@@ -168,7 +168,7 @@ impl Collector {
         Ok(collector)
     }
 
-    fn entry(&mut self, name: &str, address: u64, digits: &str) -> &mut Symbol {
+    pub(super) fn entry(&mut self, name: &str, address: u64, digits: &str) -> &mut Symbol {
         let next = self.symbols.len();
         let id = *self.by_address.entry(address).or_insert(next);
         if id == next {
@@ -430,7 +430,7 @@ impl Collector {
         }
     }
 
-    fn flag_float_functions(&mut self) {
+    pub(super) fn flag_float_functions(&mut self) {
         let is_float = |name: &str| {
             name == "__addsf3"
                 || name

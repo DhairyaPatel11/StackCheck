@@ -44,6 +44,36 @@ impl Value {
             _ => None,
         }
     }
+    /// Everything in one line, for protocols that need it.
+    pub fn line(&self) -> String {
+        fn write(out: &mut String, value: &Value) {
+            match value {
+                Value::Array(items) => {
+                    out.push('[');
+                    for (i, item) in items.iter().enumerate() {
+                        out.push_str(if i > 0 { "," } else { "" });
+                        write(out, item);
+                    }
+                    out.push(']');
+                }
+                Value::Object(members) => {
+                    out.push('{');
+                    for (i, (key, item)) in members.iter().enumerate() {
+                        out.push_str(if i > 0 { "," } else { "" });
+                        *out += &Value::Str(key.clone()).to_string();
+                        out.push(':');
+                        write(out, item);
+                    }
+                    out.push('}');
+                }
+                simple => *out += &simple.to_string(),
+            }
+        }
+        let mut out = String::new();
+        write(&mut out, self);
+        out
+    }
+
     /// Non-negative integer. Floats and booleans are never accepted.
     pub fn as_u64(&self) -> Option<u64> {
         match self {

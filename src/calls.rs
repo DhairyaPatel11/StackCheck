@@ -349,6 +349,17 @@ impl<'a> CallGraph<'a> {
         (seen, closed)
     }
 
+    /// The function's own frame, if anything says how large it is.
+    pub fn known_frame(&self, address: u32) -> Option<u64> {
+        let node = self.nodes.get(&address)?;
+        (node.sizes > 0).then_some(node.frame)
+    }
+
+    /// Whether it is part of a circle of calls.
+    pub fn calls_itself(&self, address: u32) -> bool {
+        self.recursive.contains(&address)
+    }
+
     /// The function's own frame, 0 if it is not known.
     pub fn frame(&self, address: u32) -> u64 {
         self.nodes.get(&address).map_or(0, |node| node.frame)

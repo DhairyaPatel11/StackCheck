@@ -1,13 +1,14 @@
 //! Command-line interface. Arguments in, text and exit code out.
 
 use crate::elf::Elf;
+use crate::puncover::{advice, collector::Collector};
 use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    builds, compare, deepest, digest, dma, err, folder, heap, interrupts, map, mcu, pointers,
-    startup, tasks, verify, Error, Result,
+    builds, compare, deepest, digest, dma, err, explain, folder, heap, interrupts, map, mcp, mcu,
+    pointers, savings, startup, tasks, verify, Error, Result,
 };
 
 const HELP: &str = "\
@@ -122,6 +123,11 @@ USAGE
       --max-ram-growth SIZE    the same for RAM
       --max-growth BYTES       the same for the stack need of any task
       --mcu NAME               also check that it still fits
+      --for-savings            only say whether the new build really saves memory:
+                               SAVED, NO_SAVING, TRADED, or REVIEW if functions
+                               are gone or a check fails that did not fail before
+      --expect-removed NAME    with --for-savings, this may be gone; repeatable,
+                               and NAME* stands for all names that start so
       --details                show every change, not only the largest
       --strict, --skip, --call, --stack, --priority, --priority-bits
                                as for check
@@ -134,10 +140,22 @@ USAGE
       --max-growth BYTES       fail if any function grows by more
       --old-tag TAG, --new-tag TAG
 
+  stackcheck advise FIRMWARE.elf [--su-dir DIR] [--json]
+      List places where the firmware could use less memory. These are leads:
+      read the source first, then measure with compare --for-savings.
+
+  stackcheck mcp [--root DIR]
+      Let an AI agent use the checks, over the Model Context Protocol. It can
+      only read files below DIR (default: the current folder).
+
+  stackcheck explain [RESULT] [--json]
+      What a result such as STACK_TOO_SMALL means and what to do about it.
+      Without RESULT, lists all.
+
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (all checks above except inspect and stamp)
+OUTPUT (all checks above except inspect, advise, mcp, explain and stamp)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -179,7 +197,14 @@ impl Args {
                 let Some(value) = inline.or_else(|| rest.next().cloned()) else {
                     return err(format!("{name} needs a value"));
                 };
-                if !["--target", "--skip", "--priority", "--call"].contains(&name)
+                if ![
+                    "--target",
+                    "--skip",
+                    "--priority",
+                    "--call",
+                    "--expect-removed",
+                ]
+                .contains(&name)
                     && parsed.option(name).is_some()
                 {
                     return err(format!("{name} was given twice"));
@@ -274,6 +299,9 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "startup" => run_startup(rest),
         "heap" => run_heap(rest),
         "map" => run_map(rest),
+        "advise" => run_advise(rest),
+        "mcp" => run_mcp(rest),
+        "explain" => run_explain(rest),
         "inspect" => {
             let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
             let elf = Elf::read(&args.positional[0])?;
@@ -575,6 +603,46 @@ fn run_startup(rest: &[String]) -> Result<Outcome> {
     })
 }
 
+fn run_advise(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(rest, &["FIRMWARE.elf"], &["--su-dir"], &["--json"])?;
+    let elf = Elf::read(&args.positional[0])?;
+    let model = Collector::from_elf(elf, args.usage()?)?;
+    let advice = advice::find(&model);
+    let stdout = match args.option("--json") {
+        Some(_) => format!("{}\n", advice::value(&model, &advice)),
+        None => advice::text(&model, &advice),
+    };
+    Ok(Outcome { stdout, code: 0 })
+}
+
+fn run_mcp(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(rest, &[], &["--root"], &[])?;
+    let root = args.option("--root").unwrap_or(".");
+    mcp::serve(root, std::io::stdin(), std::io::stdout())?;
+    Ok(Outcome {
+        stdout: String::new(),
+        code: 0,
+    })
+}
+
+fn run_explain(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(rest, &["[RESULT]"], &[], &["--json"])?;
+    let json = args.option("--json").is_some();
+    let stdout = match args.positional.first() {
+        Some(code) if json => format!("{}\n", explain::find(code)?.value()),
+        Some(code) => explain::find(code)?.text(),
+        None if json => {
+            let all: Vec<_> = explain::ENTRIES.iter().map(explain::Entry::value).collect();
+            format!("{}\n", crate::json::Value::Array(all))
+        }
+        None => {
+            let line = |e: &explain::Entry| format!("{:<21} {}\n", e.code, e.meaning);
+            explain::ENTRIES.iter().map(line).collect()
+        }
+    };
+    Ok(Outcome { stdout, code: 0 })
+}
+
 fn run_map(rest: &[String]) -> Result<Outcome> {
     let flags = ["--details", "--json"];
     let args = Args::parse(rest, &["[FOLDER]"], &["--format"], &flags)?;
@@ -593,7 +661,7 @@ fn run_map(rest: &[String]) -> Result<Outcome> {
 }
 
 /// Options of `compare` that only one kind of input has.
-const FOR_BUILDS: [&str; 9] = [
+const FOR_BUILDS: [&str; 11] = [
     "--max-flash-growth",
     "--max-ram-growth",
     "--mcu",
@@ -603,6 +671,8 @@ const FOR_BUILDS: [&str; 9] = [
     "--priority",
     "--priority-bits",
     "--details",
+    "--for-savings",
+    "--expect-removed",
 ];
 const FOR_REPORTS: [&str; 4] = ["--elf", "--su-dir", "--old-tag", "--new-tag"];
 
@@ -624,9 +694,10 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
             "--max-growth",
             "--old-tag",
             "--new-tag",
+            "--expect-removed",
             "--format",
         ],
-        &["--json", "--strict", "--details"],
+        &["--json", "--strict", "--details", "--for-savings"],
     )?;
     let format = args.format()?;
     let (old, new) = (&args.positional[0], &args.positional[1]);
@@ -666,6 +737,26 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
         let after = folder::check(new, &options)?;
         let pairs = builds::compare((old, &before), (new, &after), &limits)?;
         let details = args.option("--details").is_some();
+        if args.option("--for-savings").is_some() {
+            let expected = args.options.iter().filter(|(n, _)| n == "--expect-removed");
+            let expected: Vec<String> = expected.map(|(_, name)| name.clone()).collect();
+            let one = |pair| (pair, savings::judge(pair, &expected));
+            let found: Vec<_> = pairs.iter().map(one).collect();
+            let codes = || found.iter().map(|(_, saving)| saving.verdict.exit_code());
+            // Something to look at counts more than a check that did not run.
+            let code = if codes().any(|c| c == 1) {
+                1
+            } else {
+                codes().max().unwrap_or(2)
+            };
+            return Ok(Outcome {
+                stdout: render::savings(&found, details, format),
+                code,
+            });
+        }
+        if args.option("--expect-removed").is_some() {
+            return err("--expect-removed needs --for-savings");
+        }
         return Ok(Outcome {
             stdout: render::builds(&pairs, details, format),
             code: builds::exit_code(&pairs),

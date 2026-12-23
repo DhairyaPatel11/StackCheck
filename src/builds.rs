@@ -59,6 +59,13 @@ pub struct Pair {
     pub unnamed: [i128; 2],
     /// Every task, and the main stack.
     pub stacks: Vec<Change>,
+    /// What FreeRTOS's heap has to hold, if both builds have one.
+    pub heap: Option<Change>,
+    /// Functions and variables of the old build, and how many of them the new
+    /// one still has.
+    pub shared: [usize; 2],
+    /// Kinds of things that only the old build has, so nothing checks them.
+    pub lost: Vec<&'static str>,
     pub new_problems: Vec<Problem>,
     pub solved: Vec<Problem>,
     /// Problems that both builds have.
@@ -208,6 +215,37 @@ fn pair(old: Option<&Checked>, new: &Checked, limits: &Limits) -> Pair {
         pair.totals.push(total);
     }
     pair.stacks = stacks(old, new);
+    pair.shared = [
+        old_sizes.len(),
+        old_sizes
+            .keys()
+            .filter(|n| new.sizes.contains_key(*n))
+            .count(),
+    ];
+    if let Some(old) = old {
+        let heap = old.heap.as_ref().zip(new.heap.as_ref());
+        pair.heap = heap.map(|(old, new)| Change {
+            name: "RTOS heap need".to_owned(),
+            old: Some(old.needs.into()),
+            new: Some(new.needs.into()),
+        });
+        let dma = |c: &Checked| c.dma.as_ref().map_or(0, |d| d.rows.len());
+        pair.lost = [
+            (old.tasks.is_some(), new.tasks.is_some(), "RTOS tasks"),
+            (
+                old.interrupts.is_some(),
+                new.interrupts.is_some(),
+                "interrupts",
+            ),
+            (old.heap.is_some(), new.heap.is_some(), "FreeRTOS's heap"),
+            (dma(old) > 0, dma(new) > 0, "DMA buffers"),
+            (old.usage > 0, new.usage > 0, ".su files"),
+        ]
+        .into_iter()
+        .filter(|(before, after, _)| *before && !after)
+        .map(|(.., what)| what)
+        .collect();
+    }
 
     problems(&mut pair, old, new);
     let grown = [(limits.flash, 0), (limits.ram, 1)]

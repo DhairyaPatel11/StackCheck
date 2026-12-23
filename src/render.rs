@@ -13,6 +13,7 @@ use crate::json::{object, Value};
 use crate::map::{Map, Region};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::pointers;
+use crate::savings::{self, Saving};
 use crate::startup::Startup;
 use crate::tasks;
 use crate::verify::{Finding, Issue, Status};
@@ -870,6 +871,56 @@ fn parts(f: &Checked, format: Format) -> Vec<String> {
         .collect()
 }
 
+/// The results for an AI agent: problems in full, the rest in one line each.
+pub fn brief(checks: &Checks) -> Value {
+    const MOST: usize = 50;
+    let one = |f: &Checked| {
+        let issues = f.issues();
+        let problems = issues.iter().take(MOST).map(|(name, issue)| {
+            object([
+                ("where", clean(name).into()),
+                ("result", issue.status.code().into()),
+                ("message", clean(&issue.message).into()),
+            ])
+        });
+        let lines = summary(f).into_iter();
+        let lines = lines.map(|(what, text)| (what.to_owned(), clean(&text).into()));
+        let fits = f.fits.as_ref().filter(|_| !f.fits());
+        object([
+            ("file", clean(&f.path).into()),
+            ("result", f.code().into()),
+            ("checks", Value::Object(lines.collect())),
+            ("problems", problems.collect::<Vec<_>>().into()),
+            ("problems_in_all", (issues.len() as u64).into()),
+            (
+                "does_not_fit",
+                fits.map(|(_, _, why)| clean(&why.join(" "))).into(),
+            ),
+            (
+                "not_checked",
+                f.failed.iter().map(|w| clean(w)).collect::<Vec<_>>().into(),
+            ),
+            ("notes", (hidden_notes(f) as u64).into()),
+        ])
+    };
+    object([
+        ("passed", (checks.exit_code() == 0).into()),
+        (
+            "firmware",
+            checks.firmware.iter().map(one).collect::<Vec<_>>().into(),
+        ),
+        (
+            "left_out",
+            checks
+                .left_out
+                .iter()
+                .map(|w| clean(w))
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+    ])
+}
+
 fn checked_json(f: &Checked) -> Value {
     // The same objects that the single checks print.
     let part = |text: String| crate::json::parse(text.as_bytes()).unwrap_or(Value::Null);
@@ -911,6 +962,57 @@ fn checked_json(f: &Checked) -> Value {
         ("not_checked", f.failed.clone().into()),
         ("notes", f.notes.clone().into()),
     ])
+}
+
+/// Whether each firmware needs less memory than before.
+pub fn savings(found: &[(&Pair, Saving)], details: bool, format: Format) -> String {
+    if format == Format::Json {
+        let changes = |all: &[Change]| -> Vec<Value> { all.iter().map(change_json).collect() };
+        let list = found.iter().map(|(pair, saving)| {
+            object([
+                ("file", clean(pair.path()).into()),
+                ("result", saving.verdict.code().into()),
+                ("saved", (saving.verdict == savings::Verdict::Saved).into()),
+                ("changes", changes(&saving.changes).into()),
+                ("gone", changes(&saving.gone).into()),
+                ("reasons", saving.reasons.clone().into()),
+            ])
+        });
+        return format!(
+            "{}\n",
+            object([("firmware", list.collect::<Vec<_>>().into())])
+        );
+    }
+    let markdown = format == Format::Markdown;
+    let (new_line, item) = if markdown { ("\n", "- ") } else { ("", "  ") };
+    let shown = |text: &str| if markdown { cell(text) } else { clean(text) };
+    let mut out = String::new();
+    for (pair, saving) in found {
+        let code = saving.verdict.code();
+        let _ = writeln!(out, "[{code}] {}{new_line}", shown(pair.path()));
+        for sum in saving.sums() {
+            let _ = writeln!(out, "{item}{}", shown(&sum));
+        }
+        let most = if details { saving.gone.len() } else { LARGEST };
+        for gone in saving.gone.iter().take(most) {
+            let what = if gone.new.is_none() {
+                "Gone"
+            } else {
+                "Empty now"
+            };
+            let size = show(gone.old.unwrap_or(0));
+            let _ = writeln!(out, "{item}{what}: {} ({size})", shown(&gone.name));
+        }
+        if saving.gone.len() > most {
+            let more = saving.gone.len() - most;
+            let _ = writeln!(out, "{item}and {more} more; add --details to see them");
+        }
+        for reason in &saving.reasons {
+            let _ = writeln!(out, "{item}{}", shown(reason));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// What changed between two builds.
@@ -1111,17 +1213,17 @@ fn change_table(rows: &[&Change], title: &str, markdown: bool) -> String {
     out
 }
 
+fn change_json(change: &Change) -> Value {
+    object([
+        ("name", change.name.clone().into()),
+        ("old_bytes", change.old.into()),
+        ("new_bytes", change.new.into()),
+    ])
+}
+
 fn pair_json(p: &Pair) -> Value {
-    let changes = |all: &[Change]| -> Value {
-        let one = |c: &Change| {
-            object([
-                ("name", c.name.clone().into()),
-                ("old_bytes", c.old.into()),
-                ("new_bytes", c.new.into()),
-            ])
-        };
-        all.iter().map(one).collect::<Vec<_>>().into()
-    };
+    let changes =
+        |all: &[Change]| -> Value { all.iter().map(change_json).collect::<Vec<_>>().into() };
     let problems = |all: &[Problem]| -> Value {
         let one = |p: &Problem| {
             object([

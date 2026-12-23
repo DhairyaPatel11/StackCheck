@@ -530,7 +530,7 @@ fn advice_and_sizes_on_real_code() {
         Collector::build(&tools, &path, &dir, su, &[], Mode::Fixed).unwrap()
     };
     let collector = build("-Os");
-    let leads = advice::find(&collector);
+    let leads = advice::find(&collector).leads;
     let named = |rule: &str| -> Vec<&str> {
         let found = leads.iter().filter(|l| l.rule == rule);
         let ids = found.flat_map(|l| &l.symbols);
@@ -555,8 +555,45 @@ fn advice_and_sizes_on_real_code() {
         assert!(!unused.contains(&used), "{unused:?}");
     }
     assert!(named("not-optimised").is_empty());
-    let has = |c: &Collector, rule| advice::find(c).iter().any(|l| l.rule == rule);
+    let has = |c: &Collector, rule| advice::find(c).leads.iter().any(|l| l.rule == rule);
     assert!(!has(&collector, "not-optimised"));
+
+    // Without GCC's tools, the same functions, sizes and calls are found.
+    let path = dir.join("waste.elf");
+    let usage = stackcheck::su::StackUsage::read_dir(dir.to_str().unwrap()).unwrap();
+    let elf = Elf::read(path.to_str().unwrap()).unwrap();
+    let plain = Collector::from_elf(elf, Some(usage)).unwrap();
+    let mut compared = 0;
+    for symbol in collector.symbols.iter().filter(|s| s.is_function()) {
+        let Some(other) = plain.at_address(symbol.address) else {
+            continue;
+        };
+        let other = &plain.symbols[other];
+        // Unnamed code after a function counts in the disassembly only.
+        if symbol.declared_size.is_none() || symbol.declared_size != symbol.size {
+            continue;
+        }
+        let names = |c: &Collector, ids: &[usize]| {
+            let names = ids.iter().map(|id| c.symbols[*id].address);
+            names.collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(symbol.size, other.size, "{}", symbol.name);
+        let calls = [
+            names(&collector, &symbol.callees),
+            names(&plain, &other.callees),
+        ];
+        assert_eq!(calls[0], calls[1], "{}", symbol.name);
+        if symbol
+            .raw_path
+            .as_ref()
+            .is_some_and(|p| p.ends_with("waste.c"))
+        {
+            assert_eq!(symbol.stack_size, other.stack_size, "{}", symbol.name);
+            assert_eq!(other.path, "waste.c", "{}", symbol.name);
+        }
+        compared += 1;
+    }
+    assert!(compared > 50, "{compared}");
 
     // The same totals as GCC's own tool, or a little more for the gaps.
     let output = Command::new(format!("{prefix}size"))
