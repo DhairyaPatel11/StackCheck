@@ -469,9 +469,19 @@ between them. Compared with `arm-none-eabi-size`:
 |---|---:|---:|
 | Sensor logger on FreeRTOS | 5160 / 5160 | 20768 / 20768 |
 | FreeRTOS test program | 13584 / 13584 | 8552 / 8552 |
-| Nordic Zephyr LTE modem | 85008 / 84998 | 52360 / 51808 |
+| Nordic Zephyr LTE modem | 85008 / 84998 | 51068 / 51808 |
 
-The third is larger because of gaps for alignment, which cannot be used.
+The third needs 10 more bytes of flash because of gaps for alignment, which cannot be used.
+It has 748 bytes of constants in the flash that Zephyr marks as writable; `size` counts them
+as data, and so did StackCheck until 24 December 2026. The sections in RAM have 51060 bytes,
+and 8 are gaps.
+
+`stackcheck sizes` divides these numbers among folders, files and names. In 142 firmware
+files, every level of the tree added up, and 140 had exactly the totals of `size`. The other
+two are the Nordic one above and a Teensy one, whose code in RAM `size` counts only as flash. The file of each function and variable was compared
+with `nm -l` of GCC: equal for 200 of 200 in two FreeRTOS programs, 180 of 183 on the Teensy
+and 573 of 615 on the Nordic one. The others that were looked at are functions from headers,
+where StackCheck names the `.c` file that includes them, and one table without debug information.
 
 The sizes of 23 microcontrollers were compared with the board files of
 [PlatformIO](https://github.com/platformio/platform-ststm32/tree/develop/boards) on

@@ -15,7 +15,8 @@ Check the firmware named in: $ARGUMENTS
    `stackcheck dma FIRMWARE.elf --mcu NAME`. For firmware that only runs with a debugger, run
    `stackcheck startup FIRMWARE.elf` (also for firmware that does not start at all). If a FreeRTOS task never starts, run
    `stackcheck heap FIRMWARE.elf`. If linking fails with "region ... overflowed", run
-   `stackcheck map FOLDER`. For "what changed" or "why did it grow", run
+   `stackcheck map FOLDER`. For "what takes the space", run `stackcheck sizes FIRMWARE.elf`.
+   For "what changed" or "why did it grow", run
    `stackcheck compare OLD_FOLDER NEW_FOLDER`. Add `--details` to see all notes.
 2. Run `stackcheck verify ELF REPORT --su-dir DIR --target NAME ...`. Leave out
    `--su-dir` only if there are no `.su` files, and say the check was weaker.

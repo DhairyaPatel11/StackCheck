@@ -378,6 +378,19 @@ impl Elf {
             let template = s.flags & SHF_TLS != 0 && s.kind == SHT_NOBITS;
             s.flags & SHF_ALLOC != 0 && s.size > 0 && !template
         });
+        // Zephyr marks constants, and even code, as writable. They stay in the
+        // flash if the firmware starts there and has its RAM elsewhere.
+        let sram = |address: u32| (0x2000_0000..0x4000_0000).contains(&address);
+        let elsewhere = used
+            .clone()
+            .any(|s| s.kind == SHT_NOBITS && sram(s.address));
+        let holds = |segment: &&[u32; 3], address: u32| {
+            address
+                .checked_sub(segment[0])
+                .is_some_and(|offset| offset < segment[1])
+        };
+        let start = segments.iter().find(|s| holds(s, self.entry & !1));
+        let start = start.filter(|s| elsewhere && s[0] == s[2] && s[0] < 0x1000_0000);
         used.map(|s| {
             let inside = |[start, size, _]: &&[u32; 3]| {
                 let offset = s.address.checked_sub(*start);
@@ -388,7 +401,8 @@ impl Elf {
                 stored.wrapping_add(s.address - start)
             });
             let flash = s.kind != SHT_NOBITS;
-            let sram = (0x2000_0000..0x4000_0000).contains(&s.address);
+            let writable = s.flags & SHF_WRITE != 0;
+            let constant = flash && start.is_some_and(|start| holds(&start, s.address));
             Part {
                 name: names.map_or(String::new(), |names| {
                     let name = names.get(s.name as usize..).unwrap_or_default();
@@ -399,7 +413,7 @@ impl Elf {
                 stored_at,
                 size: u64::from(s.size),
                 flash,
-                ram: s.flags & SHF_WRITE != 0 || sram || flash && stored_at != s.address,
+                ram: writable && !constant || sram(s.address) || flash && stored_at != s.address,
             }
         })
         .collect()

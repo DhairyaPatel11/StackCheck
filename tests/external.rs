@@ -1078,3 +1078,80 @@ fn results_name_the_line() {
         }
     }
 }
+
+/// The sum is that of `size`, and each function is in the file that addr2line names.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn sizes_add_up_to_those_of_the_linker() {
+    use stackcheck::sizes::{self, Node, UNKNOWN};
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sizes");
+    for part in ["app", "drivers/uart"] {
+        std::fs::create_dir_all(folder.join(part)).unwrap();
+    }
+    let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+    write(
+        "app/main.c",
+        "int uart_send(int);\nint start = 5;\nstatic char buffer[100];\n\
+         int main(void) { buffer[start] = 1; return uart_send(buffer[0]); }\n\
+         void Reset_Handler(void) { main(); for (;;); }\n\
+         __attribute__((section(\".vectors\"), used)) void *const vectors[2] = {\n\
+         (void *)0x20001000, Reset_Handler};\n",
+    );
+    write(
+        "drivers/uart/uart.c",
+        "volatile int sent;\nint uart_send(int c) { return sent += c; }\n",
+    );
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/interrupts/link.ld");
+    let tool = |name: &str, args: &[&str]| {
+        let mut command = Command::new(format!("{prefix}{name}"));
+        let output = command.current_dir(&folder).args(args).output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{error}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    fn find(node: &Node, name: &str, path: &str) -> Option<String> {
+        node.children.iter().find_map(|n| {
+            let below = format!("{path}/{}", n.name);
+            match n.name == name {
+                true => Some(below),
+                false => find(n, name, &below),
+            }
+        })
+    }
+    for debug in ["-g0", "-gdwarf-2", "-gdwarf-3", "-gdwarf-4", "-gdwarf-5"] {
+        for level in ["-O0", "-Os", "-O2"] {
+            let script = script.to_str().unwrap();
+            let mut args = vec![debug, level, "-mthumb", "-mcpu=cortex-m4", "-ffreestanding"];
+            args.extend([
+                "-nostdlib",
+                "-T",
+                script,
+                "app/main.c",
+                "drivers/uart/uart.c",
+            ]);
+            args.extend(["-o", "a.elf"]);
+            tool("gcc", &args);
+            let elf = Elf::read(folder.join("a.elf").to_str().unwrap()).unwrap();
+            let tree = sizes::tree(&elf);
+            let line = tool("size", &["-B", "a.elf"]);
+            let line = line.lines().nth(1).unwrap().split_whitespace();
+            let of: Vec<u64> = line.take(3).map(|n| n.parse().unwrap()).collect();
+            let sums = (of[0] + of[1], of[1] + of[2]);
+            assert_eq!((tree.flash, tree.ram), sums, "{debug} {level}");
+            for (name, file) in [
+                ("main", "app/main.c/main"),
+                ("start", "app/main.c/start"),
+                ("buffer", "app/main.c/buffer"),
+                ("uart_send", "drivers/uart/uart.c/uart_send"),
+                ("sent", "drivers/uart/uart.c/sent"),
+            ] {
+                let found = find(&tree, name, "").unwrap();
+                match debug {
+                    "-g0" => assert!(found.contains(UNKNOWN), "{found}"),
+                    _ => assert!(found.ends_with(file), "{debug} {level}: {found}"),
+                }
+            }
+        }
+    }
+}

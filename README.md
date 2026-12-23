@@ -367,6 +367,22 @@ It also says when the code was compiled for a different processor. It cannot say
 whether your pins and drivers exist on that chip. The main stack, and a heap that
 grows while running, are counted only if the linker script reserves them.
 
+## Where did the memory go?
+
+```text
+stackcheck sizes firmware.elf
+stackcheck sizes firmware.elf --all
+```
+
+A tree of folders, files, functions and variables. Every byte is counted once, so each
+level adds up to what the firmware needs. Rows below 1 percent are added together;
+`--all` shows them, and `--json` always has them. What has no name, such as texts, is
+listed by section.
+
+The files come from the debug information. Code that was built without `-g`, such as most
+libraries, is under "Source file not known". The web page **Size** shows the same as a
+picture and a tree to open.
+
 ## Use less memory
 
 ```text

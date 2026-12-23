@@ -120,6 +120,11 @@ fn damaged_files_never_crash_the_checks() {
         let read = usage.add("a.su", &String::from_utf8_lossy(&pick(random, su, 2)));
         let Ok(elf) = elf else { return };
         let _ = render::inspection(&elf, false);
+        let tree = stackcheck::sizes::tree(&elf);
+        let sums = tree.children.iter();
+        let sums = sums.fold((0, 0), |s, n| (s.0 + n.flash, s.1 + n.ram));
+        assert!(tree.children.is_empty() || sums == (tree.flash, tree.ram));
+        let _ = render::sizes(&tree, false, Format::Markdown);
         let need = mcu::need(&elf);
         for one in mcu::all() {
             let _ = mcu::check(&elf, &need, &one);
@@ -420,7 +425,14 @@ fn damaged_firmware_never_crashes_the_result_pages() {
             continue;
         };
         model.checked = Some(checked);
-        for page in ["/", "/problems/", "/stacks/", "/memory/", "/interrupts/"] {
+        for page in [
+            "/",
+            "/problems/",
+            "/stacks/",
+            "/memory/",
+            "/interrupts/",
+            "/sizes/",
+        ] {
             assert_eq!(server::respond(&model, "GET", page, "").status, 200);
         }
         shown += 1;

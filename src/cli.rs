@@ -9,7 +9,7 @@ use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
     builds, compare, crash, deepest, digest, dma, err, explain, folder, heap, interrupts, map, mcp,
-    mcu, pointers, savings, startup, tasks, verify, Error, Result,
+    mcu, pointers, savings, sizes, startup, tasks, verify, Error, Result,
 };
 
 const HELP: &str = "\
@@ -95,6 +95,11 @@ USAGE
       --mcu NAME               check this chip or board only, such as
                                STM32F407VG or 'Blue Pill'
       --flash SIZE --ram SIZE  check your own sizes, such as 512K and 96K
+
+  stackcheck sizes FIRMWARE.elf [--all]
+      Show where all the flash and RAM went: folders, files and names whose
+      sum is what the firmware needs. Files need firmware built with -g.
+      --all                    also what takes less than 1 percent
 
   stackcheck dma FIRMWARE.elf [options]
       Find the buffers that are given to a DMA controller, and check that it
@@ -312,6 +317,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
     match command.as_str() {
         "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
         "memory" => run_memory(rest),
+        "sizes" => run_sizes(rest),
         "dma" => run_dma(rest),
         "startup" => run_startup(rest),
         "heap" => run_heap(rest),
@@ -655,6 +661,16 @@ fn run_memory(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::memory(&need, &rows, checked, format),
         code: u8::from(checked && !passed),
+    })
+}
+
+fn run_sizes(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(rest, &["FIRMWARE.elf"], &["--format"], &["--json", "--all"])?;
+    let format = args.format()?;
+    let tree = sizes::tree(&Elf::read(&args.positional[0])?);
+    Ok(Outcome {
+        stdout: render::sizes(&tree, args.option("--all").is_some(), format),
+        code: 0,
     })
 }
 

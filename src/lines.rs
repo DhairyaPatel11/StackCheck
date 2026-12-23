@@ -17,31 +17,31 @@ impl std::fmt::Display for Line {
     }
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, count: usize) -> Option<&'a [u8]> {
         let (taken, rest) = self.0.split_at_checked(count)?;
         self.0 = rest;
         Some(taken)
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         self.take(1).map(|b| b[0])
     }
 
-    fn half(&mut self) -> Option<u16> {
+    pub(crate) fn half(&mut self) -> Option<u16> {
         let bytes = self.take(2)?;
         Some(u16::from_le_bytes(bytes.try_into().ok()?))
     }
 
-    fn word(&mut self) -> Option<u32> {
+    pub(crate) fn word(&mut self) -> Option<u32> {
         let bytes = self.take(4)?;
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     }
 
     /// ULEB128; bits beyond 64 are lost.
-    fn number(&mut self) -> Option<u64> {
+    pub(crate) fn number(&mut self) -> Option<u64> {
         let (mut value, mut shift) = (0u64, 0);
         loop {
             let byte = self.byte()?;
@@ -56,7 +56,7 @@ impl<'a> Reader<'a> {
     }
 
     /// SLEB128
-    fn signed(&mut self) -> Option<i64> {
+    pub(crate) fn signed(&mut self) -> Option<i64> {
         let (mut value, mut shift) = (0i64, 0);
         loop {
             let byte = self.byte()?;
@@ -73,7 +73,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn string(&mut self) -> Option<&'a [u8]> {
+    pub(crate) fn string(&mut self) -> Option<&'a [u8]> {
         let end = self.0.iter().position(|b| *b == 0)?;
         let text = self.take(end)?;
         self.take(1)?;

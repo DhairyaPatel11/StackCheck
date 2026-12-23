@@ -331,6 +331,7 @@ impl Pages<'_> {
             ("/stacks/", "Stacks"),
             ("/interrupts/", "Interrupts"),
             ("/memory/", "Memory"),
+            ("/sizes/", "Size"),
             ("/code/", "Code"),
             ("/pointers/", "Pointers"),
             ("/advice/", "Advice"),

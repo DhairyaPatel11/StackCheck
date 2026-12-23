@@ -94,6 +94,7 @@ impl Collector {
         }
         collector.flag_float_functions();
         collector.build_call_trees();
+        collector.tree = Some(crate::sizes::tree(&elf));
         collector.memory = Some(elf);
         collector.usage = usage;
         Ok(collector)

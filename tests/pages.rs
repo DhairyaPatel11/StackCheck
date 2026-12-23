@@ -152,6 +152,31 @@ fn a_crash_is_explained_from_pasted_text() {
     assert_eq!(server::respond(&model, "POST", "/memory/", "").status, 405);
 }
 
+#[test]
+fn the_size_page_has_every_name() {
+    let model = firmware("task-stacks", None);
+    let text = page(&model, "/sizes/");
+    assert_eq!(
+        text.matches("<details").count(),
+        text.matches("</details>").count()
+    );
+    assert!(text.contains("title=\"C:/stackcheck/main.c: "), "{text}");
+    let tree = model.tree.as_ref().unwrap();
+    let mut open = vec![tree];
+    while let Some(node) = open.pop() {
+        open.extend(&node.children);
+        assert!(text.contains(&node.name), "{}", node.name);
+    }
+    // The boxes stay inside the picture.
+    for style in text.split("<div style=\"").skip(1) {
+        let of = |name: &str| -> f64 {
+            let rest = style.split_once(name).unwrap().1;
+            rest[..rest.find('%').unwrap()].parse().unwrap()
+        };
+        assert!(of("left:") + of("width:") < 100.1 && of("top:") + of("height:") < 100.1);
+    }
+}
+
 /// The pages of 0.8.0 stay as they are.
 #[test]
 fn compat_has_none_of_this() {
@@ -163,6 +188,7 @@ fn compat_has_none_of_this() {
         "/search/?q=a",
         "/code/",
         "/crash/",
+        "/sizes/",
     ] {
         assert_eq!(server::respond(&model, "GET", address, "").status, 404);
     }

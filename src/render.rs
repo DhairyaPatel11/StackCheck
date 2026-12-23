@@ -1,8 +1,10 @@
 //! Turns results into text, JSON, Markdown or GitHub annotations.
 
 mod formats;
+mod sizes;
 
 pub use formats::{gcc, sarif};
+pub use sizes::{large, sizes};
 
 use crate::builds::{self, Change, Pair, Problem};
 use crate::calls::Limits;

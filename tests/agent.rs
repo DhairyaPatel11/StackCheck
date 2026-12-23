@@ -186,6 +186,9 @@ fn agents_can_use_the_checks() {
     assert!(content(&found).0.line().contains("NO_SAVING"));
     let firmware = r#"{"firmware":"examples/build/heap/firmware.elf"}"#;
     assert!(!content(&call(&mut server, "advise", firmware)).1);
+    let found = call(&mut server, "sizes", firmware);
+    let (value, failed) = content(&found);
+    assert!(!failed && value.line().contains("\"ucHeap\""), "{value}");
 
     for (tool, wrong) in [
         ("check", r#"{"path":"no/such/folder"}"#),
@@ -235,7 +238,7 @@ fn the_newer_protocol_works_too() {
     assert_eq!(result.get("resultType"), Some(&"complete".into()));
     let found = ask("tools/list", meta);
     let tools = found.get("result").unwrap().get("tools").unwrap();
-    assert_eq!(tools.as_array().unwrap().len(), 6);
+    assert_eq!(tools.as_array().unwrap().len(), 7);
     let code = |answer: &Value| answer.get("error").unwrap().get("code").cloned();
     assert_eq!(code(&ask("tools/list", "")), Some(Value::Int(-32602)));
     let old = meta.replace("2026-07-28", "1999-01-01");

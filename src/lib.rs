@@ -32,9 +32,11 @@ pub mod puncover;
 pub mod render;
 pub mod report;
 pub mod savings;
+pub mod sizes;
 pub mod startup;
 pub mod su;
 pub mod tasks;
+pub mod units;
 pub mod verify;
 
 /// Invalid or unsupported input. The CLI turns this into exit code 2.

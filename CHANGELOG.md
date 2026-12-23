@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck sizes` shows where all the flash and RAM went: folders, files and names whose
+  sum is what the firmware needs. Also as the web page **Size** and for AI agents.
+- Constants that Zephyr marks as writable are no longer counted as RAM.
 - Results name the file and line to look at, if the firmware was built with `-g`. `check` has
   two new formats: `sarif` for code scanning and `gcc` for editors.
 - `startup` also checks the vector table, the start of the main stack, the FPU and C++

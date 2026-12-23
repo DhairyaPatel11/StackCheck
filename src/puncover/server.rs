@@ -125,6 +125,7 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
             return Response::html(pages.crash(&field(body, "registers").unwrap_or_default()));
         }
         "/advice/" if collector.mode == Mode::Fixed => return Response::html(pages.advice()),
+        "/sizes/" if collector.mode == Mode::Fixed => return Response::html(pages.size_page()),
         "/pointers/" if collector.mode == Mode::Fixed => return Response::html(pages.pointers()),
         "/interrupts/" if collector.mode == Mode::Fixed => {
             return Response::html(pages.interrupts(field(query, "bits").as_deref()));

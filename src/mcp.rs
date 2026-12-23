@@ -10,7 +10,7 @@ use crate::json::{self, object, Value};
 use crate::puncover::{advice, collector::Collector};
 use crate::render::{self, clean, Format};
 use crate::su::StackUsage;
-use crate::{builds, crash, deepest, err, explain, folder, mcu, savings, Error, Result};
+use crate::{builds, crash, deepest, err, explain, folder, mcu, savings, sizes, Error, Result};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -209,6 +209,7 @@ impl Server {
             "advise" => self.advise(&given),
             "compare" => self.compare(&given),
             "function" => self.function(&given),
+            "sizes" => self.sizes(&given),
             "crash" => self.crash(&given),
             _ => explained(&given),
         });
@@ -301,6 +302,11 @@ impl Server {
         let judged = pairs.iter().map(|p| (p, savings::judge(p, &expected)));
         let judged: Vec<_> = judged.collect();
         json::parse(render::savings(&judged, true, Format::Json).as_bytes())
+    }
+
+    fn sizes(&self, given: &Given<'_>) -> Result<Value> {
+        let elf = Elf::read(&self.path(given.need("firmware")?)?)?;
+        Ok(render::large(&sizes::tree(&elf)))
     }
 
     fn crash(&self, given: &Given<'_>) -> Result<Value> {
@@ -412,7 +418,7 @@ const MCU: Argument = text(
     "Microcontroller or board that it must fit, such as STM32F407VG.",
 );
 
-const TOOLS: [Tool; 6] = [
+const TOOLS: [Tool; 7] = [
     Tool {
         name: "check",
         about: "Runs every check on the firmware in a build folder: stacks of RTOS tasks, interrupts, the main stack, DMA buffers, FreeRTOS's heap, semihosting and memory. Returns the problems, a line for each check, and what could not be checked.",
@@ -436,6 +442,11 @@ const TOOLS: [Tool; 6] = [
             MCU,
             Argument { name: "expect_removed", kind: Kind::List, needed: false, about: "Names that were removed on purpose, with the user's agreement. NAME* stands for all names that start so." },
         ],
+    },
+    Tool {
+        name: "sizes",
+        about: "Where all the flash and RAM went, in bytes: a tree of folders, files, functions and variables. Each level adds up to what the firmware needs; rows below 1 percent are added together. Files are known only for firmware built with -g.",
+        arguments: &[FIRMWARE],
     },
     Tool {
         name: "function",

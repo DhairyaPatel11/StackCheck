@@ -71,7 +71,7 @@ pub(super) fn mark(status: Status) -> String {
 }
 
 /// A length in percent of `whole`, for CSS.
-fn share(part: u64, whole: u64) -> String {
+pub(super) fn share(part: u64, whole: u64) -> String {
     let thousandths = u128::from(part) * 100_000 / u128::from(whole.max(1));
     let thousandths = thousandths.min(100_000);
     format!("{}.{:03}%", thousandths / 1000, thousandths % 1000)
@@ -227,7 +227,7 @@ impl Pages<'_> {
     }
 
     /// The name, as a link to the function if there is one.
-    fn link(&self, name: &str) -> String {
+    pub(super) fn link(&self, name: &str) -> String {
         match self.collector.named(name) {
             Some(id) => format!(
                 "<a href=\"{}\">{}</a>",

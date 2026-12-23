@@ -5,6 +5,7 @@ use super::{lines, Mode};
 use crate::elf::Elf;
 use crate::folder::Checked;
 use crate::mcu::Mcu;
+use crate::sizes::{self, Node};
 use crate::su::StackUsage;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
@@ -103,6 +104,8 @@ pub struct Collector {
     pub mcu: Option<Mcu>,
     /// What `stackcheck check` finds.
     pub checked: Option<Checked>,
+    /// Where the flash and RAM went.
+    pub tree: Option<Node>,
     /// Name of the file, its age and the like, for the first line.
     pub identity: Vec<String>,
     by_address: HashMap<u64, usize>,
@@ -126,6 +129,7 @@ impl Collector {
             usage: None,
             mcu: None,
             checked: None,
+            tree: None,
             identity: Vec::new(),
             by_address: HashMap::new(),
             by_name: HashMap::new(),
@@ -166,6 +170,7 @@ impl Collector {
         }
         if mode == Mode::Fixed {
             collector.memory = elf.to_str().and_then(|path| Elf::read(path).ok());
+            collector.tree = collector.memory.as_ref().map(sizes::tree);
             // A folder without them was reported already.
             collector.usage = su_dir.and_then(|dir| StackUsage::read_dir(dir).ok());
             collector.count_saved_arguments();

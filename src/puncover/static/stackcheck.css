@@ -194,3 +194,22 @@ select { max-width: 100%; }
     body { background: none; }
     .bar i, .strip i { print-color-adjust: exact; }
 }
+
+/* Size: boxes whose area is their share, and the tree below them */
+
+.boxes { position: relative; aspect-ratio: 12 / 5; background: var(--empty); margin: 0 0 16px; }
+.boxes div { position: absolute; overflow: hidden; border: 1px solid var(--panel); background: var(--box); color: var(--text); font-size: 12px; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; text-indent: 4px; }
+.boxes div:hover { outline: 2px solid var(--text); outline-offset: -2px; z-index: 1; }
+.boxes .plain { background: var(--empty); color: var(--muted); }
+:root { --box: #cfe0ee; }
+@media (prefers-color-scheme: dark) { :root { --box: #234258; } }
+.tree { background: var(--panel); border-top: 2px solid var(--strong-rule); border-bottom: 1px solid var(--strong-rule); margin: 0 0 16px; overflow-x: auto; }
+.tree summary, .leaf { display: grid; grid-template-columns: minmax(180px, 1fr) 80px 80px 140px 140px; gap: 0 12px; padding: 3px 10px; border-bottom: 1px solid var(--rule); color: var(--text); min-width: 660px; }
+.tree summary:hover, .leaf:hover { background: var(--hover); }
+.tree .what { padding-left: calc(var(--in, 0) * 1.2em); overflow-wrap: anywhere; }
+.tree summary .what::before { content: "\25B8"; display: inline-block; width: 1.2em; color: var(--muted); }
+.tree details[open] > summary .what::before { content: "\25BE"; }
+.leaf .what::before { content: ""; display: inline-block; width: 1.2em; }
+.leaf.head { font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--strong-rule); }
+.leaf.head .n { font-family: inherit; font-size: 12px; }
+@media (max-width: 900px) { .boxes { aspect-ratio: 5 / 4; } }
