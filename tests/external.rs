@@ -826,3 +826,79 @@ fn lines_are_those_of_addr2line() {
         }
     }
 }
+
+/// Start values that the linker script leaves in RAM, and the size of the
+/// `.bin` file, which `objcopy` makes.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn contents_outside_the_flash_are_found() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stored");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = "int table[100] = {1, 2, 3}; volatile int out;\n\
+        __attribute__((section(\".fast\"))) int fast[64] = {7};\n\
+        __attribute__((section(\".uicr\"), used)) const int uicr[2] = {1, 2};\n\
+        void Reset_Handler(void) { out = table[1] + fast[2]; for (;;); }\n\
+        __attribute__((section(\".vectors\"), used)) void *const vectors[4] = {\n\
+        (void *)0x20001000, Reset_Handler, Reset_Handler, Reset_Handler};\n";
+    std::fs::write(folder.join("a.c"), source).unwrap();
+    let discard = "/DISCARD/ : { *(.uicr) }";
+    for (name, kind, place, more) in [
+        ("good", "", "AT > F", discard),
+        ("stray", "", "", discard),
+        ("noload", "(NOLOAD)", "", discard),
+        ("uicr", "", "AT > F", ".uicr : { *(.uicr) } > U"),
+    ] {
+        let script = format!(
+            "ENTRY(Reset_Handler)\nMEMORY {{\nF (rx) : ORIGIN = 0x08000000, LENGTH = 128K\n\
+             R (rwx) : ORIGIN = 0x20000000, LENGTH = 16K\n\
+             D (rwx) : ORIGIN = 0x24000000, LENGTH = 16K\n\
+             U (r) : ORIGIN = 0x10001000, LENGTH = 1K }}\n\
+             SECTIONS {{ .text : {{ KEEP(*(.vectors)) *(.text*) *(.rodata*) }} > F\n\
+             .data : {{ *(.data*) }} > R AT > F\n .fast {kind} : {{ *(.fast) }} > D {place}\n\
+             .bss : {{ *(.bss*) }} > R\n {more} }}\n"
+        );
+        std::fs::write(folder.join(format!("{name}.ld")), script).unwrap();
+        let run = |program: &str, options: &[&str]| {
+            let mut command = Command::new(format!("{prefix}{program}"));
+            let output = command.current_dir(&folder).args(options).output().unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{name}: {errors}");
+        };
+        let (firmware, bin) = (format!("{name}.elf"), format!("{name}.bin"));
+        let options = [
+            "-mthumb",
+            "-mcpu=cortex-m4",
+            "-Os",
+            "-nostdlib",
+            "a.c",
+            "-T",
+        ];
+        run(
+            "gcc",
+            &[&options[..], &[&format!("{name}.ld"), "-o", &firmware]].concat(),
+        );
+        let elf = Elf::read(folder.join(&firmware).to_str().unwrap()).unwrap();
+        let none = pointers::find(&elf, &[]).unwrap();
+        let found = startup::check(&elf, &none, &[]).unwrap();
+        run("objcopy", &["-O", "binary", &firmware, &bin]);
+        let size = std::fs::metadata(folder.join(&bin)).unwrap().len();
+        std::fs::remove_file(folder.join(&bin)).unwrap();
+        let size = stackcheck::mcu::show(size);
+        match name {
+            "stray" => {
+                assert_eq!(found.rows[0].function, ".fast");
+                assert_eq!(found.rows[0].issues[0].status, Status::NotInFlash);
+                assert!(
+                    found.rows[0].issues[0].message.contains(&size),
+                    "{size}: {found:?}"
+                );
+            }
+            "uicr" => {
+                assert!(found.passed(), "{found:?}");
+                assert!(found.notes[0].contains(".uicr") && found.notes[0].contains(&size));
+            }
+            _ => assert_eq!(found, startup::Startup::default(), "{name}"),
+        }
+    }
+}

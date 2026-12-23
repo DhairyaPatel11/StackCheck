@@ -156,6 +156,8 @@ pub fn size(text: &str) -> Result<u64> {
 pub fn show(bytes: u64) -> String {
     match bytes {
         0..=9999 => format!("{bytes} B"),
+        // More than a microcontroller has
+        0x400_0000.. => format!("{} MB", bytes.div_ceil(KB * KB)),
         _ if bytes % KB == 0 => format!("{} KB", bytes / KB),
         _ => {
             // Rounded up, so that a full memory never looks smaller.

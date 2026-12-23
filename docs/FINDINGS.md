@@ -262,6 +262,41 @@ Limits:
 - heap_3 (`malloc`) and heap_5 (several regions) have no size that can be read. The sum is
   shown, with the result `NOT_CHECKED`.
 
+## The C library's heap
+
+In this GCC's `libc_nano.a` and `libc.a`, `__malloc_lock` jumps to
+`__retarget_lock_acquire_recursive`, which only returns
+([an example of what follows](https://forums.freertos.org/t/6687)).
+
+Tried with the FreeRTOS kernel V11.1.0 and both libraries on a Cortex-M4:
+
+| Program | Result |
+|---|---|
+| Two tasks use `malloc`; `-O0`, `-Os`, `-O2` | `HEAP_NOT_LOCKED` |
+| The same, and the project writes `__malloc_lock` | nothing |
+| One task uses `malloc`; both use `snprintf` | nothing |
+| Two tasks use it through a function that takes a mutex | a note |
+| Only `snprintf`; the large library, which can print `%f` | a note |
+| `heap_3.c`, which stops the scheduler around `malloc` | nothing |
+| `heap_3.c`, and one task uses `malloc` directly | `HEAP_NOT_LOCKED` |
+
+Limits:
+
+- Only `malloc`, `calloc`, `realloc` and `free` count, and what calls them, such as `new`. Library
+  functions that need the heap in special cases, such as `asprintf`, are not reported.
+- A lock is recognised by its name (mutex, semaphore, critical, suspend, lock) in the function that
+  calls `malloc`. A lock further out is not seen, and the result is then wrong.
+- A `__malloc_lock` that does anything is trusted.
+- Interrupts are covered by `RISKY_IN_ISR`.
+
+## Contents outside the flash
+
+`stackcheck startup` compares where contents are stored with where the code is. The tests link four
+programs and compare the size that is named with the `.bin` file from `objcopy`: with `AT> FLASH`
+and with `(NOLOAD)` nothing is reported; without either it is `NOT_IN_FLASH`; settings of the chip in
+a place of their own (UICR) are a note. Only addresses from 0x20000000 to 0x3FFFFFFF are known to be
+RAM. Other RAM, such as the CCM RAM at 0x10000000, only gives a note.
+
 ## Semihosting
 
 Semihosting is the instruction `bkpt 0xab`. Without a debugger it causes a HardFault

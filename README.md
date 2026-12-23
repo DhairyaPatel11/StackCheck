@@ -152,6 +152,23 @@ Semihosting that is only linked, or only used after a failure such as `abort`, i
 not a mistake. If the code looks for a debugger first, add `--skip FUNCTION`.
 `stackcheck check` includes this. [What is not covered](docs/FINDINGS.md#semihosting).
 
+The same command finds start values that the linker script leaves in RAM (`NOT_IN_FLASH`).
+With a debugger they are there; after power-off they are not, and the `.bin` file is hundreds
+of megabytes large.
+
+## Tasks that share malloc
+
+GCC's C library calls `__malloc_lock` before it changes its heap, but that function is empty
+unless your project writes one. Two FreeRTOS tasks that use `malloc` can then destroy the heap,
+once in a long while. `stackcheck check` reports it:
+
+```text
+[HEAP_NOT_LOCKED] one
+  one and two use the C library's heap (one -> get -> malloc), but __malloc_lock does nothing. ...
+```
+
+[What is not covered](docs/FINDINGS.md#the-c-librarys-heap).
+
 ## When the firmware is too big to link
 
 `region FLASH overflowed by 1868 bytes` leaves you without a firmware file, but the linker
@@ -503,6 +520,8 @@ always fails the check, even when the reported path does not go through it.
 | `DMA_UNREACHABLE` | A DMA buffer is in memory that the DMA cannot reach | `dma` |
 | `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
 | `HEAP_TOO_SMALL` | FreeRTOS's heap cannot hold what is created | `heap` |
+| `HEAP_NOT_LOCKED` | Several tasks use `malloc`, and nothing locks its heap | `tasks`, `check` |
+| `NOT_IN_FLASH` | Start values are stored in RAM, so they are gone after power-off | `startup` |
 | `SEMIHOSTING` | The firmware stops without a debugger | `startup` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
 | `TOO_BIG` | Not enough flash or RAM | `memory`, `map` |

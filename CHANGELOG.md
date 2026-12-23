@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `HEAP_NOT_LOCKED`: several tasks use `malloc` of the C library, whose lock is empty.
+- `NOT_IN_FLASH`: start values that the linker script stores in RAM, which also makes the
+  `.bin` file enormous.
 - `stackcheck crash` explains the registers that a fault handler printed: function, line,
   caller, cause and the bad address. Also as a web page and for AI agents.
 - `stackcheck ui` shows everything that `check` finds as web pages, without GCC tools. New

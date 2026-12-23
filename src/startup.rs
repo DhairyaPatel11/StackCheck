@@ -4,6 +4,7 @@ use crate::calls::CallGraph;
 use crate::constants;
 use crate::elf::{puncover_name, Elf, Function};
 use crate::interrupts::FAILURE;
+use crate::mcu::{show, Part};
 use crate::pointers::Pointers;
 use crate::su::StackUsage;
 use crate::verify::{Issue, Status};
@@ -15,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 const SEMIHOSTING: u16 = 0xbeab;
 /// Debug Halting Control and Status Register: says whether there is a debugger.
 const DEBUG_STATUS: u32 = 0xe000_edf0;
+
+/// Gaps in the flash can be on purpose, such as before a file system.
+const FAR: u64 = 32 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -62,7 +66,70 @@ pub fn check(elf: &Elf, pointers: &Pointers, skipped: &[String]) -> Result<Start
     }
     let mut found = Startup::default();
     semihosting(elf, &all_functions(elf), pointers, skipped, &mut found)?;
+    stored(elf, &mut found);
     Ok(found)
+}
+
+/// Contents that are stored far away from the code. A `.bin` file is one piece,
+/// so it is filled up to there.
+fn stored(elf: &Elf, found: &mut Startup) {
+    let mut parts = elf.memory_parts();
+    parts.retain(|p| p.flash);
+    parts.sort_by_key(|p| p.stored_at);
+    let end = |p: &Part| u64::from(p.stored_at) + p.size;
+    let mut groups: Vec<Vec<Part>> = Vec::new();
+    for part in parts {
+        let last = groups.last().map(|g| g.iter().map(end).max().unwrap_or(0));
+        match (last, groups.last_mut()) {
+            (Some(last), Some(group)) if u64::from(part.stored_at) < last + FAR => group.push(part),
+            _ => groups.push(vec![part]),
+        }
+    }
+    let inside = |p: &Part| {
+        let offset = elf.entry.checked_sub(p.address);
+        offset.is_some_and(|o| u64::from(o) < p.size)
+    };
+    let Some(home) = groups.iter().position(|g| g.iter().any(inside)) else {
+        return;
+    };
+    let is_ram = |address: u32| (0x2000_0000..0x4000_0000).contains(&address);
+    // Firmware that is loaded into RAM as a whole
+    if is_ram(elf.entry) || groups.len() < 2 {
+        return;
+    }
+    let first = u64::from(groups[0][0].stored_at);
+    let last = groups.iter().flatten().map(end).max().unwrap_or(0);
+    let file = show(last - first);
+    for (n, group) in groups.iter().enumerate() {
+        if n == home {
+            continue;
+        }
+        let (ram, other): (Vec<&Part>, Vec<&Part>) =
+            group.iter().partition(|p| is_ram(p.stored_at));
+        for part in ram {
+            found.rows.push(Row {
+                function: part.name.clone(),
+                issues: vec![Issue {
+                    status: Status::NotInFlash,
+                    message: format!(
+                        "Its {} B are to be stored at 0x{:08X}, which is RAM, so they are gone after \
+                         power-off, and a .bin file has {file}. Add AT> FLASH in the linker script, \
+                         or (NOLOAD) if it needs no start values.",
+                        part.size, part.stored_at
+                    ),
+                }],
+            });
+        }
+        if !other.is_empty() {
+            let names: Vec<&str> = other.iter().take(4).map(|p| p.name.as_str()).collect();
+            found.notes.push(format!(
+                "{} is stored at 0x{:08X}, far from the code. A .bin file has {file}; use the .hex or \
+                 .elf file if that is too much.",
+                names.join(", "),
+                other[0].stored_at
+            ));
+        }
+    }
 }
 
 fn semihosting(
