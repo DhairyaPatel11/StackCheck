@@ -505,6 +505,13 @@ pub fn never_returns(elf: &Elf, function: &Function, stops: &dyn Fn(u32) -> bool
     !falls_out && !code.iter().any(leaves)
 }
 
+/// Whether the function has an `svc` instruction.
+pub fn calls_supervisor(elf: &Elf, function: &Function) -> bool {
+    let code = sweep(elf, function);
+    let mut all = code.values();
+    all.any(|one| one.length == 2 && one.first & 0xff00 == 0xdf00)
+}
+
 /// By how many bits the function shifts values to the left.
 pub fn left_shifts(elf: &Elf, function: &Function) -> BTreeSet<u32> {
     let code = sweep(elf, function);

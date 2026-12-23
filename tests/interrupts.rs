@@ -223,18 +223,27 @@ fn mistakes_in_real_code_are_found() {
     let (code, text) = run(&["interrupts", EXAMPLE]);
     assert_eq!(code, 1);
     let results: Vec<&str> = text.lines().filter(|l| l.starts_with('[')).collect();
-    assert_eq!(results.len(), 18, "{text}");
+    assert_eq!(results.len(), 20, "{text}");
     for line in results {
         let (status, name) = line.split_once(' ').unwrap();
         let expected = match name.split('_').next().unwrap() {
             "task" => "[NOT_FROM_ISR]",
             "risky" => "[RISKY_IN_ISR]",
+            "unused" => "[MISSING_HANDLER]",
             "urgent" => "[PRIORITY_TOO_HIGH]",
             "unknown" => "[UNKNOWN_PRIORITY]",
             _ => "[OK]",
         };
         assert_eq!(status, expected, "{line}");
     }
+    assert!(
+        text.contains("IRQ 20 is used (configure") || text.contains("IRQ 20 is used (main"),
+        "{text}"
+    );
+    assert!(
+        text.contains("extern \"C\" is missing: TIM3_IRQHandler."),
+        "{text}"
+    );
     let path = "task_hidden -> other_helper -> helper -> xQueueGenericSend";
     assert!(text.contains(path), "{text}");
     assert!(
@@ -265,6 +274,8 @@ fn what_was_checked_by_hand_can_be_given() {
         "--skip=risky_malloc",
         "--skip=risky_printf",
         "--skip=risky_delay",
+        "--skip=unused_interrupt",
+        "--skip=TIM3_IRQHandler",
     ];
     let (code, text) = run(&given);
     assert_eq!(code, 0, "{text}");
@@ -350,4 +361,93 @@ fn the_example_shows_the_way_to_risky_calls() {
     }
     // Code that ends the firmware does not count.
     assert!(text.contains("[OK] ok_assert"), "{text}");
+}
+
+/// `start` at 96 calls or writes; `end` at 160 is where calls go.
+fn starting(code: &[u16], name: &'static str) -> Interrupts {
+    let mut all = code.to_vec();
+    all.resize(32, 0xbf00);
+    all.extend([0x4770, 0xbf00]);
+    let symbols = vec![func("start", 96, 64), func(name, 160, 4)];
+    checked(&firmware([88, 88, 160, 88], &all, symbols))
+}
+
+#[test]
+fn an_interrupt_without_a_handler_is_found() {
+    let missing = |found: &Interrupts| -> Vec<String> {
+        let rows = found.rows.iter();
+        let bad = rows.filter(|r| r.status() == Status::MissingHandler);
+        bad.map(|r| r.interrupt.clone()).collect()
+    };
+    let enable = |number: u16| {
+        // push {r4, lr}; movs r0, #number; bl HAL_NVIC_EnableIRQ; pop {r4, pc}
+        let [a, b] = call(100, 160);
+        starting(
+            &[0xb510, 0x2000 | number, a, b, 0xbd10],
+            "HAL_NVIC_EnableIRQ",
+        )
+    };
+    assert_eq!(missing(&enable(1)), ["IRQ 1"]);
+    assert!(missing(&enable(2)).is_empty());
+    // Behind the end of the table
+    assert_eq!(missing(&enable(90)), ["IRQ 90"]);
+
+    // ldr r3, =register; movs r2, #value; str r2, [r3]; bx lr; the register
+    let write = |register: u32, value: u16| {
+        let (low, high) = (register as u16, (register >> 16) as u16);
+        let code = [0x4b01, 0x2200 | value, 0x601a, 0x4770, low, high];
+        missing(&starting(&code, "other"))
+    };
+    assert_eq!(write(0xe000_e100, 0b1011), ["IRQ 0", "IRQ 1", "IRQ 3"]);
+    assert!(write(0xe000_e100, 0b0100).is_empty());
+    // Switched off, not on
+    assert!(write(0xe000_e180, 0b1011).is_empty());
+    // SysTick with and without its interrupt
+    assert_eq!(write(0xe000_e010, 7), ["SysTick"]);
+    assert!(write(0xe000_e010, 5).is_empty());
+}
+
+/// It is a mistake even if no code seems to switch the interrupt on.
+#[test]
+fn a_handler_in_c_plus_plus_needs_extern_c() {
+    let issues = |name: &'static str| {
+        let elf = firmware([88; 4], &[0x4770, 0xbf00], vec![func(name, 96, 4)]);
+        checked(&elf).rows.len()
+    };
+    assert_eq!(issues("_Z15TIM2_IRQHandlerv"), 1);
+    assert_eq!(issues("_Z15SysTick_Handlerv"), 1);
+    assert_eq!(issues("_Z12make_handlerv"), 0);
+    assert_eq!(issues("TIM2_IRQHandler"), 0);
+}
+
+#[test]
+fn an_unknown_interrupt_is_mentioned() {
+    // push {r4, lr}; ldr r0, [r1]; bl HAL_NVIC_EnableIRQ; pop {r4, pc}
+    let [a, b] = call(100, 160);
+    let found = starting(&[0xb510, 0x6808, a, b, 0xbd10], "HAL_NVIC_EnableIRQ");
+    let said = |note: &String| note.starts_with("start switches interrupts whose");
+    assert!(found.stack.notes.iter().any(said), "{found:?}");
+}
+
+/// FreeRTOS's own handlers have other names than the vector table expects.
+#[test]
+fn the_kernel_needs_its_handlers() {
+    let kernel = |pend: &'static str| {
+        let code = [
+            0x4770, 0xbf00, 0x4770, 0xbf00, 0xdf00, 0x4770, 0x4770, 0xbf00,
+        ];
+        let symbols = vec![
+            func("vTaskSwitchContext", 96, 4),
+            func("vTaskStartScheduler", 100, 4),
+            func("prvPortStartFirstTask", 104, 4),
+            func(pend, 108, 4),
+        ];
+        firmware([88; 4], &code, symbols)
+    };
+    let found = checked(&kernel("xPortPendSVHandler"));
+    let said: Vec<&str> = found.rows.iter().map(|r| r.interrupt.as_str()).collect();
+    assert_eq!(said, ["SVCall", "PendSV"], "{found:?}");
+    assert!(found.rows[1].issues[0]
+        .message
+        .contains("Name xPortPendSVHandler PendSV_Handler"));
 }

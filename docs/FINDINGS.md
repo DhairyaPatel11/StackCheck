@@ -190,6 +190,23 @@ interrupt mistakes that both have.
 Not covered: a renamed function or task looks like one removed and one new, and a task
 whose stack need grew without running out is only listed, unless you set `--max-growth`.
 
+### Interrupts without a handler
+
+ST's startup files give every interrupt a weak handler that never returns, and a C++
+handler without `extern "C"` does not replace it
+([ST community](https://community.st.com/stm32-mcus-products-25/stm32h753zi-dma-handler-stop-working-when-switched-from-c-to-c-24314)).
+FreeRTOS's port for the Cortex-M4F expects `vPortSVCHandler` in entry 11 of the vector table
+and `xPortPendSVHandler` in entry 14.
+
+StackCheck reads the numbers given to CMSIS's and ST's enable functions, also through a
+project's own functions, and constants written to the enable registers and to SysTick. A
+small C++ project with this mistake was found with a Cortex-M0+, M4 and M33 at `-O0` to
+`-O3`. Not one interrupt of the real firmware tried here is reported.
+
+Not covered: numbers that are only known at run time, which leaves a note; vector tables in
+RAM; and a default handler that returns or does more than wait. A handler that never returns
+and serves fewer than three entries counts as made on purpose.
+
 ## DMA buffers
 
 | Microcontroller | DMA1 and DMA2 cannot reach | Source |

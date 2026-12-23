@@ -81,12 +81,13 @@ fn interrupts_are_right_or_reported() {
             ..Default::default()
         };
         let found = interrupts::check(&elf, None, &given).unwrap();
-        assert_eq!(found.rows.len(), 17, "{processor} {level}: {found:?}");
+        assert_eq!(found.rows.len(), 19, "{processor} {level}: {found:?}");
         let small = processor.contains("m0");
         for row in &found.rows {
             let expected = match row.handler.split('_').next().unwrap() {
                 "task" => Status::NotFromIsr,
                 "risky" => Status::RiskyInIsr,
+                "unused" => Status::MissingHandler,
                 "urgent" if !small => Status::PriorityTooHigh,
                 "unknown" if !small => Status::UnknownPriority,
                 _ => Status::Ok,

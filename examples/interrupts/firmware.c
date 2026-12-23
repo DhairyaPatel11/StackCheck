@@ -54,11 +54,16 @@ NOINLINE void HAL_NVIC_SetPriority(int interrupt, uint32_t level, uint32_t sub)
     uint32_t group = *(volatile uint32_t *)0xE000ED0C >> 8 & 7;
     __NVIC_SetPriority(interrupt, group == 3 ? level : level | sub);
 }
+NOINLINE void HAL_NVIC_EnableIRQ(int interrupt)
+{
+    if (interrupt >= 0)
+        ((volatile uint32_t *)0xE000E100)[interrupt >> 5] = 1u << (interrupt & 31);
+}
 /* A helper, as many projects have. */
 NOINLINE static void configure(uint32_t level, int interrupt)
 {
     HAL_NVIC_SetPriority(interrupt, level, 0);
-    *(volatile uint32_t *)(0xE000E100 + 4 * (interrupt >> 5)) = 1u << (interrupt & 31);
+    HAL_NVIC_EnableIRQ(interrupt);
 }
 
 /* ---- Handlers ---- */
@@ -167,6 +172,10 @@ void ok_formats(void)
     device = text[0];
 }
 
+/* Written in a C++ file without extern "C", so the vector table does not know it. */
+void lost(void) __asm__("_Z15TIM3_IRQHandlerv");
+__attribute__((used)) void lost(void) { device = 20; }
+
 /* ---- Start ---- */
 
 int main(void)
@@ -184,6 +193,8 @@ int main(void)
     __NVIC_SetPriority(9, 5);
     __NVIC_SetPriority(10, 5);
     __NVIC_SetPriority(11, 5);
+    configure(7, 20);
+    *(volatile uint32_t *)0xE000E100 = 1u << 21 | 1u << 2;
     vTaskSwitchContext();
     for (;;)
         device++;

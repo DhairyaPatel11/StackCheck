@@ -177,6 +177,11 @@ finds every interrupt handler and looks for four mistakes that the compiler acce
   malloc uses the heap (UART_IRQHandler -> store -> malloc). If it interrupts another malloc or free, the heap can be destroyed. Use a fixed buffer or a memory pool.
 ```
 
+`MISSING_HANDLER` means that an interrupt is switched on, but only the endless loop for
+unexpected interrupts would run. Often the handler is in a C++ file without `extern "C"`,
+or its name has a typing mistake; the message names such functions. FreeRTOS's own handlers
+are checked as well.
+
 `RISKY_IN_ISR` also covers `printf`, C++ `new` and `delete`, `HAL_Delay` and waiting in
 Zephyr, with or without FreeRTOS. `snprintf` is only a note. If you know that a call is
 safe, for example because your `malloc` switches interrupts off, use `--skip HANDLER`.
@@ -381,6 +386,7 @@ always fails the check, even when the reported path does not go through it.
 | `STACK_TOO_SMALL` | A task, or the main stack, needs more than there is | `tasks`, `interrupts` |
 | `UNRESOLVED_TASK` | A task's entry or stack size could not be read | `tasks` |
 | `NOT_FROM_ISR` | An interrupt handler can reach a FreeRTOS function that only tasks may call | `interrupts` |
+| `MISSING_HANDLER` | An interrupt is used, but has no handler | `interrupts` |
 | `RISKY_IN_ISR` | An interrupt handler can reach the heap, `printf` or a delay | `interrupts` |
 | `PRIORITY_TOO_HIGH` | A handler calls FreeRTOS but is too urgent for it | `interrupts` |
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |

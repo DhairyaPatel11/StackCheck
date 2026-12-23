@@ -20,6 +20,7 @@
 | v0.13 | What takes the space when linking fails | done |
 | v0.14 | DMA buffers in memory that the DMA cannot reach (STM32) | done |
 | v0.15 | Functions that need the most stack, with their calls | done |
+| v0.16 | Interrupts without a handler | done for Cortex-M |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -30,7 +31,6 @@ Each needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 1 | An enabled interrupt has no handler, often because `extern "C"` is missing in C++; FreeRTOS's own handlers are not installed | Vector table, interrupt enable registers |
 | 2 | Semihosting is left in, so the firmware stops without a debugger | `bkpt 0xab` that can be reached |
 | 3 | FreeRTOS's heap is too small for what is created | Size of `ucHeap`, arguments of the create functions |
 | 4 | A crash is hard to explain | Register values from a fault, looked up in the firmware |

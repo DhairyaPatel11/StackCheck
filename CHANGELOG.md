@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck interrupts` and `check` report interrupts that are switched on without a
+  handler (`MISSING_HANDLER`), also if `extern "C"` is missing in C++.
 - `stackcheck deepest` lists the functions that need the most stack with everything they call.
   puncover-rs shows the same in the new column "With calls".
 - Fixed passes for firmware with a problem: see "Mistakes found by trying to fool it" in

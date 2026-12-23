@@ -1,8 +1,8 @@
 //! Finds the interrupt handlers of a firmware and checks them.
 //!
-//! Four mistakes are looked for: handlers that call FreeRTOS functions made
-//! for tasks, handlers that use the heap or wait, handlers that call FreeRTOS at a priority the kernel cannot hold
-//! back, and a main stack that is too small when interrupts interrupt each
+//! Five mistakes are looked for: interrupts without a handler, handlers that
+//! call FreeRTOS functions made for tasks, handlers that use the heap or wait,
+//! handlers that call FreeRTOS at a priority the kernel cannot hold back, and a main stack that is too small when interrupts interrupt each
 //! other. Everything is read from the ELF; what cannot be read is reported.
 
 use crate::calls::{CallGraph, Limits};
@@ -175,6 +175,20 @@ const SETTERS: [(&str, Unit); 8] = [
     ("z_irq_priority_set", Unit::Zephyr),
     ("_irq_priority_set", Unit::Zephyr),
 ];
+
+/// Functions that switch on the interrupt in their first argument.
+const ENABLERS: [&str; 6] = [
+    "HAL_NVIC_EnableIRQ",
+    "__NVIC_EnableIRQ",
+    "NVIC_EnableIRQ",
+    "nvic_enable_irq",
+    "z_arm_irq_enable",
+    "arch_irq_enable",
+];
+/// One bit per interrupt; writing 1 switches it on.
+const ENABLE: std::ops::Range<u32> = 0xe000_e100..0xe000_e140;
+/// Bit 1 switches on the interrupt of SysTick.
+const TICK_CONTROL: u32 = 0xe000_e010;
 
 /// Set the priorities of the kernel's own interrupts.
 const KERNEL_START: [&str; 2] = ["xPortStartScheduler", "vPortStartFirstTask"];
@@ -384,9 +398,14 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
     let shared: BTreeSet<u32> = shared.collect();
     let pointers = pointers::find(elf, &options.calls)?;
     pointers.connect(&mut firmware.graph, &shared);
+    let mut unlinked = names_that_look_like_one(&firmware).0;
+    unlinked.retain(|name| {
+        let known = NAMES.iter().any(|(_, n)| *name == format!("{n}_Handler"));
+        known || name.ends_with("_IRQHandler") || name == "SVC_Handler"
+    });
     let given = options.priorities.iter().map(|(name, _)| name);
     for name in given.chain(&options.skipped) {
-        if !slots.iter().any(|s| firmware.name(s.handler()) == name) {
+        if !slots.iter().any(|s| firmware.name(s.handler()) == name) && !unlinked.contains(name) {
             return err(format!("{name} is not an interrupt handler"));
         }
     }
@@ -425,6 +444,7 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
         Ok(None)
     };
 
+    let enabled = Enabled::read(&firmware);
     let float = FloatUse::new(elf);
     let mut rows = Vec::new();
     for slot in &slots {
@@ -471,6 +491,37 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
         rows.push(row);
     }
 
+    if !priorities.table_moves {
+        rows.extend(missing(
+            &firmware,
+            table,
+            &slots,
+            &enabled,
+            &priorities,
+            options,
+        ));
+    }
+
+    let known = rows.iter().any(|r| r.status() == Status::MissingHandler);
+    for name in unlinked
+        .iter()
+        .filter(|n| !known && !options.skipped.contains(n))
+    {
+        rows.push(Row {
+            handler: name.clone(),
+            address: 0,
+            interrupt: "not in the vector table".into(),
+            priority: Priority::Unset,
+            needs: Some(0),
+            saved: 0,
+            issues: vec![Issue {
+                status: Status::MissingHandler,
+                message: "Nothing uses it, because it is a C++ function. Write extern \"C\" before it, so that the vector table finds it.".into(),
+            }],
+            notes: Vec::new(),
+        });
+    }
+
     let mut stack = main_stack(&firmware, table, &rows, bits, freertos, &float, options);
     if let Err(reason) = &limit {
         stack.issues.push(Issue {
@@ -486,6 +537,12 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
             options.strict,
             message.into(),
         );
+    }
+    if let Some(function) = enabled.unread.first() {
+        let text = format!(
+            "{function} switches interrupts whose numbers could not be read. If one is switched on and has no handler, that is not reported."
+        );
+        note(&mut stack.issues, &mut stack.notes, options.strict, text);
     }
     stack.issues.sort_by_key(|issue| issue.status);
     Ok(Interrupts {
@@ -850,6 +907,262 @@ impl Priorities {
             _ => Priority::Unknown("it is set to different values".into()),
         }
     }
+}
+
+/// The interrupts that the code switches on.
+#[derive(Debug, Default)]
+struct Enabled {
+    /// With a function that does so.
+    numbers: BTreeMap<u32, String>,
+    /// Functions that switch on interrupts that are not known.
+    unread: BTreeSet<String>,
+}
+
+impl Enabled {
+    fn read(firmware: &Firmware<'_>) -> Self {
+        let mut out = Self::default();
+        let mut callers: HashMap<u32, Vec<(u32, &Site)>> = HashMap::new();
+        let enabler = |address: u32| {
+            let name = firmware.plain(address);
+            ENABLERS.contains(&in_c_plus_plus(name).unwrap_or(name))
+        };
+        for (address, facts) in &firmware.facts {
+            if enabler(*address) {
+                continue;
+            }
+            for site in &facts.sites {
+                callers.entry(site.to).or_default().push((*address, site));
+            }
+            let name = firmware.name(*address);
+            for write in facts.writes.iter().filter(|w| w.bytes == 4) {
+                match (write.to, write.value) {
+                    (Some(TICK_CONTROL), Known::Const(value)) if value & 2 != 0 => {
+                        out.numbers.entry(15).or_insert_with(|| name.to_owned());
+                    }
+                    (Some(to), Known::Const(bits)) if ENABLE.contains(&to) => {
+                        let first = FIRST_IRQ + (to - ENABLE.start) * 8;
+                        for bit in (0..32).filter(|bit| bits >> bit & 1 == 1) {
+                            let number = first + bit;
+                            out.numbers.entry(number).or_insert_with(|| name.to_owned());
+                        }
+                    }
+                    (Some(to), _) if ENABLE.contains(&to) => {
+                        out.unread.insert(name.to_owned());
+                    }
+                    // The place in the registers is calculated.
+                    (None, _) if facts.numbers.contains(&ENABLE.start) => {
+                        out.unread.insert(name.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let all = firmware.by_address.keys().copied();
+        let mut queue: Vec<(u32, Known)> = all
+            .filter(|a| enabler(*a))
+            .map(|a| (a, Known::Argument(0)))
+            .collect();
+        let mut seen: HashSet<(u32, Known)> = queue.iter().copied().collect();
+        while let Some((to, interrupt)) = queue.pop() {
+            for (caller, site) in callers.get(&to).into_iter().flatten() {
+                let value = fill(interrupt, site);
+                match value {
+                    // Exceptions have negative numbers, and are always on.
+                    Known::Const(irq) if irq < LAST - FIRST_IRQ => {
+                        let name = || firmware.name(*caller).to_owned();
+                        out.numbers.entry(irq + FIRST_IRQ).or_insert_with(name);
+                    }
+                    Known::Const(_) => {}
+                    Known::Argument(_) if callers.contains_key(caller) => {
+                        if seen.insert((*caller, value)) {
+                            queue.push((*caller, value));
+                        }
+                    }
+                    _ => {
+                        out.unread.insert(firmware.name(*caller).to_owned());
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Interrupts that are used, but lead to the handler for unexpected ones. It
+/// never returns, so the firmware stops at the first of them.
+fn missing(
+    firmware: &Firmware<'_>,
+    table: u32,
+    slots: &[Slot],
+    enabled: &Enabled,
+    priorities: &Priorities,
+    options: &Options,
+) -> Vec<Row> {
+    let mut wanted: BTreeMap<u32, String> = enabled
+        .numbers
+        .iter()
+        .map(|(number, by)| (*number, format!("{by} switches it on")))
+        .collect();
+    if firmware.has("vTaskStartScheduler") && firmware.has("vTaskSwitchContext") {
+        let how = "FreeRTOS needs it to switch between tasks";
+        wanted.insert(14, how.into());
+        if starts_with_svc(firmware) {
+            wanted.insert(11, "FreeRTOS needs it to start the first task".into());
+        }
+    }
+    let word = |number: u32| firmware.elf.word(table.checked_add(number * 4)?);
+    let shared = |entry: u32| {
+        let same = |n: &u32| word(*n).is_some_and(|w| w & !1 == entry);
+        (2..LAST).filter(same).take(3).count() == 3
+    };
+    let mut rows = Vec::new();
+    for (number, why) in wanted {
+        let slot = slots.iter().find(|s| s.number == number);
+        let handler = match slot {
+            Some(slot) => {
+                let handler = slot.handler();
+                // One that belongs to this interrupt may stop on purpose.
+                let default = shared(handler) || firmware.plain(handler) == "Default_Handler";
+                if !default || !firmware.only_stops(handler, 3) {
+                    continue;
+                }
+                Some(handler)
+            }
+            None => {
+                let entry = word(number).map(|w| w & !1);
+                let entry = entry.filter(|a| firmware.by_address.contains_key(a));
+                if entry.is_some_and(|a| firmware.plain(a) == "_isr_wrapper") {
+                    // Zephyr's second table, which it may fill while running
+                    let second = ["_sw_isr_table", "z_sw_isr_table"];
+                    let second = second.iter().find_map(|n| firmware.elf.places.get(*n));
+                    if !second.is_some_and(|at| firmware.elf.constant(*at).is_some()) {
+                        continue;
+                    }
+                    let spurious = |a: &&u32| firmware.plain(**a) == "z_irq_spurious";
+                    firmware.by_address.keys().find(spurious).copied()
+                } else {
+                    entry
+                }
+            }
+        };
+        // Startup files give this function a name for every interrupt.
+        let default = |a: u32| {
+            let mut all = firmware.elf.functions.iter().filter(|f| f.address == a);
+            let found = all.find(|f| f.name.to_lowercase().contains("default"));
+            found.map_or(firmware.name(a), |f| &f.name)
+        };
+        let name = handler.map_or("no handler", default).to_owned();
+        let interrupt = Slot {
+            number,
+            entry: 0,
+            then: None,
+        }
+        .name();
+        if handler.is_some_and(|a| options.skipped.iter().any(|s| s == firmware.name(a))) {
+            continue;
+        }
+        let what = match handler {
+            Some(_) => format!("only {name} is there, which is for unexpected interrupts"),
+            None => "the vector table has no function for it".to_owned(),
+        };
+        let kernel = match number {
+            11 => " Name vPortSVCHandler SVC_Handler in FreeRTOSConfig.h.",
+            14 => " Name xPortPendSVHandler PendSV_Handler in FreeRTOSConfig.h.",
+            _ => "",
+        };
+        rows.push(Row {
+            handler: name,
+            address: handler.unwrap_or(0),
+            priority: priorities.of(number),
+            needs: Some(0),
+            saved: 0,
+            issues: vec![Issue {
+                status: Status::MissingHandler,
+                message: format!(
+                    "{interrupt} is used ({why}), but {what}. The firmware stops when it comes.{kernel}{}",
+                    hint(firmware)
+                ),
+            }],
+            interrupt,
+            notes: Vec::new(),
+        });
+    }
+    rows
+}
+
+/// The kernel starts the first task with the instruction `svc`.
+fn starts_with_svc(firmware: &Firmware<'_>) -> bool {
+    let start = [
+        "xPortStartScheduler",
+        "vPortStartFirstTask",
+        "prvPortStartFirstTask",
+        "prvStartFirstTask",
+    ];
+    firmware.by_address.iter().any(|(address, function)| {
+        start.contains(&firmware.plain(*address))
+            && constants::calls_supervisor(firmware.elf, function)
+    })
+}
+
+/// The name of a C++ function that is in no class or namespace.
+fn in_c_plus_plus(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("_ZL").or(name.strip_prefix("_Z"))?;
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    let (length, rest) = rest.split_at(end);
+    let plain = rest.get(..length.parse().ok()?)?;
+    (!plain.is_empty()).then_some(plain)
+}
+
+/// Functions that nobody uses, with names like handlers: a typing mistake, or
+/// C++ without `extern "C"`.
+fn names_that_look_like_one(firmware: &Firmware<'_>) -> (Vec<String>, Vec<String>) {
+    let stored = firmware.elf.stored_code_addresses();
+    let called: HashSet<u32> = firmware
+        .facts
+        .values()
+        .flat_map(|f| f.sites.iter().map(|s| s.to))
+        .collect();
+    let unused = firmware.by_address.iter().filter(|(a, _)| {
+        !stored.contains(a) && !called.contains(a) && **a != firmware.elf.entry & !1
+    });
+    let mut mangled = Vec::new();
+    let mut other = Vec::new();
+    for (_, function) in unused {
+        let name = &function.name;
+        let lower = name.to_lowercase();
+        if !["irqh", "_handler", "_isr"]
+            .iter()
+            .any(|part| lower.contains(part))
+        {
+            continue;
+        }
+        match in_c_plus_plus(name) {
+            Some(plain) => mangled.push(plain.to_owned()),
+            None => other.push(name.clone()),
+        }
+    }
+    (mangled, other)
+}
+
+/// The same as a hint.
+fn hint(firmware: &Firmware<'_>) -> String {
+    let (mut mangled, mut other) = names_that_look_like_one(firmware);
+    let mut text = String::new();
+    if !mangled.is_empty() {
+        mangled.truncate(4);
+        text += &format!(
+            " In C++, these are not used as handlers because extern \"C\" is missing: {}.",
+            mangled.join(", ")
+        );
+    }
+    if !other.is_empty() {
+        other.truncate(4);
+        text += &format!(
+            " Nothing uses these functions; check their names: {}.",
+            other.join(", ")
+        );
+    }
+    text
 }
 
 /// `configMAX_SYSCALL_INTERRUPT_PRIORITY`, from the kernel's own code.
