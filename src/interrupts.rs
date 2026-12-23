@@ -8,6 +8,7 @@
 use crate::calls::{CallGraph, Limits};
 use crate::constants::{self, Facts, Known, Site};
 use crate::elf::{puncover_name, Elf, Function};
+use crate::places::along;
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::tasks::FloatUse;
@@ -514,20 +515,16 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
             priority: Priority::Unset,
             needs: Some(0),
             saved: 0,
-            issues: vec![Issue {
-                status: Status::MissingHandler,
-                message: "Nothing uses it, because it is a C++ function. Write extern \"C\" before it, so that the vector table finds it.".into(),
-            }],
+            issues: vec![Issue::new(Status::MissingHandler, "Nothing uses it, because it is a C++ function. Write extern \"C\" before it, so that the vector table finds it.")],
             notes: Vec::new(),
         });
     }
 
     let mut stack = main_stack(&firmware, table, &rows, bits, freertos, &float, options);
     if let Err(reason) = &limit {
-        stack.issues.push(Issue {
-            status: Status::UnknownPriority,
-            message: reason.clone(),
-        });
+        stack
+            .issues
+            .push(Issue::new(Status::UnknownPriority, reason.clone()));
     }
     if priorities.table_moves {
         let message = "The firmware can switch to a vector table in RAM. Handlers that it installs there are not checked.";
@@ -557,10 +554,7 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
 /// A limit of the analysis: a note, or a failure with `--strict`.
 fn note(issues: &mut Vec<Issue>, notes: &mut Vec<String>, strict: bool, message: String) {
     if strict {
-        issues.push(Issue {
-            status: Status::Unbounded,
-            message,
-        });
+        issues.push(Issue::new(Status::Unbounded, message));
     } else {
         notes.push(message);
     }
@@ -1016,6 +1010,10 @@ fn missing(
     priorities: &Priorities,
     options: &Options,
 ) -> Vec<Row> {
+    let by_name = |name: &String| {
+        let mut all = firmware.by_address.values();
+        all.find(|f| f.name == *name).map(|f| f.address)
+    };
     let mut wanted: BTreeMap<u32, String> = enabled
         .numbers
         .iter()
@@ -1094,13 +1092,10 @@ fn missing(
             priority: priorities.of(number),
             needs: Some(0),
             saved: 0,
-            issues: vec![Issue {
-                status: Status::MissingHandler,
-                message: format!(
+            issues: vec![Issue::new(Status::MissingHandler, format!(
                     "{interrupt} is used ({why}), but {what}. The firmware stops when it comes.{kernel}{}",
                     hint(firmware)
-                ),
-            }],
+                )).after(enabled.numbers.get(&number).and_then(by_name).into_iter().collect())],
             interrupt,
             notes: Vec::new(),
         });
@@ -1229,19 +1224,19 @@ fn judge_stack(issues: &mut Vec<Issue>, notes: &mut Vec<String>, limits: &Limits
     };
     let missing: BTreeSet<String> = limits.unknown.union(&limits.unread).cloned().collect();
     if !missing.is_empty() {
-        issues.push(Issue {
-            status: Status::UnknownFrame,
-            message: format!("Stack use is not known for {}.", list(&missing)),
-        });
+        issues.push(Issue::new(
+            Status::UnknownFrame,
+            format!("Stack use is not known for {}.", list(&missing)),
+        ));
     }
     if !limits.unbounded.is_empty() {
-        issues.push(Issue {
-            status: Status::UnboundedFrame,
-            message: format!(
+        issues.push(Issue::new(
+            Status::UnboundedFrame,
+            format!(
                 "Stack use has no fixed limit in {}.",
                 list(&limits.unbounded)
             ),
-        });
+        ));
     }
     if !limits.indirect.is_empty() {
         let text = format!(
@@ -1390,10 +1385,10 @@ fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
                 Some("_Zdl" | "_Zda") => "delete",
                 _ => firmware.name(to),
             };
-            row.issues.push(Issue {
-                status: Status::RiskyInIsr,
-                message: format!("{what} {problem}{doubt}"),
-            });
+            row.issues.push(
+                Issue::new(Status::RiskyInIsr, format!("{what} {problem}{doubt}"))
+                    .after(along(firmware.elf, &path)),
+            );
         }
     }
     if !choosing.is_empty() {
@@ -1437,13 +1432,16 @@ fn judge_calls(
                 format!("Use {use_this}")
             });
             let doubt = doubt(row, firmware, path);
-            row.issues.push(Issue {
-                status: Status::NotFromIsr,
-                message: format!(
-                    "{last} may only be called from a task ({}). {advice}.{doubt}",
-                    names.join(" -> ")
-                ),
-            });
+            row.issues.push(
+                Issue::new(
+                    Status::NotFromIsr,
+                    format!(
+                        "{last} may only be called from a task ({}). {advice}.{doubt}",
+                        names.join(" -> ")
+                    ),
+                )
+                .after(along(firmware.elf, path)),
+            );
         }
         if !reached.choosing.is_empty() {
             let names: Vec<&str> = reached.choosing.iter().map(String::as_str).collect();
@@ -1465,33 +1463,25 @@ fn judge_calls(
         (Priority::Unknown(reason), _) => {
             row.notes
                 .retain(|n| !n.starts_with("The priority is not known"));
-            row.issues.push(Issue {
-            status: Status::UnknownPriority,
-            message: format!(
+            row.issues.push(Issue::new(Status::UnknownPriority, format!(
                 "It calls {function}, but its priority is not known: {reason}. After checking it by hand, add --priority {}=LEVEL.",
                 row.handler
-            ),
-        })
+            )))
         }
         (_, Some(value)) if value < *limit => {
             let now = match row.priority {
                 Priority::Unset => "No code sets its priority, so it is 0".to_owned(),
                 _ => format!("Its priority is {}", show(value)),
             };
-            row.issues.push(Issue {
-                status: Status::PriorityTooHigh,
-                message: format!(
+            row.issues.push(Issue::new(Status::PriorityTooHigh, format!(
                     "{now}, but it calls {function}, which needs {} or a larger number. FreeRTOS cannot hold it back, so it can destroy the kernel's data.",
                     show(*limit)
-                ),
-            });
+                )));
         }
-        (Priority::Fixed, _) => row.issues.push(Issue {
-            status: Status::PriorityTooHigh,
-            message: format!(
-                "It calls {function}, but FreeRTOS can never hold this interrupt back."
-            ),
-        }),
+        (Priority::Fixed, _) => row.issues.push(Issue::new(
+            Status::PriorityTooHigh,
+            format!("It calls {function}, but FreeRTOS can never hold this interrupt back."),
+        )),
         _ => {}
     }
 }
@@ -1622,24 +1612,24 @@ fn main_stack(
         .map(|r| r.handler.as_str())
         .collect();
     if !missing.is_empty() {
-        stack.issues.push(Issue {
-            status: Status::UnknownFrame,
-            message: format!(
+        stack.issues.push(Issue::new(
+            Status::UnknownFrame,
+            format!(
                 "It needs more than this, because the stack use of {} is not fully known.",
                 missing.join(", ")
             ),
-        });
+        ));
     }
     match stack.size {
-        Some(size) if size < stack.needs => stack.issues.push(Issue {
-            status: Status::StackTooSmall,
-            message: format!("The main stack is {} B too small.", stack.needs - size),
-        }),
+        Some(size) if size < stack.needs => stack.issues.push(Issue::new(
+            Status::StackTooSmall,
+            format!("The main stack is {} B too small.", stack.needs - size),
+        )),
         Some(_) => {}
-        None => stack.issues.push(Issue {
-            status: Status::UnknownStack,
-            message: "The size of the main stack is not known. Give it with --stack.".into(),
-        }),
+        None => stack.issues.push(Issue::new(
+            Status::UnknownStack,
+            "The size of the main stack is not known. Give it with --stack.",
+        )),
     }
     let uncertain = rows
         .iter()

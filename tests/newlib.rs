@@ -61,6 +61,7 @@ fn rows(lock: [u16; 2], helper: &'static str, heap: &'static str, names: [&str; 
         file: None,
         stack: 4096,
         created_by: "main".into(),
+        created_at: None,
         rtos: Rtos::FreeRtos,
     };
     let tasks = Tasks {

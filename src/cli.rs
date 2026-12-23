@@ -1,6 +1,7 @@
 //! Command-line interface. Arguments in, text and exit code out.
 
 use crate::elf::Elf;
+use crate::places::Places;
 use crate::puncover::{self, advice, collector::Collector};
 use crate::render::{self, Format};
 use crate::report::Report;
@@ -171,6 +172,8 @@ USAGE
 
 OUTPUT (all checks above except inspect, advise, mcp, explain and stamp)
   --format text|json|markdown|github    (--json is short for --format json)
+  check also has --format sarif, for code scanning, and --format gcc, for the
+  list of problems in an editor. Files and lines need firmware built with -g.
 
 EXIT CODES
   0  checks passed    1  validation failed    2  invalid or unsupported input
@@ -445,7 +448,15 @@ fn run_check(rest: &[String]) -> Result<Outcome> {
         ],
         &["--json", "--strict", "--details"],
     )?;
-    let format = args.format()?;
+    let other: Option<fn(&folder::Checks) -> String> = match args.option("--format") {
+        Some("sarif") => Some(render::sarif),
+        Some("gcc") => Some(render::gcc),
+        _ => None,
+    };
+    if other.is_some() && args.option("--json").is_some() {
+        return err("--json conflicts with --format");
+    }
+    let format = other.map_or_else(|| args.format(), |_| Ok(Format::Text))?;
     let options = folder::Options {
         interrupts: args.interrupts()?,
         mcu: args.option("--mcu").map(mcu::find).transpose()?,
@@ -455,7 +466,10 @@ fn run_check(rest: &[String]) -> Result<Outcome> {
     let checks = folder::check(path, &options)?;
     let details = args.option("--details").is_some();
     Ok(Outcome {
-        stdout: render::checks(&checks, details, format),
+        stdout: match other {
+            Some(write) => write(&checks),
+            None => render::checks(&checks, details, format),
+        },
         code: checks.exit_code(),
     })
 }
@@ -482,7 +496,7 @@ fn run_verify(rest: &[String]) -> Result<Outcome> {
         Some(stamp) => digest::check_stamp(stamp, elf_path, report_path)?,
         None => Vec::new(),
     };
-    let findings = verify::verify(
+    let mut findings = verify::verify(
         &elf,
         &report,
         &targets,
@@ -490,6 +504,7 @@ fn run_verify(rest: &[String]) -> Result<Outcome> {
         args.option("--strict").is_some(),
     )?;
     let passed = notes.is_empty() && findings.iter().all(|f| f.status() == Status::Ok);
+    Places::new(&elf, elf_path).findings(&mut findings);
     Ok(Outcome {
         stdout: render::findings(&findings, &notes, format),
         code: u8::from(!passed),
@@ -530,8 +545,9 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     let strict = args.option("--strict").is_some();
     let pointers = pointers::find(&elf, &args.calls()?)?;
     let (report_, usage) = (report.as_ref(), usage.as_ref());
-    let rows = tasks::check(&elf, &found, report_, usage, &pointers, strict)?;
+    let mut rows = tasks::check(&elf, &found, report_, usage, &pointers, strict)?;
     let passed = notes.is_empty() && rows.iter().all(|r| r.status() == Status::Ok);
+    Places::new(&elf, elf_path).tasks(&mut rows);
     Ok(Outcome {
         stdout: render::tasks(&rows, &notes, report.is_some(), format),
         code: u8::from(!passed && report.is_some()),
@@ -557,7 +573,8 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
     let format = args.format()?;
     let options = args.interrupts()?;
     let elf = Elf::read(&args.positional[0])?;
-    let found = interrupts::check(&elf, args.usage()?.as_ref(), &options)?;
+    let mut found = interrupts::check(&elf, args.usage()?.as_ref(), &options)?;
+    Places::new(&elf, &args.positional[0]).interrupts(&mut found);
     Ok(Outcome {
         stdout: render::interrupts(&found, format),
         code: u8::from(!found.passed()),
@@ -648,11 +665,12 @@ fn run_dma(rest: &[String]) -> Result<Outcome> {
     let elf = Elf::read(&args.positional[0])?;
     let skipped = args.options.iter().filter(|(name, _)| name == "--skip");
     let skipped: Vec<String> = skipped.map(|(_, value)| value.clone()).collect();
-    let found = dma::check(&elf, args.option("--mcu"), &skipped)?;
+    let mut found = dma::check(&elf, args.option("--mcu"), &skipped)?;
     let code = match (found.is_open(), found.passed()) {
         (true, _) => 2,
         (_, passed) => u8::from(!passed),
     };
+    Places::new(&elf, &args.positional[0]).dma(&mut found);
     Ok(Outcome {
         stdout: render::dma(&found, format),
         code,
@@ -687,6 +705,7 @@ fn run_startup(rest: &[String]) -> Result<Outcome> {
     if let Some(mcu) = args.option("--mcu").map(mcu::find).transpose()? {
         found.rows.extend(startup::outside(&elf, &mcu));
     }
+    Places::new(&elf, &args.positional[0]).startup(&mut found);
     Ok(Outcome {
         stdout: render::startup(&found, format),
         code: u8::from(!found.passed()),

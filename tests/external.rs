@@ -1003,3 +1003,78 @@ fn mistakes_of_the_startup_code_are_found() {
         }
     });
 }
+
+/// Results lead to the right line, also if GCC merged the functions.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn results_name_the_line() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("places");
+    std::fs::create_dir_all(folder.join("build")).unwrap();
+    let source = "void *volatile last;\n\
+        __attribute__((noinline)) void *malloc(unsigned n) { return (void *)(n + (unsigned)last); }\n\
+        static void remember(int n)\n\
+        {\n\
+        \x20   last = malloc(n); /* here */\n\
+        }\n\
+        void TIM2_IRQHandler(void)\n\
+        {\n\
+        \x20   last = 0;\n\
+        \x20   remember(4);\n\
+        }\n\
+        void Reset_Handler(void) { for (;;); }\n\
+        __attribute__((section(\".vectors\"), used)) void *const vectors[17] = {\n\
+        (void *)0x20001000, Reset_Handler, Reset_Handler, Reset_Handler, [16] = TIM2_IRQHandler};\n";
+    std::fs::write(folder.join("a.c"), source).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/interrupts/link.ld");
+    for level in ["-O0", "-Og", "-Os", "-O2"] {
+        let mut command = Command::new(format!("{prefix}gcc"));
+        command.current_dir(folder.join("build"));
+        command.args([
+            "-g",
+            "-mthumb",
+            "-mcpu=cortex-m4",
+            "-ffreestanding",
+            "-nostdlib",
+            level,
+        ]);
+        let output = command
+            .arg("-T")
+            .arg(&script)
+            .args(["../a.c", "-o", "a.elf"])
+            .output();
+        let output = output.unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // From the folder of the project, as a person would run it
+        let program = env!("CARGO_BIN_EXE_stackcheck");
+        for (format, expected) in [
+            (
+                "gcc",
+                "a.c:5:1: error: TIM2_IRQHandler: malloc uses the heap",
+            ),
+            (
+                "github",
+                "::error file=a.c,line=5,title=StackCheck RISKY_IN_ISR::",
+            ),
+            (
+                "sarif",
+                r#""artifactLocation": {"uri": "a.c"}, "region": {"startLine": 5}"#,
+            ),
+        ] {
+            let mut command = Command::new(program);
+            command
+                .current_dir(&folder)
+                .args(["check", "build", "--format", format]);
+            let text = String::from_utf8(command.output().unwrap().stdout).unwrap();
+            let plain = |text: &str| text.split_whitespace().collect::<String>();
+            assert!(
+                plain(&text).contains(&plain(expected)),
+                "{level} {format}: {text}"
+            );
+        }
+    }
+}

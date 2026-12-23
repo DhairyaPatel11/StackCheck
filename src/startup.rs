@@ -9,6 +9,7 @@ use crate::constants;
 use crate::elf::{puncover_name, Elf, Function};
 use crate::interrupts::FAILURE;
 use crate::mcu::{show, Part};
+use crate::places::along;
 use crate::pointers::Pointers;
 use crate::su::StackUsage;
 use crate::verify::{Issue, Status};
@@ -114,15 +115,12 @@ fn stored(elf: &Elf, found: &mut Startup) {
         for part in ram {
             found.rows.push(Row {
                 function: part.name.clone(),
-                issues: vec![Issue {
-                    status: Status::NotInFlash,
-                    message: format!(
+                issues: vec![Issue::new(Status::NotInFlash, format!(
                         "Its {} B are to be stored at 0x{:08X}, which is RAM, so they are gone after \
                          power-off, and a .bin file has {file}. Add AT> FLASH in the linker script, \
                          or (NOLOAD) if it needs no start values.",
                         part.size, part.stored_at
-                    ),
-                }],
+                    ))],
             });
         }
         if !other.is_empty() {
@@ -248,13 +246,10 @@ fn semihosting(
     }
     found.rows.push(Row {
         function: name(*one).to_owned(),
-        issues: vec![Issue {
-            status: Status::Semihosting,
-            message: format!(
+        issues: vec![Issue::new(Status::Semihosting, format!(
                 "It uses semihosting ({}), which needs a debugger. Without one, the firmware stops here.{more} Link with --specs=nosys.specs instead of rdimon.specs, and leave out initialise_monitor_handles.{hint}",
                 path.join(" -> ")
-            ),
-        }],
+            )).after(along(elf, &before_that(&before, *one)))],
     });
     Ok(())
 }

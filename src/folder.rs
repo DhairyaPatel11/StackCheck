@@ -4,6 +4,7 @@
 use crate::elf::Elf;
 use crate::interrupts::{self, Interrupts};
 use crate::mcu::{self, Mcu, Need, Verdict};
+use crate::places::Places;
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::verify::Issue;
@@ -423,6 +424,19 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
     };
     if let Err(Error(reason)) = run(&elf, paths, found, options, &mut checked) {
         checked.failed.push(reason);
+    }
+    let places = Places::new(&elf, &checked.path);
+    if let Some(rows) = &mut checked.tasks {
+        places.tasks(rows);
+    }
+    if let Some(found) = &mut checked.interrupts {
+        places.interrupts(found);
+    }
+    if let Some(found) = &mut checked.startup {
+        places.startup(found);
+    }
+    if let Some(found) = &mut checked.dma {
+        places.dma(found);
     }
     checked
 }

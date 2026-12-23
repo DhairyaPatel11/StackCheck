@@ -27,6 +27,7 @@
 | v0.20 | Explain a crash from its registers, with file and line | done; not tried with a crash on a chip |
 | v0.21 | Two tasks that use an unlocked `malloc`; contents stored outside the flash | done |
 | v0.22 | Startup code: vector table, stack start, FPU, constructors | done |
+| v0.23 | File and line of each result; SARIF; output like GCC | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -39,20 +40,19 @@ needs only ARM GCC to test.
 |---|---|---|
 | 1 | Unclear why a library function is linked | "Archive member included" in the map file; only the first reason is there |
 | 2 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
-| 3 | Results name a function, but not the line | `src/lines.rs` finds the line; still to be added to every result, SARIF and editors |
-| 4 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
-| 5 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
-| 6 | A FreeRTOS task returns | End of the task function |
-| 7 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
-| 8 | `malloc` grows into the main stack | `_sbrk` without a limit |
-| 9 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
-| 10 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
-| 11 | The web pages cannot be shared | A folder of HTML files |
+| 3 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
+| 4 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
+| 5 | A FreeRTOS task returns | End of the task function |
+| 6 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
+| 7 | `malloc` grows into the main stack | `_sbrk` without a limit |
+| 8 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
+| 9 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
+| 10 | The web pages cannot be shared | A folder of HTML files |
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.
 
-For the agent: findings that point to the line that must change, and a set of firmware
+For the agent: a set of firmware
 projects with a known answer to measure how well an agent does.
 
 Needs a board, a simulator or a download, so it is not on the list: comparing calculated with

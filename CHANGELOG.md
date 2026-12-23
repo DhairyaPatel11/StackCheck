@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Results name the file and line to look at, if the firmware was built with `-g`. `check` has
+  two new formats: `sarif` for code scanning and `gcc` for editors.
 - `startup` also checks the vector table, the start of the main stack, the FPU and C++
   constructors: `BAD_VECTOR_TABLE`, `BAD_STACK_START`, `FPU_OFF`, `CONSTRUCTORS_NOT_RUN`.
 - `HEAP_NOT_LOCKED`: several tasks use `malloc` of the C library, whose lock is empty.

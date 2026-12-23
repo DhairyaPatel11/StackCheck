@@ -87,6 +87,26 @@ impl Status {
 pub struct Issue {
     pub status: Status,
     pub message: String,
+    /// Addresses of the calls that lead to the problem.
+    pub calls: Vec<u32>,
+    /// Filled in at the end, by [`crate::places::Places`].
+    pub place: Option<crate::places::Place>,
+}
+
+impl Issue {
+    pub fn new(status: Status, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            calls: Vec::new(),
+            place: None,
+        }
+    }
+
+    pub fn after(mut self, calls: Vec<u32>) -> Self {
+        self.calls = calls;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,7 +257,7 @@ fn check(
     let budget = target.budget.or(entry.and_then(|e| e.limit));
     let mut issues = Vec::new();
     let mut notes = Vec::new();
-    let mut add = |status, message: String| issues.push(Issue { status, message });
+    let mut add = |status, message: String| issues.push(Issue::new(status, message));
     // Whether the reported number can belong to the requested function.
     let mut relevant = true;
 

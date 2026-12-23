@@ -285,6 +285,9 @@ impl Pages<'_> {
             self.link(what),
             text(&issue.message)
         );
+        if let Some(place) = &issue.place {
+            let _ = write!(out, "<p>At <code>{}</code></p>", text(&place.to_string()));
+        }
         let entry = explain::find(issue.status.code()).ok().filter(|_| details);
         if let Some(entry) = entry {
             let _ = write!(

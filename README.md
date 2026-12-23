@@ -544,6 +544,26 @@ always fails the check, even when the reported path does not go through it.
 Exit codes: **0** passed, **1** validation failed, **2** invalid input.
 Use `--json` in scripts, `--format markdown` for summaries.
 
+## Go straight to the line
+
+If the firmware was built with `-g`, each result names the file and line to look at, if they
+are known: the call that is the problem, or the place where a task with a small stack is created.
+
+```text
+[NOT_FROM_ISR] TIM2_IRQHandler
+  vTaskDelay may only be called from a task (TIM2_IRQHandler -> vTaskDelay). ...
+  At src/app.c:50
+```
+
+```bash
+stackcheck check build --format gcc      # src/app.c:50:1: error: ... as from GCC
+stackcheck check build --format sarif    # for GitHub code scanning and SARIF viewers
+```
+
+In VS Code, a task with `"problemMatcher": "$gcc"` puts the first form into the list of
+problems. Run it from the top folder of the project, so that the files are found.
+[Details](docs/FINDINGS.md#files-and-lines).
+
 ## GitHub Actions
 
 To run every check on a build folder:
@@ -577,7 +597,8 @@ limits. To verify a Puncover report:
 `calls` lists targets of function pointers for both, one `caller->callee` per line.
 `mcu: STM32F407VG` also checks that the firmware fits.
 
-Failures appear as annotations and in the job summary.
+Failures appear as annotations, next to the code if the firmware has lines, and in the job
+summary.
 
 If the ELF and report travel between jobs, run
 `stackcheck stamp firmware.elf report.json --output report.stamp` right after

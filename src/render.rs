@@ -1,5 +1,9 @@
 //! Turns results into text, JSON, Markdown or GitHub annotations.
 
+mod formats;
+
+pub use formats::{gcc, sarif};
+
 use crate::builds::{self, Change, Pair, Problem};
 use crate::calls::Limits;
 use crate::compare::Row;
@@ -13,6 +17,7 @@ use crate::interrupts::{self, Interrupts, Priority};
 use crate::json::{object, Value};
 use crate::map::{Map, Region};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
+use crate::places as source;
 use crate::pointers;
 use crate::savings::{self, Saving};
 use crate::startup::Startup;
@@ -63,6 +68,27 @@ fn cell(text: &str) -> String {
 
 /// Escapes a GitHub workflow command, so a name cannot inject another one.
 fn annotation(title: &str, message: &str) -> String {
+    annotation_at(title, message, None)
+}
+
+/// The place of the problem on a line of its own, if it is known.
+fn place(issue: &Issue, indent: &str) -> String {
+    let place = issue.place.as_ref();
+    place.map_or(String::new(), |at| {
+        format!("{indent}At {}\n", clean(&at.to_string()))
+    })
+}
+
+/// The message for a table, with its place.
+fn with_place(issue: &Issue) -> String {
+    match &issue.place {
+        Some(at) => format!("{} ({at})", issue.message),
+        None => issue.message.clone(),
+    }
+}
+
+/// GitHub shows it next to the code if the file is in the project.
+fn annotation_at(title: &str, message: &str, place: Option<&source::Place>) -> String {
     let escape = |text: &str| {
         let shown = text.chars().map(|c| match c {
             '\r' | '\n' => c,
@@ -75,8 +101,13 @@ fn annotation(title: &str, message: &str) -> String {
             .replace('\r', "%0D")
             .replace('\n', "%0A")
     };
-    let title = escape(title).replace(':', "%3A").replace(',', "%2C");
-    format!("::error title={title}::{}\n", escape(message))
+    let value = |text: &str| escape(text).replace(':', "%3A").replace(',', "%2C");
+    let title = value(title);
+    let at = match place {
+        Some(at) if at.found => format!("file={},line={},", value(&at.file), at.line),
+        _ => String::new(),
+    };
+    format!("::error {at}title={title}::{}\n", escape(message))
 }
 
 /// Control characters in a symbol name could rewrite the terminal, and
@@ -118,8 +149,8 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
                 verdict(passed)
             );
             for f in findings {
-                let messages = f.issues.iter().map(|i| &i.message);
-                let details: Vec<&str> = messages.chain(&f.notes).map(String::as_str).collect();
+                let messages = f.issues.iter().map(with_place);
+                let details: Vec<String> = messages.chain(f.notes.iter().cloned()).collect();
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {} | {} |",
@@ -161,6 +192,7 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
                 format!("{}: ", issue.status.code())
             };
             let _ = writeln!(out, "  {label}{}", clean(&issue.message));
+            out.push_str(&place(issue, "  "));
         }
         for note in &f.notes {
             let _ = writeln!(out, "  Note: {}", clean(note));
@@ -178,7 +210,11 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
         for f in findings {
             for issue in &f.issues {
                 let title = format!("StackCheck {}", issue.status.code());
-                out += &annotation(&title, &format!("{}: {}", f.target, issue.message));
+                out += &annotation_at(
+                    &title,
+                    &format!("{}: {}", f.target, issue.message),
+                    issue.place.as_ref(),
+                );
             }
         }
     }
@@ -416,8 +452,8 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
             "### StackCheck tasks: {verdict}\n\n| Task | Stack | Needs | Left | Result | Details |\n|---|---:|---:|---:|---|---|"
         );
         for r in rows {
-            let messages = r.issues.iter().map(|i| &i.message);
-            let details: Vec<&str> = messages.chain(&r.notes).map(String::as_str).collect();
+            let messages = r.issues.iter().map(with_place);
+            let details: Vec<String> = messages.chain(r.notes.iter().cloned()).collect();
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} | {} | {} |",
@@ -457,6 +493,7 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
                 format!("{}: ", issue.status.code())
             };
             let _ = writeln!(out, "  {label}{}", clean(&issue.message));
+            out.push_str(&place(issue, "  "));
         }
         for note in &r.notes {
             let _ = writeln!(out, "  Note: {}", clean(note));
@@ -482,7 +519,11 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
         for r in rows.iter().filter(|_| checked) {
             for issue in &r.issues {
                 let title = format!("StackCheck {}", issue.status.code());
-                out += &annotation(&title, &format!("{}: {}", name(r), issue.message));
+                out += &annotation_at(
+                    &title,
+                    &format!("{}: {}", name(r), issue.message),
+                    issue.place.as_ref(),
+                );
             }
         }
     }
@@ -558,8 +599,8 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
             verdict(passed)
         );
         for r in &found.rows {
-            let messages = r.issues.iter().map(|i| &i.message);
-            let details: Vec<&str> = messages.chain(&r.notes).map(String::as_str).collect();
+            let messages = r.issues.iter().map(with_place);
+            let details: Vec<String> = messages.chain(r.notes.iter().cloned()).collect();
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} | {} | {} |",
@@ -571,8 +612,8 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
                 cell(&details.join(" "))
             );
         }
-        let messages = stack.issues.iter().map(|i| &i.message);
-        let details: Vec<&str> = messages.chain(&stack.notes).map(String::as_str).collect();
+        let messages = stack.issues.iter().map(with_place);
+        let details: Vec<String> = messages.chain(stack.notes.iter().cloned()).collect();
         let _ = writeln!(
             out,
             "\n**Main stack:** {} needed, {} available, {}. {}",
@@ -591,6 +632,7 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
                 format!("{}: ", issue.status.code())
             };
             let _ = writeln!(out, "  {label}{}", clean(&issue.message));
+            out.push_str(&place(issue, "  "));
         }
         for note in notes {
             let _ = writeln!(out, "  Note: {}", clean(note));
@@ -634,7 +676,11 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
         for (name, issues) in rows.chain([main]) {
             for issue in issues {
                 let title = format!("StackCheck {}", issue.status.code());
-                out += &annotation(&title, &format!("{name}: {}", issue.message));
+                out += &annotation_at(
+                    &title,
+                    &format!("{name}: {}", issue.message),
+                    issue.place.as_ref(),
+                );
             }
         }
     }
@@ -723,6 +769,7 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
                     clean(&name),
                     clean(&issue.message)
                 );
+                out += &place(issue, "    ");
             }
         }
         out.push('\n');
@@ -749,7 +796,7 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
             for (name, issue) in f.issues() {
                 let title = format!("StackCheck {}", issue.status.code());
                 let text = format!("{}: {name}: {}", f.path, issue.message);
-                out += &annotation(&title, &text);
+                out += &annotation_at(&title, &text, issue.place.as_ref());
             }
             for reason in &f.failed {
                 out += &annotation("StackCheck NOT_CHECKED", &format!("{}: {reason}", f.path));
@@ -882,6 +929,10 @@ pub fn brief(checks: &Checks) -> Value {
                 ("where", clean(name).into()),
                 ("result", issue.status.code().into()),
                 ("message", clean(&issue.message).into()),
+                (
+                    "at",
+                    issue.place.as_ref().map(|p| clean(&p.to_string())).into(),
+                ),
             ])
         });
         let lines = summary(f).into_iter();
@@ -1455,6 +1506,11 @@ fn issue_json(issue: &Issue) -> Value {
     object([
         ("status", issue.status.code().into()),
         ("message", issue.message.clone().into()),
+        ("file", issue.place.as_ref().map(|p| p.file.clone()).into()),
+        (
+            "line",
+            issue.place.as_ref().map(|p| u64::from(p.line)).into(),
+        ),
     ])
 }
 
@@ -1631,8 +1687,8 @@ pub fn dma(found: &Dma, format: Format) -> String {
                 "### StackCheck DMA buffers: {title}\n\n| Function | Buffer | Address | Used by | Result | Details |\n|---|---|---|---|---|---|"
             );
             for r in &found.rows {
-                let messages = r.issues.iter().map(|i| &i.message);
-                let details: Vec<&str> = messages.chain(&r.notes).map(String::as_str).collect();
+                let messages = r.issues.iter().map(with_place);
+                let details: Vec<String> = messages.chain(r.notes.iter().cloned()).collect();
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {} | {} | {} |",
@@ -1657,6 +1713,7 @@ pub fn dma(found: &Dma, format: Format) -> String {
         let _ = writeln!(out, "  {}{place}, for {}", clean(&r.buffer), clean(&r.user));
         for issue in &r.issues {
             let _ = writeln!(out, "  {}", clean(&issue.message));
+            out += &self::place(issue, "  ");
         }
         for note in &r.notes {
             let _ = writeln!(out, "  Note: {}", clean(note));
@@ -1682,7 +1739,11 @@ pub fn dma(found: &Dma, format: Format) -> String {
         for r in &found.rows {
             for issue in &r.issues {
                 let title = format!("StackCheck {}", issue.status.code());
-                out += &annotation(&title, &format!("{}: {}", r.function, issue.message));
+                out += &annotation_at(
+                    &title,
+                    &format!("{}: {}", r.function, issue.message),
+                    issue.place.as_ref(),
+                );
             }
         }
         if found.is_open() {
@@ -1831,7 +1892,7 @@ pub fn startup(found: &Startup, format: Format) -> String {
                     "| {} | {} | {} |",
                     cell(function),
                     issue.status.code(),
-                    cell(&issue.message)
+                    cell(&with_place(issue))
                 );
             }
             for note in &found.notes {
@@ -1844,10 +1905,11 @@ pub fn startup(found: &Startup, format: Format) -> String {
     for (function, issue) in issues() {
         let _ = writeln!(
             out,
-            "[{}] {}\n  {}\n",
+            "[{}] {}\n  {}\n{}",
             issue.status.code(),
             clean(function),
-            clean(&issue.message)
+            clean(&issue.message),
+            place(issue, "  ")
         );
     }
     for note in &found.notes {
@@ -1858,7 +1920,11 @@ pub fn startup(found: &Startup, format: Format) -> String {
         out = without_commands(&out);
         for (function, issue) in issues() {
             let title = format!("StackCheck {}", issue.status.code());
-            out += &annotation(&title, &format!("{function}: {}", issue.message));
+            out += &annotation_at(
+                &title,
+                &format!("{function}: {}", issue.message),
+                issue.place.as_ref(),
+            );
         }
     }
     out

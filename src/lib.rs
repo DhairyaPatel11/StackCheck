@@ -26,6 +26,7 @@ pub mod mcp;
 pub mod mcu;
 mod names;
 pub mod newlib;
+pub mod places;
 pub mod pointers;
 pub mod puncover;
 pub mod render;

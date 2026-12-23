@@ -289,6 +289,26 @@ Limits:
 - A `__malloc_lock` that does anything is trusted.
 - Interrupts are covered by `RISKY_IN_ISR`.
 
+## Files and lines
+
+`src/lines.rs` gives the same lines as `addr2line` (see [Crashes](#crashes)). For a result that
+comes from a call, StackCheck takes the last call on the way whose line is known, because
+libraries usually come without lines. Otherwise it is where the function begins.
+
+Tried with a FreeRTOS program of one file and four mistakes at `-O0`, `-Os` and `-O2`: all 12
+lines were the ones with the mistake, also where GCC had merged two functions.
+
+Limits:
+
+- A call through a register is not used; the line is then that of a call before it.
+- If a library was built with `-g`, the line can be inside it.
+- A file is only looked for below the current folder: as written, and relative to the folders
+  above the ELF. If it is not there, annotations give no line, SARIF names line 1 of the ELF, and the text shows the
+  path as the compiler wrote it.
+- The SARIF output follows the specification 2.1.0 and what
+  [GitHub asks for](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning).
+  It was not checked against the official schema, and not uploaded to GitHub.
+
 ## Startup code
 
 `tests/start.cpp` is compiled with one mistake at a time, for a Cortex-M4 with `-O0`, `-Os` and

@@ -24,7 +24,7 @@ const HARMLESS: [&str; 3] = ["frame_dummy", "register_tm_clones", "__do_global_d
 fn row(function: &str, status: Status, message: String) -> Row {
     Row {
         function: function.to_owned(),
-        issues: vec![Issue { status, message }],
+        issues: vec![Issue::new(status, message)],
     }
 }
 

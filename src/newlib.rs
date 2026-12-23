@@ -5,6 +5,7 @@
 use crate::calls::CallGraph;
 use crate::constants;
 use crate::elf::{puncover_name, Elf, Function};
+use crate::places::along;
 use crate::tasks::{Row, Tasks};
 use crate::verify::{Issue, Status};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -138,16 +139,13 @@ pub fn check(elf: &Elf, tasks: &Tasks, graph: &CallGraph<'_>, rows: &mut [Row]) 
             return;
         };
         let path: Vec<&str> = how.path.iter().map(|a| name(*a)).collect();
-        rows[*first].issues.push(Issue {
-            status: Status::HeapNotLocked,
-            message: format!(
+        rows[*first].issues.push(Issue::new(Status::HeapNotLocked, format!(
                 "{} use the C library's heap ({}), but __malloc_lock does nothing. If one interrupts \
                  the other there, the heap is destroyed. Write __malloc_lock and __malloc_unlock \
                  with vTaskSuspendAll and xTaskResumeAll, or use the heap of the RTOS everywhere.",
                 names(&users),
                 path.join(" -> ")
-            ),
-        });
+            )).after(along(elf, &how.path)));
         return;
     }
     let users = all(&|name| name == FLOATS);

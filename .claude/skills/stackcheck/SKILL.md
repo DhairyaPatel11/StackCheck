@@ -21,6 +21,8 @@ Check the firmware named in: $ARGUMENTS
    `--su-dir` only if there are no `.su` files, and say the check was weaker.
    If `stackcheck` is not found, use `cargo run --release --` in this project.
    For a name shared by several files, use `--target file.c:name`.
+   A result with `At FILE:LINE` (`file` and `line` in JSON) names where to look. Read that
+   place before you suggest a change.
    If there is no report yet, make one with `puncover-rs ELF --build-dir DIR
    --generate-report --non-interactive --report-max-static-stack-usage NAME`.
    For RTOS firmware, also make the report with `--report-tasks` and run

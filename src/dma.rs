@@ -871,7 +871,7 @@ impl<'a> Judge<'a> {
             }
         };
         let Some(family) = self.family else { return };
-        let mut problem = |status, message| row.issues.push(Issue { status, message });
+        let mut problem = |status, message| row.issues.push(Issue::new(status, message));
         if basic {
             match at {
                 Some(at) if BDMA.iter().any(|r| r.contains(&at)) => {}

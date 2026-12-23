@@ -641,13 +641,10 @@ pub fn check(elf: &Elf, skipped: &[String]) -> Result<Option<Heap>> {
         let place = over.map_or(String::new(), |(what, function)| {
             format!(" It is not enough for {what} in {function}.")
         });
-        found.issues.push(Issue {
-            status: Status::HeapTooSmall,
-            message: format!(
+        found.issues.push(Issue::new(Status::HeapTooSmall, format!(
                 "FreeRTOS's heap is at least {} B too small: {usable} B can be used, and {most} B are needed.{place} Raise configTOTAL_HEAP_SIZE.",
                 most - usable
-            ),
-        });
+            )));
     }
 
     let asking = |a: &u32| {

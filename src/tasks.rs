@@ -105,6 +105,8 @@ pub struct Task {
     pub stack: u64,
     pub created_by: String,
     pub rtos: Rtos,
+    /// Address of the call that creates it.
+    pub created_at: Option<u32>,
 }
 
 /// A task that exists, but whose entry or stack size could not be read.
@@ -235,9 +237,9 @@ pub fn find(elf: &Elf, skipped: &[String]) -> Result<Tasks> {
             if let (Register::Const(entry), Some(stack)) = (entry, bytes) {
                 match by_address.get(&(entry & !1)) {
                     Some(function) => {
-                        tasks
-                            .found
-                            .push(task(elf, function, stack, named(*caller), rtos))
+                        let mut task = task(elf, function, stack, named(*caller), rtos);
+                        task.created_at = Some(site.address);
+                        tasks.found.push(task);
                     }
                     None => fail(format!(
                         "no function at 0x{entry:X}, the entry used {place}"
@@ -335,6 +337,7 @@ fn task(elf: &Elf, entry: &Function, stack: u64, created_by: &str, rtos: Rtos) -
         stack,
         created_by: created_by.to_owned(),
         rtos,
+        created_at: None,
     }
 }
 
@@ -397,7 +400,9 @@ fn switch_cost(rtos: Rtos, float: bool, pointer_authentication: bool) -> u64 {
 pub struct Row {
     /// Entry function; empty if it is not known.
     pub entry: String,
+    pub address: Option<u32>,
     pub created_by: String,
+    pub created_at: Option<u32>,
     pub stack: Option<u64>,
     /// Deepest calls, from the report.
     pub calls: Option<u64>,
@@ -461,20 +466,20 @@ pub fn calculate(
                 row.calls = Some(depth.bytes);
                 let needs = row.needs().unwrap_or(u64::MAX);
                 if needs > task.stack {
-                    row.issues.push(Issue {
-                        status: Status::StackTooSmall,
-                        message: format!(
+                    row.issues.push(Issue::new(
+                        Status::StackTooSmall,
+                        format!(
                             "The stack is {} B too small. Deepest calls: {}.",
                             needs - task.stack,
                             depth.path.join(" -> ")
                         ),
-                    });
+                    ));
                 }
             }
-            None => row.issues.push(Issue {
-                status: Status::UnknownFrame,
-                message: "Its code could not be read.".into(),
-            }),
+            None => row.issues.push(Issue::new(
+                Status::UnknownFrame,
+                "Its code could not be read.",
+            )),
         }
         let limits = graph.limits(task.address);
         add_limits(&mut row, &limits, strict, "");
@@ -536,7 +541,9 @@ fn row(elf: &Elf, task: &Task, graph: &CallGraph<'_>, float: &FloatUse) -> Row {
     );
     Row {
         entry: task.label(),
+        address: Some(task.address),
         created_by: task.created_by.clone(),
+        created_at: task.created_at,
         stack: Some(task.stack),
         calls: None,
         switch: Some(switch),
@@ -548,17 +555,16 @@ fn row(elf: &Elf, task: &Task, graph: &CallGraph<'_>, float: &FloatUse) -> Row {
 fn unresolved(tasks: &Tasks) -> impl Iterator<Item = Row> + '_ {
     tasks.unresolved.iter().map(|missing| Row {
         entry: String::new(),
+        address: None,
         created_by: missing.created_by.clone(),
+        created_at: None,
         stack: None,
         calls: None,
         switch: None,
-        issues: vec![Issue {
-            status: Status::UnresolvedTask,
-            message: format!(
+        issues: vec![Issue::new(Status::UnresolvedTask, format!(
                 "Creates a task that cannot be checked: {}. After checking it by hand, leave it out with --skip {}.",
                 missing.reason, missing.created_by
-            ),
-        }],
+            ))],
         notes: Vec::new(),
     })
 }
@@ -584,10 +590,10 @@ fn count_pointers(
         ));
         if let Some(needs) = row.needs().filter(|needs| *needs > task.stack) {
             row.issues.retain(|i| i.status != Status::StackTooSmall);
-            row.issues.push(Issue {
-                status: Status::StackTooSmall,
-                message: format!("The stack is {} B too small.", needs - task.stack),
-            });
+            row.issues.push(Issue::new(
+                Status::StackTooSmall,
+                format!("The stack is {} B too small.", needs - task.stack),
+            ));
         }
     }
     // Functions that only a pointer leads to may have limits of their own.
@@ -645,7 +651,7 @@ fn add_limits(row: &mut Row, limits: &Limits, strict: bool, reached: &str) {
         if status == Status::Unbounded && !strict {
             row.notes.push(message);
         } else {
-            row.issues.push(Issue { status, message });
+            row.issues.push(Issue::new(status, message));
         }
     }
 }
@@ -660,10 +666,10 @@ fn judge(row: &mut Row, task: &Task, report: &Report, finding: Finding) {
     // Two static functions may even share the name of their file.
     let elsewhere = entry.and_then(|e| e.address).filter(|a| *a != task.address);
     if elsewhere.is_some() && row.issues.iter().all(|i| i.status > Status::WrongFunction) {
-        row.issues.push(Issue {
-            status: Status::WrongFunction,
-            message: format!("The reported number belongs to a different {}.", task.entry),
-        });
+        row.issues.push(Issue::new(
+            Status::WrongFunction,
+            format!("The reported number belongs to a different {}.", task.entry),
+        ));
     }
     let needs = row.needs();
     for issue in &mut row.issues {

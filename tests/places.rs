@@ -1,0 +1,135 @@
+//! The file and line of each result, and the outputs for other programs.
+
+use stackcheck::cli;
+use stackcheck::elf::Elf;
+use stackcheck::json::{parse, Value};
+use stackcheck::places::Places;
+use stackcheck::startup::{Row, Startup};
+use stackcheck::verify::{Issue, Status};
+
+fn run(args: &[&str]) -> (String, u8) {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let outcome = cli::run(&args).unwrap();
+    (outcome.stdout, outcome.code)
+}
+
+const TASKS: &str = "examples/build/task-stacks/firmware.elf";
+
+/// The number of the line with this text in the source of the example.
+fn line_of(text: &str) -> usize {
+    let source = std::fs::read_to_string("examples/task-stacks/main.c").unwrap();
+    1 + source.lines().position(|l| l.contains(text)).unwrap()
+}
+
+#[test]
+fn a_small_stack_leads_to_the_call_that_creates_the_task() {
+    let place = format!("main.c:{}", line_of("xTaskCreate(logger_task"));
+    let (text, code) = run(&["check", TASKS]);
+    assert!(
+        code == 1 && text.contains(&format!("    At {place}\n")),
+        "{text}"
+    );
+    let (text, _) = run(&["check", TASKS, "--details"]);
+    assert!(text.contains(&format!("  At {place}\n")), "{text}");
+    let (text, code) = run(&["check", TASKS, "--format", "gcc"]);
+    assert!(
+        code == 1 && text.starts_with(&format!("{place}:1: error: logger_task: ")),
+        "{text}"
+    );
+    // GitHub needs a file of the project, and there is no main.c here.
+    let (text, _) = run(&["check", TASKS, "--format", "github"]);
+    assert!(
+        text.contains("::error title=") && !text.contains("::error file="),
+        "{text}"
+    );
+}
+
+#[test]
+fn every_problem_is_in_every_output() {
+    for example in [
+        "interrupts",
+        "heap",
+        "pointers",
+        "task-stacks",
+        "dma",
+        "crash",
+    ] {
+        let path = format!("examples/build/{example}/firmware.elf");
+        let (github, code) = run(&["check", &path, "--format", "github"]);
+        let expected = github.lines().filter(|l| l.starts_with("::error")).count();
+        assert_eq!(expected == 0, code == 0, "{example}");
+        let (gcc, same) = run(&["check", &path, "--format", "gcc"]);
+        assert_eq!((gcc.lines().count(), same), (expected, code), "{example}");
+
+        let (sarif, same) = run(&["check", &path, "--format", "sarif"]);
+        assert_eq!(same, code);
+        let log = parse(sarif.as_bytes()).unwrap();
+        let runs = log.get("runs").unwrap().as_array().unwrap();
+        let results = runs[0].get("results").unwrap().as_array().unwrap();
+        assert_eq!(results.len(), expected, "{example}");
+        let driver = runs[0].get("tool").unwrap().get("driver").unwrap();
+        let rules = driver.get("rules").unwrap().as_array().unwrap();
+        let ids: Vec<&Value> = rules.iter().filter_map(|r| r.get("id")).collect();
+        for rule in rules {
+            // GitHub needs all three.
+            for part in ["shortDescription", "fullDescription", "help"] {
+                let text = rule
+                    .get(part)
+                    .unwrap()
+                    .get("text")
+                    .unwrap()
+                    .as_str()
+                    .unwrap();
+                assert!(text != "See the message." && text.len() < 1024, "{rule}");
+            }
+        }
+        for result in results {
+            assert!(ids.contains(&result.get("ruleId").unwrap()));
+            // GitHub needs a file and a line.
+            let place = &result.get("locations").unwrap().as_array().unwrap()[0];
+            let file = place
+                .get("physicalLocation")
+                .unwrap()
+                .get("artifactLocation")
+                .unwrap();
+            assert_eq!(file.get("uri").unwrap().as_str(), Some(&*path));
+            let region = place
+                .get("physicalLocation")
+                .unwrap()
+                .get("region")
+                .unwrap();
+            assert_eq!(region.get("startLine").unwrap().as_u64(), Some(1));
+        }
+    }
+    let both = ["check", TASKS, "--json", "--format", "sarif"].map(str::to_owned);
+    assert!(cli::run(&both).is_err());
+}
+
+#[test]
+fn the_last_known_line_on_the_way_counts() {
+    let elf = Elf::read("examples/build/crash/firmware.elf").unwrap();
+    let first = elf
+        .functions
+        .iter()
+        .find(|f| f.name == "Reset_Handler")
+        .unwrap();
+    let place = |function: &str, calls: Vec<u32>| {
+        let mut found = Startup {
+            rows: vec![Row {
+                function: function.into(),
+                issues: vec![Issue::new(Status::Semihosting, "").after(calls)],
+            }],
+            notes: Vec::new(),
+        };
+        Places::new(&elf, "examples/build/crash/firmware.elf").startup(&mut found);
+        found.rows.remove(0).issues.remove(0).place
+    };
+    let start = place("Reset_Handler", Vec::new()).unwrap();
+    assert!(start.line > 0 && !start.found, "{start}");
+    // Code without lines, such as a library, changes nothing.
+    assert_eq!(place("Reset_Handler", vec![0x10]), Some(start.clone()));
+    let later = place("Reset_Handler", vec![first.address + first.size - 2]).unwrap();
+    // Inlined code can be from anywhere in the file.
+    assert_ne!(later.line, start.line);
+    assert_eq!(place("no such function", Vec::new()), None);
+}

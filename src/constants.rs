@@ -546,6 +546,14 @@ pub fn has(elf: &Elf, function: &Function, instruction: u16) -> bool {
     all.any(|one| one.length == 2 && one.first == instruction)
 }
 
+/// The first place where the function calls or jumps to `to`.
+pub fn call_to(elf: &Elf, function: &Function, to: u32) -> Option<u32> {
+    let code = sweep(elf, function);
+    let mut all = code.iter();
+    let found = all.find(|(at, one)| crate::places::is_call(**at, one.first, one.second, to));
+    found.map(|(at, _)| *at)
+}
+
 /// By how many bits the function shifts values to the left.
 pub fn left_shifts(elf: &Elf, function: &Function) -> BTreeSet<u32> {
     let code = sweep(elf, function);
