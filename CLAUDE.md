@@ -19,6 +19,7 @@ docs/ROADMAP.md for what is next.
 `elf.rs`, `json.rs`, `report.rs`, `su.rs` read files. `calls.rs` decodes Thumb calls.
 `constants.rs` follows constants through machine code, `tasks.rs` uses it to find RTOS tasks, `interrupts.rs` to read priorities, and `pointers.rs` to find the targets of function pointers.
 `mcu.rs` holds the microcontrollers and the memory check; `puncover/advice.rs` finds waste, `puncover/memory.rs` draws both pages.
+`folder.rs` finds the firmware in a folder and runs all checks.
 `names.rs` compares C++ names with symbols. `verify.rs` decides, `compare.rs` compares builds, `render.rs` prints, `cli.rs`
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
@@ -35,6 +36,7 @@ output, `collector.rs` and `stack.rs` build the model, `estimate.rs` sizes funct
 - `tasks` must never guess: a wrong stack size is worse than `UNRESOLVED_TASK`.
 - `interrupts` must never guess a priority: say `UNKNOWN_PRIORITY`. The names in `examples/interrupts/firmware.c` say what each handler must get.
 - `pointers` may say `KNOWN` only if no other target is possible. The names in `examples/pointers/firmware.c` say what each call must get.
+- `check` must never pass if a file or a check could not be read, and never mix `.su` files of two builds.
 - Advice is a lead with a measured size. Never word it as certain, and check that good code is not listed.
 - A microcontroller needs a source for its sizes in docs/FINDINGS.md.
 - When in doubt, fail the check. A false pass is the worst bug this tool can have.

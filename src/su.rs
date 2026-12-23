@@ -3,7 +3,7 @@
 use crate::elf::{puncover_name, Function};
 use crate::{err, Error, Result};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Usage {
@@ -41,6 +41,24 @@ impl StackUsage {
             ));
         }
         Ok(usage)
+    }
+
+    /// Reads these files only.
+    pub(crate) fn read_files(paths: &[&PathBuf]) -> Result<Self> {
+        let mut usage = Self::default();
+        for path in paths {
+            let bytes = std::fs::read(path)
+                .map_err(|e| Error(format!("cannot read {}: {e}", path.display())))?;
+            let text = String::from_utf8_lossy(&bytes);
+            usage.add(&path.display().to_string(), &text)?;
+        }
+        Ok(usage)
+    }
+
+    /// How many files the entries come from.
+    pub(crate) fn files(&self) -> usize {
+        let names: BTreeSet<&str> = self.entries.iter().map(|e| e.origin.as_str()).collect();
+        names.len()
     }
 
     fn walk(&mut self, dir: &Path) -> Result<()> {

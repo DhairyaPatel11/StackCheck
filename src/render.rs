@@ -2,6 +2,7 @@
 
 use crate::compare::Row;
 use crate::elf::{Elf, Function};
+use crate::folder::{Checked, Checks};
 use crate::interrupts::{self, Interrupts, Priority};
 use crate::json::{object, Value};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
@@ -369,10 +370,7 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
         Status::Ok if !checked => "NOT_CHECKED",
         status => status.code(),
     };
-    let name = |r: &tasks::Row| match r.entry.as_str() {
-        "" => format!("task created by {}", r.created_by),
-        entry => entry.to_owned(),
-    };
+    let name = tasks::Row::name;
     let left = |r: &tasks::Row| Some(r.stack? as i64 - r.needs()? as i64);
     let mut out = String::new();
     if format == Format::Json {
@@ -632,6 +630,237 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
         }
     }
     out
+}
+
+/// All results for a folder. Without `details`, only what needs attention.
+pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
+    let passed = checks
+        .firmware
+        .iter()
+        .filter(|f| f.code() == "PASS")
+        .count();
+    let total = checks.firmware.len();
+    let verdict = match checks.exit_code() {
+        0 => "PASS",
+        1 => "FAIL",
+        _ => "NOT_CHECKED",
+    };
+    let mut out = String::new();
+    match format {
+        Format::Json => {
+            let firmware: Vec<Value> = checks.firmware.iter().map(checked_json).collect();
+            let value = object([
+                ("passed", (checks.exit_code() == 0).into()),
+                ("firmware", firmware.into()),
+                ("left_out", checks.left_out.clone().into()),
+            ]);
+            return format!("{value}\n");
+        }
+        Format::Markdown => {
+            let _ = writeln!(out, "## StackCheck: {verdict}");
+            for f in &checks.firmware {
+                let _ = writeln!(
+                    out,
+                    "\n### {}: {}\n\n| Check | Result |\n|---|---|",
+                    cell(&f.path),
+                    f.code()
+                );
+                for (what, result) in summary(f) {
+                    let _ = writeln!(out, "| {what} | {} |", cell(&result));
+                }
+                for note in f.failed.iter().chain(&f.notes) {
+                    let _ = writeln!(out, "\n{}", cell(note));
+                }
+                for part in parts(f, format) {
+                    out += "\n";
+                    out += &part.replace("### StackCheck", "#### StackCheck");
+                }
+            }
+            for left in &checks.left_out {
+                let _ = writeln!(out, "\nLeft out {}", cell(left));
+            }
+            return out;
+        }
+        Format::Text | Format::Github => {}
+    }
+    for f in &checks.firmware {
+        let _ = writeln!(out, "[{}] {}", f.code(), clean(&f.path));
+        for same in &f.same {
+            let _ = writeln!(out, "  Same file: {}", clean(same));
+        }
+        for (what, result) in summary(f) {
+            let _ = writeln!(out, "  {what:<12} {}", clean(&result));
+        }
+        for reason in &f.failed {
+            let _ = writeln!(out, "  Not checked: {}", clean(reason));
+        }
+        for note in &f.notes {
+            let _ = writeln!(out, "  Note: {}", clean(note));
+        }
+        if details {
+            for part in parts(f, Format::Text) {
+                let _ = write!(out, "\n{part}");
+            }
+        } else {
+            if let Some((mcu, verdict, reasons)) = f.fits.as_ref().filter(|_| !f.fits()) {
+                let reasons = reasons.join(" ");
+                let _ = writeln!(out, "\n  [{}] {}\n    {reasons}", verdict.code(), mcu.name);
+            }
+            for (name, issue) in f.issues() {
+                let _ = writeln!(
+                    out,
+                    "\n  [{}] {}\n    {}",
+                    issue.status.code(),
+                    clean(&name),
+                    clean(&issue.message)
+                );
+            }
+        }
+        out.push('\n');
+    }
+    for left in &checks.left_out {
+        let _ = writeln!(out, "Left out {}", clean(left));
+    }
+    let hidden: usize = checks.firmware.iter().map(hidden_notes).sum();
+    if hidden > 0 && !details {
+        let _ = writeln!(
+            out,
+            "Notes about the checks: {hidden}. Add --details to see them."
+        );
+    }
+    let _ = writeln!(out, "{passed} of {total} firmware files passed.\n{verdict}");
+    if format == Format::Github {
+        out = without_commands(&out);
+        for f in &checks.firmware {
+            if let Some((mcu, verdict, reasons)) = f.fits.as_ref().filter(|_| !f.fits()) {
+                let title = format!("StackCheck {}", verdict.code());
+                let text = format!("{}: {}: {}", f.path, mcu.name, reasons.join(" "));
+                out += &annotation(&title, &text);
+            }
+            for (name, issue) in f.issues() {
+                let title = format!("StackCheck {}", issue.status.code());
+                let text = format!("{}: {name}: {}", f.path, issue.message);
+                out += &annotation(&title, &text);
+            }
+            for reason in &f.failed {
+                out += &annotation("StackCheck NOT_CHECKED", &format!("{}: {reason}", f.path));
+            }
+        }
+    }
+    out
+}
+
+fn hidden_notes(f: &Checked) -> usize {
+    let tasks = f.tasks.iter().flatten().map(|r| r.notes.len());
+    let interrupts = f.interrupts.iter().map(|found| {
+        let rows = found.rows.iter().map(|r| r.notes.len());
+        found.stack.notes.len() + rows.sum::<usize>()
+    });
+    tasks.chain(interrupts).sum()
+}
+
+/// One line for each check.
+fn summary(f: &Checked) -> Vec<(&'static str, String)> {
+    let count = |all: usize, bad: usize| match bad {
+        0 => format!("{all} checked, all right"),
+        _ => format!("{all} checked, {bad} with problems"),
+    };
+    let mut lines = Vec::new();
+    if let Some(need) = &f.need {
+        let sizes = match f.usage {
+            0 => "no .su files, so upper limits from the machine code".to_owned(),
+            n => format!("from {n} .su files and the machine code"),
+        };
+        lines.push(("Stack sizes", sizes));
+        let mut text = match &f.fits {
+            Some((mcu, ..)) => format!(
+                "flash {} of {}, RAM {} of {} on {}",
+                show(need.flash),
+                show(mcu.flash),
+                show(need.ram),
+                show(mcu.ram + mcu.extra_ram),
+                mcu.name
+            ),
+            None => format!("flash {}, RAM {}", show(need.flash), show(need.ram)),
+        };
+        if !f.fits() {
+            text += ", does not fit";
+        }
+        lines.push(("Memory", text));
+    }
+    if let Some(rows) = &f.tasks {
+        let bad = rows.iter().filter(|r| r.status() != Status::Ok).count();
+        lines.push(("Tasks", count(rows.len(), bad)));
+    } else if f.failed.is_empty() {
+        lines.push(("Tasks", "no FreeRTOS or Zephyr found".into()));
+    }
+    if let Some(found) = &f.interrupts {
+        let bad = found.rows.iter().filter(|r| !r.issues.is_empty()).count();
+        lines.push(("Interrupts", count(found.rows.len(), bad)));
+        let stack = &found.stack;
+        let size = stack.size.map_or("unknown size".into(), show);
+        let mut text = format!("needs {} of {size}", show(stack.needs));
+        if !stack.issues.is_empty() {
+            text += ", with problems";
+        }
+        lines.push(("Main stack", text));
+    }
+    let [known, partly, open] = f.pointers;
+    if known + partly + open > 0 {
+        let text = format!("{known} calls known, {partly} partly known, {open} open");
+        lines.push(("Pointers", text));
+    }
+    lines
+}
+
+/// The output of the single checks.
+fn parts(f: &Checked, format: Format) -> Vec<String> {
+    let rows = f.tasks.as_ref().filter(|rows| !rows.is_empty());
+    let tasks_ = rows.map(|rows| tasks(rows, &[], true, format));
+    let interrupts_ = f.interrupts.as_ref().map(|found| interrupts(found, format));
+    let memory_ = f.need.as_ref().zip(f.fits.as_ref());
+    let memory_ = memory_.map(|(need, row)| memory(need, std::slice::from_ref(row), true, format));
+    [memory_, tasks_, interrupts_]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn checked_json(f: &Checked) -> Value {
+    // The same objects that the single checks print.
+    let part = |text: String| crate::json::parse(text.as_bytes()).unwrap_or(Value::Null);
+    let tasks_ = f
+        .tasks
+        .as_ref()
+        .map(|rows| part(tasks(rows, &[], true, Format::Json)));
+    let interrupts_ = f
+        .interrupts
+        .as_ref()
+        .map(|found| part(interrupts(found, Format::Json)));
+    let memory_ = f.need.as_ref().map(|need| {
+        let rows: Vec<MemoryRow> = f.fits.iter().cloned().collect();
+        part(memory(need, &rows, f.fits.is_some(), Format::Json))
+    });
+    let [known, partly, open] = f.pointers.map(|n| n as u64);
+    object([
+        ("file", f.path.clone().into()),
+        ("status", f.code().into()),
+        ("same_files", f.same.clone().into()),
+        ("su_files", (f.usage as u64).into()),
+        ("memory", memory_.unwrap_or(Value::Null)),
+        ("tasks", tasks_.unwrap_or(Value::Null)),
+        ("interrupts", interrupts_.unwrap_or(Value::Null)),
+        (
+            "pointer_calls",
+            object([
+                ("known", known.into()),
+                ("partly", partly.into()),
+                ("open", open.into()),
+            ]),
+        ),
+        ("not_checked", f.failed.clone().into()),
+        ("notes", f.notes.clone().into()),
+    ])
 }
 
 /// Calls through function pointers, and where they lead.

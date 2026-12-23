@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck check FOLDER` finds all firmware in a build folder and runs every check on it,
+  without a report. The GitHub Action has a `folder` input for it.
 - `stackcheck pointers` and a **Pointers** page show where calls through function pointers
   lead. `tasks` and `interrupts` count those targets; `--call` adds others.
 - Values that pass through the stack are followed, so tasks and priorities set through

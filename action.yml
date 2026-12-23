@@ -1,12 +1,15 @@
 name: StackCheck
 description: Check a Puncover stack report against the ARM firmware it describes
 inputs:
+  folder:
+    description: Build folder. Finds all firmware in it and runs every check; needs no elf and no report
+    default: ""
   elf:
-    description: Linked, unstripped firmware ELF
-    required: true
+    description: Linked, unstripped firmware ELF, to check a report
+    default: ""
   report:
-    description: Puncover JSON report from the same build
-    required: true
+    description: Puncover JSON report from the same build as elf
+    default: ""
   targets:
     description: Functions to require, one per line, as name or name:::bytes
     default: ""
@@ -43,6 +46,7 @@ runs:
       shell: bash
       # Inputs go through the environment so they cannot inject shell code.
       env:
+        FOLDER: ${{ inputs.folder }}
         ELF: ${{ inputs.elf }}
         REPORT: ${{ inputs.report }}
         TARGETS: ${{ inputs.targets }}
@@ -70,6 +74,14 @@ runs:
         if [ -n "$STAMP" ]; then shared+=(--stamp "$STAMP"); fi
         tool="$RUNNER_TEMP/stackcheck/bin/stackcheck"
         result=0
+        if [ -n "$FOLDER" ]; then
+          options=("${calls[@]}")
+          if [ -n "$SU_DIR" ]; then options+=(--su-dir "$SU_DIR"); fi
+          if [ -n "$MCU" ]; then options+=("--mcu=$MCU"); fi
+          "$tool" check "${options[@]}" --format markdown -- "$FOLDER" >> "$GITHUB_STEP_SUMMARY" || true
+          "$tool" check "${options[@]}" --format github -- "$FOLDER" || result=$?
+          if [ -z "$ELF$REPORT" ]; then exit "$result"; fi
+        fi
         check() {
           "$tool" "$@" --format markdown -- "$ELF" "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
           "$tool" "$@" --format github -- "$ELF" "$REPORT" || result=$?

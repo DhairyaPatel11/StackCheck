@@ -15,6 +15,36 @@ This project also contains **puncover-rs**, Puncover itself in Rust: the same
 pages and reports, with the mistakes below fixed.
 See [docs/PUNCOVER-RS.md](docs/PUNCOVER-RS.md).
 
+## Check a whole firmware folder
+
+```text
+stackcheck check build --mcu STM32F407VG
+```
+
+finds all firmware in the folder and runs every check below on it: tasks, interrupts,
+the main stack and memory. It needs no report, no Puncover and no GCC.
+
+```text
+[FAIL] build/O2/firmware.elf
+  Stack sizes  from 12 .su files and the machine code
+  Memory       flash 6004 B of 1024 KB, RAM 20.3 KB of 192 KB on STM32F407VG
+  Tasks        6 checked, 2 with problems
+  Interrupts   6 checked, 3 with problems
+  Main stack   needs 768 B of 107.8 KB
+  Pointers     0 calls known, 1 partly known, 0 open
+
+  [STACK_TOO_SMALL] logger_task
+    The stack is 80 B too small. Deepest calls: logger_task -> vTaskDelay -> xTaskResumeAll -> xTaskIncrementTick.part.0.
+```
+
+Compile with `-fstack-usage` if you can: the `.su` files make the sizes more exact.
+Without them, StackCheck works out upper limits from the machine code. Several builds in
+one folder are fine; each uses only the `.su` files around it. `--details` shows
+everything, and `FOLDER` can also be one `.elf` file.
+
+The exit code is 1 if any firmware has a problem, and 2 if there is no problem but
+something could not be checked. Reports are not looked at; use `verify` for those.
+
 ## Check every task
 
 ```text
@@ -263,6 +293,17 @@ Exit codes: **0** passed, **1** validation failed, **2** invalid input.
 Use `--json` in scripts, `--format markdown` for summaries.
 
 ## GitHub Actions
+
+To run every check on a build folder:
+
+```yaml
+- uses: DhairyaPatel11/StackCheck@main
+  with:
+    folder: build
+    mcu: STM32F407VG
+```
+
+`mcu`, `su-dir` and `calls` are optional. To verify a Puncover report:
 
 ```yaml
 - uses: DhairyaPatel11/StackCheck@main

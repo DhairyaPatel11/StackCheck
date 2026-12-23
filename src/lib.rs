@@ -10,6 +10,7 @@ pub mod compare;
 mod constants;
 pub mod digest;
 pub mod elf;
+pub mod folder;
 pub mod graph;
 pub mod interrupts;
 pub mod json;

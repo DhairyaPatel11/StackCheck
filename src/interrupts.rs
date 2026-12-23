@@ -113,7 +113,7 @@ const KERNEL_START: [&str; 2] = ["xPortStartScheduler", "vPortStartFirstTask"];
 const RESERVED: u64 = 8;
 
 /// Given on the command line.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Options {
     /// Name or address of the vector table.
     pub vectors: Option<String>,

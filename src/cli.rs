@@ -5,12 +5,25 @@ use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
-use crate::{compare, digest, err, interrupts, mcu, pointers, tasks, verify, Error, Result};
+use crate::{
+    compare, digest, err, folder, interrupts, mcu, pointers, tasks, verify, Error, Result,
+};
 
 const HELP: &str = "\
 StackCheck - can you trust this stack report?
 
 USAGE
+  stackcheck check [FOLDER] [options]
+      Find all firmware in a build folder and run every check on it: tasks,
+      interrupts, the main stack and memory. Needs no report. GCC's .su files
+      are used if they are there, which is more exact. FOLDER can also be one
+      firmware file; without it, the current folder is checked.
+      --mcu NAME               also check that it fits on this chip or board
+      --details                show the full results, not only the problems
+      --su-dir DIR             use these .su files for all firmware
+      --strict, --skip, --call, --stack, --priority, --priority-bits
+                               as for the single checks below
+
   stackcheck inspect FIRMWARE.elf [--json]
       List functions whose name does not identify one piece of code.
 
@@ -78,7 +91,7 @@ USAGE
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (verify, tasks, interrupts, pointers, memory and compare)
+OUTPUT (check, verify, tasks, interrupts, pointers, memory and compare)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -152,6 +165,34 @@ impl Args {
         given.map(|(_, value)| pointers::parse(value)).collect()
     }
 
+    fn interrupts(&self) -> Result<interrupts::Options> {
+        let all = |wanted: &'static str| {
+            let given = self.options.iter().filter(move |(name, _)| name == wanted);
+            given.map(|(_, value)| value.as_str())
+        };
+        let level = |text: &str| {
+            let (name, level) = text.rsplit_once('=')?;
+            Some((name.to_owned(), level.parse().ok()?))
+        };
+        let mut priorities = Vec::new();
+        for text in all("--priority") {
+            match level(text) {
+                Some(pair) => priorities.push(pair),
+                None => return err(format!("--priority needs HANDLER=LEVEL, not {text}")),
+            }
+        }
+        let bits = self.option("--priority-bits").map(str::parse).transpose();
+        Ok(interrupts::Options {
+            vectors: self.option("--vectors").map(str::to_owned),
+            stack: self.option("--stack").map(mcu::size).transpose()?,
+            priority_bits: bits.map_err(|_| Error("--priority-bits needs a number".into()))?,
+            priorities,
+            skipped: all("--skip").map(str::to_owned).collect(),
+            calls: self.calls()?,
+            strict: self.option("--strict").is_some(),
+        })
+    }
+
     fn format(&self) -> Result<Format> {
         let json = self.option("--json").is_some();
         match self.option("--format") {
@@ -188,6 +229,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
             let elf = Elf::read(&args.positional[0])?;
             ok(render::inspection(&elf, args.option("--json").is_some()))
         }
+        "check" => run_check(rest),
         "verify" => run_verify(rest),
         "tasks" => run_tasks(rest),
         "interrupts" => run_interrupts(rest),
@@ -219,6 +261,37 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         }
         other => err(format!("unknown command {other:?}; see stackcheck --help")),
     }
+}
+
+fn run_check(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["[FOLDER]"],
+        &[
+            "--mcu",
+            "--su-dir",
+            "--stack",
+            "--priority-bits",
+            "--priority",
+            "--skip",
+            "--call",
+            "--format",
+        ],
+        &["--json", "--strict", "--details"],
+    )?;
+    let format = args.format()?;
+    let options = folder::Options {
+        interrupts: args.interrupts()?,
+        mcu: args.option("--mcu").map(mcu::find).transpose()?,
+        su_dir: args.option("--su-dir").map(str::to_owned),
+    };
+    let path = args.positional.first().map_or(".", String::as_str);
+    let checks = folder::check(path, &options)?;
+    let details = args.option("--details").is_some();
+    Ok(Outcome {
+        stdout: render::checks(&checks, details, format),
+        code: checks.exit_code(),
+    })
 }
 
 fn run_verify(rest: &[String]) -> Result<Outcome> {
@@ -316,31 +389,7 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
         &["--json", "--strict"],
     )?;
     let format = args.format()?;
-    let all = |wanted: &'static str| {
-        let given = args.options.iter().filter(move |(name, _)| name == wanted);
-        given.map(|(_, value)| value.as_str())
-    };
-    let level = |text: &str| {
-        let (name, level) = text.rsplit_once('=')?;
-        Some((name.to_owned(), level.parse().ok()?))
-    };
-    let mut priorities = Vec::new();
-    for text in all("--priority") {
-        match level(text) {
-            Some(pair) => priorities.push(pair),
-            None => return err(format!("--priority needs HANDLER=LEVEL, not {text}")),
-        }
-    }
-    let bits = args.option("--priority-bits").map(str::parse).transpose();
-    let options = interrupts::Options {
-        vectors: args.option("--vectors").map(str::to_owned),
-        stack: args.option("--stack").map(mcu::size).transpose()?,
-        priority_bits: bits.map_err(|_| Error("--priority-bits needs a number".into()))?,
-        priorities,
-        skipped: all("--skip").map(str::to_owned).collect(),
-        calls: args.calls()?,
-        strict: args.option("--strict").is_some(),
-    };
+    let options = args.interrupts()?;
     let elf = Elf::read(&args.positional[0])?;
     let found = interrupts::check(&elf, args.usage()?.as_ref(), &options)?;
     Ok(Outcome {

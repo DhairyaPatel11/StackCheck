@@ -4,7 +4,7 @@
 //! that creates it, or fields of a table. Both are read from the ELF, so no
 //! budget has to be typed in and none can be forgotten.
 
-use crate::calls::CallGraph;
+use crate::calls::{CallGraph, Limits};
 use crate::constants::{self, Known, Site};
 use crate::elf::{Elf, Function};
 use crate::pointers::Pointers;
@@ -411,10 +411,78 @@ impl Row {
         self.issues.first().map_or(Status::Ok, |i| i.status)
     }
 
+    pub fn name(&self) -> String {
+        match self.entry.as_str() {
+            "" => format!("task created by {}", self.created_by),
+            entry => entry.to_owned(),
+        }
+    }
+
     /// Everything the task needs at its deepest point.
     pub fn needs(&self) -> Option<u64> {
         Some(self.calls? + self.switch? + RESERVED)
     }
+}
+
+/// Whether the firmware contains FreeRTOS or Zephyr.
+pub fn has_rtos(elf: &Elf) -> bool {
+    const KERNEL: [&str; 5] = [
+        "vTaskSwitchContext",
+        "vTaskStartScheduler",
+        "z_cstart",
+        "z_setup_new_thread",
+        "z_impl_k_thread_create",
+    ];
+    let known = |name: &str| {
+        KERNEL.contains(&name) || CREATORS.iter().any(|(creator, ..)| *creator == name)
+    };
+    let mut names = elf.functions.iter();
+    names.any(|f| known(crate::elf::puncover_name(&f.name))) || elf.static_thread_bytes > 0
+}
+
+/// Checks every task without a report: the depth of the calls comes from the
+/// machine code, and frames from `.su` files where there are any.
+pub fn calculate(
+    elf: &Elf,
+    tasks: &Tasks,
+    usage: Option<&StackUsage>,
+    pointers: &Pointers,
+    strict: bool,
+) -> Vec<Row> {
+    let nothing = StackUsage::default();
+    let mut graph = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
+    pointers.connect(&mut graph, &BTreeSet::new());
+    let float = FloatUse::new(elf);
+    let mut rows = Vec::new();
+    for task in &tasks.found {
+        let mut row = row(elf, task, &graph, &float);
+        match graph.depth(task.address) {
+            Some(depth) => {
+                row.calls = Some(depth.bytes);
+                let needs = row.needs().unwrap_or(u64::MAX);
+                if needs > task.stack {
+                    row.issues.push(Issue {
+                        status: Status::StackTooSmall,
+                        message: format!(
+                            "The stack is {} B too small. Deepest calls: {}.",
+                            needs - task.stack,
+                            depth.path.join(" -> ")
+                        ),
+                    });
+                }
+            }
+            None => row.issues.push(Issue {
+                status: Status::UnknownFrame,
+                message: "Its code could not be read.".into(),
+            }),
+        }
+        let limits = graph.limits(task.address);
+        add_limits(&mut row, &limits, strict, "");
+        row.issues.sort_by_key(|issue| issue.status);
+        rows.push(row);
+    }
+    rows.extend(unresolved(tasks));
+    rows
 }
 
 /// Checks every task against `report`. Without a report, only lists them.
@@ -434,20 +502,8 @@ pub fn check(
     let float = FloatUse::new(elf);
     let mut rows = Vec::new();
     for task in &tasks.found {
-        let switch = switch_cost(
-            task.rtos,
-            float.possible(&graph, task.address),
-            elf.has_pointer_authentication(),
-        );
-        let mut row = Row {
-            entry: task.label(),
-            created_by: task.created_by.clone(),
-            stack: Some(task.stack),
-            calls: None,
-            switch: Some(switch),
-            issues: Vec::new(),
-            notes: Vec::new(),
-        };
+        let mut row = row(elf, task, &graph, &float);
+        let switch = row.switch.unwrap_or(0);
         if let Some(report) = report {
             let available = task.stack.saturating_sub(RESERVED + switch);
             let target = Target {
@@ -461,24 +517,44 @@ pub fn check(
         }
         rows.push(row);
     }
-    for missing in &tasks.unresolved {
-        rows.push(Row {
-            entry: String::new(),
-            created_by: missing.created_by.clone(),
-            stack: None,
-            calls: None,
-            switch: None,
-            issues: vec![Issue {
-                status: Status::UnresolvedTask,
-                message: format!(
-                    "Creates a task that cannot be checked: {}. After checking it by hand, leave it out with --skip {}.",
-                    missing.reason, missing.created_by
-                ),
-            }],
-            notes: Vec::new(),
-        });
-    }
+    rows.extend(unresolved(tasks));
     Ok(rows)
+}
+
+/// A task without results.
+fn row(elf: &Elf, task: &Task, graph: &CallGraph<'_>, float: &FloatUse) -> Row {
+    let switch = switch_cost(
+        task.rtos,
+        float.possible(graph, task.address),
+        elf.has_pointer_authentication(),
+    );
+    Row {
+        entry: task.label(),
+        created_by: task.created_by.clone(),
+        stack: Some(task.stack),
+        calls: None,
+        switch: Some(switch),
+        issues: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+fn unresolved(tasks: &Tasks) -> impl Iterator<Item = Row> + '_ {
+    tasks.unresolved.iter().map(|missing| Row {
+        entry: String::new(),
+        created_by: missing.created_by.clone(),
+        stack: None,
+        calls: None,
+        switch: None,
+        issues: vec![Issue {
+            status: Status::UnresolvedTask,
+            message: format!(
+                "Creates a task that cannot be checked: {}. After checking it by hand, leave it out with --skip {}.",
+                missing.reason, missing.created_by
+            ),
+        }],
+        notes: Vec::new(),
+    })
 }
 
 /// Adds what the task calls through pointers, which the report leaves out.
@@ -513,26 +589,47 @@ fn count_pointers(
     let added = |new: &BTreeSet<String>, old: &BTreeSet<String>| -> BTreeSet<String> {
         new.difference(old).cloned().collect()
     };
+    let added = Limits {
+        indirect: added(&new.indirect, &old.indirect),
+        recursive: added(&new.recursive, &old.recursive),
+        unbounded: added(&new.unbounded, &old.unbounded),
+        unknown: added(&new.unknown, &old.unknown),
+        unread: added(&new.unread, &old.unread),
+        unsure: BTreeSet::new(),
+    };
+    add_limits(row, &added, strict, " reached through a pointer");
+    let texts = row.issues.iter_mut().map(|i| &mut i.message);
+    for text in texts.chain(&mut row.notes) {
+        *text = text.replace(POINTERS, MORE_POINTERS);
+    }
+    row.issues.sort_by_key(|issue| issue.status);
+}
+
+const MORE_POINTERS: &str =
+    "Function pointers may lead to more than was counted (see stackcheck pointers); found in";
+
+/// Reports what could not be counted, in functions that are `reached` so.
+fn add_limits(row: &mut Row, limits: &Limits, strict: bool, reached: &str) {
     for (names, status, what) in [
         (
-            &added(&new.unknown, &old.unknown) | &added(&new.unread, &old.unread),
+            &limits.unknown | &limits.unread,
             Status::UnknownFrame,
-            "Stack use is not known for functions reached through a pointer:",
+            format!("Stack use is not known for functions{reached}:"),
         ),
         (
-            added(&new.unbounded, &old.unbounded),
+            limits.unbounded.clone(),
             Status::UnboundedFrame,
-            "Stack use has no fixed limit in functions reached through a pointer:",
+            format!("Stack use has no fixed limit in functions{reached}:"),
         ),
         (
-            added(&new.indirect, &old.indirect),
+            limits.indirect.clone(),
             Status::Unbounded,
-            POINTERS,
+            MORE_POINTERS.to_owned(),
         ),
         (
-            added(&new.recursive, &old.recursive),
+            limits.recursive.clone(),
             Status::Unbounded,
-            "Recursion is counted only once; found in",
+            "Recursion is counted only once; found in".to_owned(),
         ),
     ] {
         if names.is_empty() {
@@ -545,14 +642,6 @@ fn count_pointers(
             row.issues.push(Issue { status, message });
         }
     }
-    let texts = row.issues.iter_mut().map(|i| &mut i.message);
-    for text in texts.chain(&mut row.notes) {
-        *text = text.replace(
-            POINTERS,
-            "Function pointers may lead to more than was counted (see stackcheck pointers); found in",
-        );
-    }
-    row.issues.sort_by_key(|issue| issue.status);
 }
 
 fn judge(row: &mut Row, task: &Task, report: &Report, finding: Finding) {

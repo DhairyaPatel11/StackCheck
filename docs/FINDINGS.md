@@ -108,6 +108,13 @@ for its embedded controller. NuttX has a
 depth. None found reads FreeRTOS and Zephyr task stacks from any ELF file. That is
 not proof that none exists; commercial tools were not tested.
 
+`stackcheck check` calculates the same without a report: the deepest calls come from the
+machine code, with frames from `.su` files, or upper limits where there are none. For the
+sensor logger at five levels, with and without the mistakes, all 10 results (status, stack
+and bytes needed of every task) were the same as with a report from puncover-rs. The Nordic
+firmware has no `.su` files; there, three of six threads are `UNKNOWN_FRAME`, because two
+functions of Zephyr's memory pool use a stack that the code alone does not settle.
+
 ## Interrupts
 
 `stackcheck interrupts` finds the vector table by its contents, reads which priorities the

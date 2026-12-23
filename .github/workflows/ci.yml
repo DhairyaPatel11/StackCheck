@@ -53,6 +53,14 @@ jobs:
           tasks: true
       - if: steps.tasks.outcome != 'failure'
         run: exit 1
+      - name: The folder input must find the same without a report
+        id: folder
+        continue-on-error: true
+        uses: ./
+        with:
+          folder: examples/build/pointers
+      - if: steps.folder.outcome != 'failure'
+        run: exit 1
       - name: The wrong interrupt handlers must be found
         run: |
           result=0

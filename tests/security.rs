@@ -127,6 +127,8 @@ fn damaged_files_never_crash_the_checks() {
         let found = tasks::find(&elf, &[]);
         if let Ok(found) = &found {
             let _ = tasks::check(&elf, found, None, None, &pointers, false);
+            let rows = tasks::calculate(&elf, found, Some(&usage), &pointers, true);
+            let _ = render::tasks(&rows, &[], true, Format::Markdown);
         }
         let (Ok(report), Ok(())) = (report, read) else {
             return;
@@ -168,6 +170,9 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
         };
         let Ok(elf) = Elf::parse(data) else { return };
         for strict in [false, true] {
+            if let (Ok(found), Ok(with)) = (tasks::find(&elf, &[]), pointers::find(&elf, &[])) {
+                tasks::calculate(&elf, &found, None, &with, false);
+            }
             if let Ok(list) = pointers::list(&elf, None, &[]) {
                 for format in [Format::Json, Format::Markdown, Format::Github] {
                     let _ = render::pointers(&list, format);
