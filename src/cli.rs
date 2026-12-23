@@ -51,15 +51,16 @@ USAGE
 
   stackcheck interrupts FIRMWARE.elf [options]
       Check every interrupt handler: FreeRTOS functions that interrupts must
-      not call, priorities that FreeRTOS cannot hold back, and whether the
-      main stack is large enough when interrupts interrupt each other.
+      not call, use of the heap, printf and delays, priorities that FreeRTOS
+      cannot hold back, and whether the main stack is large enough when
+      interrupts interrupt each other.
       --su-dir DIR             use GCC .su files (recommended); without them,
                                stack use is estimated from the machine code
       --stack SIZE             size of the main stack, such as 1024 or 2K
       --priority-bits N        how many priority bits the chip has
       --priority HANDLER=LEVEL if the priority cannot be read; repeatable
-      --skip HANDLER           do not check which FreeRTOS functions HANDLER
-                               calls; repeatable
+      --skip HANDLER           do not check which functions HANDLER calls;
+                               repeatable
       --vectors 0xADDRESS      vector table, if there are several
       --strict                 also fail on function-pointer calls, recursion
                                and vector tables in RAM

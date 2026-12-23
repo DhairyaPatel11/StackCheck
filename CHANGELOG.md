@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck interrupts` and `check` report handlers that can reach `malloc`, `printf`, C++
+  `new`, `HAL_Delay` or a waiting Zephyr function (`RISKY_IN_ISR`).
 - `stackcheck compare` also takes two build folders or `.elf` files. It shows what flash, RAM
   and every task's stack need changed by, which functions caused it, and which problems are
   new. The GitHub Action has `baseline`, `max-flash-growth` and `max-ram-growth` for it.

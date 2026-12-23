@@ -110,6 +110,63 @@ void task_critical(void)
     vPortExitCritical();
 }
 
+/* ---- Stands in for the C library and a vendor's code ---- */
+
+static uint32_t heap[64];
+NOINLINE void *malloc(unsigned size) { return heap + (device += size) % 32; }
+NOINLINE void free(void *memory) { device = (uintptr_t)memory; }
+NOINLINE int printf(const char *format, ...)
+{
+    uint32_t *line = malloc(16);
+    line[0] = (uint32_t)format[0];
+    free(line);
+    return 1;
+}
+NOINLINE int snprintf(char *text, unsigned size, const char *format, ...)
+{
+    free(malloc(size));
+    return text[0] = format[0];
+}
+NOINLINE void HAL_Delay(uint32_t ms)
+{
+    uint32_t start = device;
+    while (device - start < ms)
+        ;
+}
+/* These end the firmware, so what they do no longer matters. */
+__attribute__((noinline, noreturn)) void __assert_func(const char *file, int line)
+{
+    printf(file, line);
+    for (;;)
+        ;
+}
+__attribute__((noinline, noreturn)) static void give_up(void)
+{
+    printf("failed");
+    for (;;)
+        device++;
+}
+
+NOINLINE static void store(void) { *(uint32_t *)malloc(8) = device; }
+NOINLINE static void other_store(void) { store(); device++; }
+void risky_malloc(void) { other_store(); device++; }
+void risky_printf(void) { printf("value"); device++; }
+void risky_delay(void) { HAL_Delay(2); device++; }
+void ok_assert(void)
+{
+    if (device > 1000)
+        __assert_func("firmware.c", 1);
+    if (device > 500)
+        give_up();
+    device++;
+}
+void ok_formats(void)
+{
+    char text[8];
+    snprintf(text, sizeof text, "x");
+    device = text[0];
+}
+
 /* ---- Start ---- */
 
 int main(void)
@@ -140,11 +197,11 @@ void unused_interrupt(void)
 }
 
 extern uint32_t _stack_top;
-__attribute__((section(".vectors"), used)) void (*const vectors[16 + 16])(void) = {
+__attribute__((section(".vectors"), used)) void (*const vectors[16 + 32])(void) = {
     (void (*)(void)) & _stack_top, Reset_Handler,
     [2 ... 6] = unused_interrupt, [11 ... 12] = unused_interrupt,
-    [14 ... 31] = unused_interrupt,
+    [14 ... 47] = unused_interrupt,
     [16] = ok_send, ok_configured, ok_urgent_without_kernel, ok_cmsis, ok_asks_helper,
     ok_aligned, urgent_priority, urgent_not_set, unknown_priority, task_hidden, task_last,
-    task_critical,
+    task_critical, risky_malloc, risky_printf, risky_delay, ok_assert, ok_formats,
 };

@@ -125,7 +125,7 @@ may call only functions made for interrupts, and only at the limit or a larger n
 
 | Firmware | Builds | Result |
 |---|---:|---|
-| `examples/interrupts`, 12 handlers named after their expected result | 25: Cortex-M0, M3, M4F, M7, M33 at `-O0`, `-Og`, `-Os`, `-O2`, `-O3` | Every result as expected |
+| `examples/interrupts`, 17 handlers named after their expected result | 25: Cortex-M0, M3, M4F, M7, M33 at `-O0`, `-Og`, `-Os`, `-O2`, `-O3` | Every result as expected |
 | Sensor logger on FreeRTOS V11.1.0 with 3 wrong handlers | 5 levels, with and without `.su` | All 3 found, nothing else |
 | The same with the 3 corrected | 5 levels, with and without `.su` | Passes |
 | Nordic Zephyr LTE modem, 12 handlers | 1 | Main stack 1904 of 2048 B; 2 priorities not readable |

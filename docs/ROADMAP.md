@@ -16,6 +16,7 @@
 | v0.9 | Targets of function pointers, counted for tasks and interrupts | done; many stay open in large firmware |
 | v0.10 | One command for a whole build folder, without a report | done |
 | v0.11 | Compare two builds: flash, RAM, stacks, causes and new problems | done |
+| v0.12 | Heap, `printf` and delays in interrupt handlers | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 

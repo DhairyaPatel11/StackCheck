@@ -81,18 +81,20 @@ fn interrupts_are_right_or_reported() {
             ..Default::default()
         };
         let found = interrupts::check(&elf, None, &given).unwrap();
-        assert_eq!(found.rows.len(), 12, "{processor} {level}: {found:?}");
+        assert_eq!(found.rows.len(), 17, "{processor} {level}: {found:?}");
         let small = processor.contains("m0");
         for row in &found.rows {
             let expected = match row.handler.split('_').next().unwrap() {
                 "task" => Status::NotFromIsr,
+                "risky" => Status::RiskyInIsr,
                 "urgent" if !small => Status::PriorityTooHigh,
                 "unknown" if !small => Status::UnknownPriority,
                 _ => Status::Ok,
             };
             assert_eq!(row.status(), expected, "{processor} {level}: {row:?}");
         }
-        assert_eq!(found.stack.size, Some(4092), "one variable is below it");
+        let variables = 4 + 4 * 64;
+        assert_eq!(found.stack.size, Some(4096 - variables));
         let status = found.stack.issues.first().map(|i| i.status);
         assert_eq!(status, None, "{processor} {level}: {:?}", found.stack);
     };

@@ -1,7 +1,7 @@
 //! Finds the interrupt handlers of a firmware and checks them.
 //!
-//! Three mistakes are looked for: handlers that call FreeRTOS functions made
-//! for tasks, handlers that call FreeRTOS at a priority the kernel cannot hold
+//! Four mistakes are looked for: handlers that call FreeRTOS functions made
+//! for tasks, handlers that use the heap or wait, handlers that call FreeRTOS at a priority the kernel cannot hold
 //! back, and a main stack that is too small when interrupts interrupt each
 //! other. Everything is read from the ELF; what cannot be read is reported.
 
@@ -67,6 +67,76 @@ const TASK_ONLY: [&str; 49] = [
     "xTaskResumeAll",
     "xTimerCreate",
     "xTimerGenericCommandFromTask",
+];
+
+/// Functions of the C library and of vendors that are dangerous in a handler.
+/// C++ names are as the linker knows them.
+const HEAP: [&str; 15] = [
+    "malloc",
+    "calloc",
+    "realloc",
+    "free",
+    "_malloc_r",
+    "_calloc_r",
+    "_realloc_r",
+    "_free_r",
+    "_Znwj",
+    "_Znaj",
+    "_ZdlPv",
+    "_ZdaPv",
+    "_ZdlPvj",
+    "_ZdaPvj",
+    "strdup",
+];
+const PRINT: [&str; 16] = [
+    "printf",
+    "iprintf",
+    "vprintf",
+    "viprintf",
+    "fprintf",
+    "fiprintf",
+    "vfprintf",
+    "vfiprintf",
+    "puts",
+    "fputs",
+    "putchar",
+    "fputc",
+    "putc",
+    "fwrite",
+    "_printf_r",
+    "_puts_r",
+];
+/// These write to a buffer of the caller.
+const FORMAT: [&str; 8] = [
+    "sprintf",
+    "siprintf",
+    "snprintf",
+    "sniprintf",
+    "vsprintf",
+    "vsiprintf",
+    "vsnprintf",
+    "vsniprintf",
+];
+const ZEPHYR_THREAD_ONLY: [&str; 5] = [
+    "z_impl_k_sleep",
+    "z_impl_k_usleep",
+    "z_impl_k_mutex_lock",
+    "z_impl_k_mutex_unlock",
+    "z_impl_k_thread_join",
+];
+/// After these, the firmware has failed already.
+const FAILURE: [&str; 11] = [
+    "__assert_func",
+    "__assert",
+    "assert_post_action",
+    "abort",
+    "exit",
+    "_exit",
+    "__cxa_throw",
+    "__cxa_pure_virtual",
+    "_ZSt9terminatev",
+    "z_fatal_error",
+    "z_arm_fatal_error",
 ];
 
 /// Exceptions with a fixed number. Faults (3 to 7) mean that the firmware has
@@ -390,8 +460,11 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
             row.notes
                 .push(format!("The priority is not known: {reason}."));
         }
+        let calls = !options.skipped.contains(&row.handler);
+        if calls {
+            judge_risks(&mut row, &firmware, handler);
+        }
         if freertos {
-            let calls = !options.skipped.contains(&row.handler);
             judge_calls(&mut row, &firmware, handler, &limit, calls, bits);
         }
         row.issues.sort_by_key(|issue| issue.status);
@@ -883,12 +956,7 @@ fn reached(firmware: &Firmware<'_>, start: u32) -> Reached {
                 if choosing {
                     out.choosing.insert(firmware.name(at).to_owned());
                 } else if seen.insert(to) {
-                    let mut path = vec![to, at];
-                    while let Some(before) = path.last().and_then(|a| from.get(a)) {
-                        path.push(*before);
-                    }
-                    path.reverse();
-                    out.forbidden.push(path);
+                    out.forbidden.push(path_to(&from, to, at));
                 }
                 continue;
             }
@@ -899,6 +967,99 @@ fn reached(firmware: &Firmware<'_>, start: u32) -> Reached {
         }
     }
     out
+}
+
+/// The way from `start` to `last` that a search in `from` found.
+fn path_to(from: &HashMap<u32, u32>, last: u32, at: u32) -> Vec<u32> {
+    let mut path = vec![last, at];
+    while let Some(before) = path.last().and_then(|a| from.get(a)) {
+        path.push(*before);
+    }
+    path.reverse();
+    path
+}
+
+/// Words for a path that may not exist.
+fn doubt(row: &Row, firmware: &Firmware<'_>, path: &[u32]) -> String {
+    let mut steps = path.windows(2);
+    if !steps.any(|two| firmware.graph.is_pointed(two[0], two[1])) {
+        return String::new();
+    }
+    format!(
+        " This path uses a function pointer. If it never leads there in an interrupt, add --skip {}.",
+        row.handler
+    )
+}
+
+/// Looks for functions that use the heap, print or wait. Only the first one on
+/// each path counts, because it is what the user called.
+fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
+    let mut from: HashMap<u32, u32> = HashMap::new();
+    let mut seen = HashSet::from([start]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    let mut formats = BTreeSet::new();
+    while let Some(at) = queue.pop_front() {
+        // Functions that ask whether an interrupt is running choose themselves.
+        if firmware
+            .facts
+            .get(&at)
+            .is_some_and(|f| f.asks_for_interrupt)
+        {
+            continue;
+        }
+        for to in firmware.graph.callees(at) {
+            if !seen.insert(to) {
+                continue;
+            }
+            let name = firmware.plain(to);
+            let kernel = name.strip_prefix("MPU_").unwrap_or(name);
+            if TASK_ONLY.contains(&kernel) || kernel.ends_with("FromISR") {
+                continue;
+            }
+            let problem = if HEAP.contains(&name) {
+                "uses the heap ({path}). If it interrupts another malloc or free, the heap can be destroyed. Use a fixed buffer or a memory pool."
+            } else if PRINT.contains(&name) && uses_heap(firmware, to) {
+                "is slow and can use the heap ({path}), which another malloc or free may be changing. Store the values and print them outside the interrupt."
+            } else if name == "HAL_Delay" {
+                "waits for another interrupt, usually SysTick ({path}). It never ends if that one cannot interrupt this handler. Wait outside the interrupt."
+            } else if ZEPHYR_THREAD_ONLY.contains(&name) {
+                "may only be called from a thread ({path}). Do this in a thread or a work queue."
+            } else {
+                if FORMAT.contains(&name) || PRINT.contains(&name) {
+                    formats.insert(firmware.name(to).to_owned());
+                } else if !FAILURE.contains(&name) && !firmware.only_stops(to, 3) {
+                    from.insert(to, at);
+                    queue.push_back(to);
+                }
+                continue;
+            };
+            let path = path_to(&from, to, at);
+            let names: Vec<&str> = path.iter().map(|a| firmware.name(*a)).collect();
+            let problem = problem.replace("{path}", &names.join(" -> "));
+            let doubt = doubt(row, firmware, &path);
+            let what = match name.get(..4) {
+                Some("_Znw" | "_Zna") => "new",
+                Some("_Zdl" | "_Zda") => "delete",
+                _ => firmware.name(to),
+            };
+            row.issues.push(Issue {
+                status: Status::RiskyInIsr,
+                message: format!("{what} {problem}{doubt}"),
+            });
+        }
+    }
+    if !formats.is_empty() {
+        let names: Vec<String> = formats.into_iter().collect();
+        row.notes.push(format!(
+            "It calls {}, which is slow in an interrupt, and can use the heap in some cases, such as %f.",
+            names.join(", ")
+        ));
+    }
+}
+
+fn uses_heap(firmware: &Firmware<'_>, start: u32) -> bool {
+    let (reached, _) = firmware.graph.reachable(start);
+    reached.iter().any(|a| HEAP.contains(&firmware.plain(*a)))
 }
 
 fn judge_calls(
@@ -920,16 +1081,7 @@ fn judge_calls(
             let advice = instead.map_or("Do this in a task instead".to_owned(), |(_, use_this)| {
                 format!("Use {use_this}")
             });
-            let mut steps = path.windows(2);
-            let pointed = steps.any(|two| firmware.graph.is_pointed(two[0], two[1]));
-            let doubt = if pointed {
-                format!(
-                    " This path uses a function pointer. If it never leads there in an interrupt, add --skip {}.",
-                    row.handler
-                )
-            } else {
-                String::new()
-            };
+            let doubt = doubt(row, firmware, path);
             row.issues.push(Issue {
                 status: Status::NotFromIsr,
                 message: format!(

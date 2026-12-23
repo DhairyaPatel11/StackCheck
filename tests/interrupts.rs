@@ -191,7 +191,8 @@ fn the_web_page_shows_the_same() {
         "PRIORITY_TOO_HIGH",
         "other_helper -&gt; helper",
         "Main stack",
-        "4092",
+        "3836",
+        "RISKY_IN_ISR",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
@@ -222,11 +223,12 @@ fn mistakes_in_real_code_are_found() {
     let (code, text) = run(&["interrupts", EXAMPLE]);
     assert_eq!(code, 1);
     let results: Vec<&str> = text.lines().filter(|l| l.starts_with('[')).collect();
-    assert_eq!(results.len(), 13, "{text}");
+    assert_eq!(results.len(), 18, "{text}");
     for line in results {
         let (status, name) = line.split_once(' ').unwrap();
         let expected = match name.split('_').next().unwrap() {
             "task" => "[NOT_FROM_ISR]",
+            "risky" => "[RISKY_IN_ISR]",
             "urgent" => "[PRIORITY_TOO_HIGH]",
             "unknown" => "[UNKNOWN_PRIORITY]",
             _ => "[OK]",
@@ -260,6 +262,9 @@ fn what_was_checked_by_hand_can_be_given() {
         "--skip=task_hidden",
         "--skip=task_last",
         "--skip=task_critical",
+        "--skip=risky_malloc",
+        "--skip=risky_printf",
+        "--skip=risky_delay",
     ];
     let (code, text) = run(&given);
     assert_eq!(code, 0, "{text}");
@@ -295,4 +300,53 @@ fn bad_use_of_interrupts_is_an_error() {
     let other = "examples/build/name-collision/normal.elf";
     let (code, text) = run(&["interrupts", other]);
     assert!(code == 2 && text.contains("--vectors"), "{text}");
+}
+
+#[test]
+fn risky_calls_are_found_with_and_without_a_kernel() {
+    // The kernel's own allocator has its own result.
+    let status = |name| kernel(name, &[]).rows[0].status();
+    assert_eq!(status("malloc"), Status::RiskyInIsr);
+    assert_eq!(status("HAL_Delay"), Status::RiskyInIsr);
+    assert_eq!(status("z_impl_k_sleep"), Status::RiskyInIsr);
+    assert_eq!(status("pvPortMalloc"), Status::NotFromIsr);
+    assert_eq!(status("my_malloc_count"), Status::Ok);
+    // A small printf that somebody wrote does not use the heap.
+    let own = kernel("printf", &[]);
+    assert_eq!(own.rows[0].status(), Status::Ok);
+    assert!(own.rows[0].notes[0].contains("printf"), "{own:?}");
+    // The handler asks whether an interrupt is running.
+    let asks = kernel("malloc", &[0xf3ef, 0x8305]);
+    assert_eq!(asks.rows[0].status(), Status::Ok);
+    let new = kernel("_Znwj", &[]);
+    assert!(new.rows[0].issues[0].message.starts_with("new uses"));
+
+    // No kernel at all: push {r4, lr}; bl free; pop {r4, pc}
+    let mut code = vec![0xb510];
+    code.extend(call(98, 104));
+    code.extend([0xbd10, 0x4770, 0xbf00]);
+    let symbols = vec![func("handler", 96, 8), func("free", 104, 4)];
+    let elf = firmware([96, 88, 88, 88], &code, symbols);
+    assert_eq!(checked(&elf).rows[0].status(), Status::RiskyInIsr);
+    let options = Options {
+        stack: Some(1024),
+        skipped: vec!["handler".into()],
+        ..Options::default()
+    };
+    assert!(check(&elf, None, &options).unwrap().passed());
+}
+
+#[test]
+fn the_example_shows_the_way_to_risky_calls() {
+    let (_, text) = run(&["interrupts", EXAMPLE]);
+    for expected in [
+        "risky_malloc -> other_store -> store -> malloc",
+        "risky_printf -> printf",
+        "risky_delay -> HAL_Delay",
+        "It calls snprintf",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    // Code that ends the firmware does not count.
+    assert!(text.contains("[OK] ok_assert"), "{text}");
 }

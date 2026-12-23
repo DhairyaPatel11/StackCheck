@@ -112,7 +112,7 @@ hand, then leave it out with `--skip FUNCTION`.
 stackcheck interrupts firmware.elf --su-dir build
 ```
 
-finds every interrupt handler and looks for three mistakes that the compiler accepts:
+finds every interrupt handler and looks for four mistakes that the compiler accepts:
 
 ```text
 [PRIORITY_TOO_HIGH] ADC_IRQHandler
@@ -121,9 +121,15 @@ finds every interrupt handler and looks for three mistakes that the compiler acc
 [NOT_FROM_ISR] USART2_IRQHandler
   IRQ 38, priority 5, needs 136 B
   xQueueGenericSend may only be called from a task (USART2_IRQHandler -> publish -> xQueueGenericSend). Use xQueueSendFromISR or xSemaphoreGiveFromISR.
+[RISKY_IN_ISR] UART_IRQHandler
+  malloc uses the heap (UART_IRQHandler -> store -> malloc). If it interrupts another malloc or free, the heap can be destroyed. Use a fixed buffer or a memory pool.
 ```
 
-The third is a main stack that is too small when interrupts interrupt each other. Only
+`RISKY_IN_ISR` also covers `printf`, C++ `new` and `delete`, `HAL_Delay` and waiting in
+Zephyr, with or without FreeRTOS. `snprintf` is only a note. If you know that a call is
+safe, for example because your `malloc` switches interrupts off, use `--skip HANDLER`.
+
+The fourth is a main stack that is too small when interrupts interrupt each other. Only
 the ELF is needed; `--su-dir` makes the stack sizes more exact. The web pages of
 puncover-rs show the same under **Interrupts**.
 
@@ -311,6 +317,7 @@ always fails the check, even when the reported path does not go through it.
 | `STACK_TOO_SMALL` | A task, or the main stack, needs more than there is | `tasks`, `interrupts` |
 | `UNRESOLVED_TASK` | A task's entry or stack size could not be read | `tasks` |
 | `NOT_FROM_ISR` | An interrupt handler can reach a FreeRTOS function that only tasks may call | `interrupts` |
+| `RISKY_IN_ISR` | An interrupt handler can reach the heap, `printf` or a delay | `interrupts` |
 | `PRIORITY_TOO_HIGH` | A handler calls FreeRTOS but is too urgent for it | `interrupts` |
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
 | `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
