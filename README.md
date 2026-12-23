@@ -60,6 +60,33 @@ internet connection and run no scripts. They are read again when you build again
 With `--gcc-tools-base C:/arm/bin/arm-none-eabi-` they also show the instructions of each
 function.
 
+## Explain a crash
+
+Paste what your HardFault handler printed into a file, or on the page **Crash** of
+`stackcheck ui`:
+
+```text
+stackcheck crash firmware.elf log.txt
+```
+
+```text
+Crash in read_offset at firmware.c:32
+  called from work at firmware.c:68
+
+[PRECISERR] A read or write at an address where nothing answers.
+  ...
+
+The address was 0x00000008 (BFAR): close to 0, so this was probably a null pointer.
+The instruction reads 4 B at r0 + 8, and r0 is 0x00000000.
+```
+
+It needs at least the PC, and is much better with LR and CFSR. It understands what Zephyr,
+NuttX, CmBacktrace and common handlers for FreeRTOS print, and values such as
+`"pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4"`. Compile with `-g` for files and lines.
+
+Use exactly the firmware file that crashed. StackCheck says so when the registers do not fit
+it. [How sure is it?](docs/FINDINGS.md#crashes)
+
 ## Check the DMA buffers
 
 Some RAM is connected to the processor only. A DMA buffer there compiles and links, but the
@@ -349,7 +376,7 @@ It says `REVIEW` if a function, variable or task is gone, or a check became wors
 
 ### Direct access for AI agents
 
-`stackcheck mcp --root .` offers `check`, `advise`, `compare`, `function` and `explain` over
+`stackcheck mcp --root .` offers `check`, `advise`, `compare`, `function`, `crash` and `explain` over
 the Model Context Protocol. It reads only below that folder and changes nothing. For Claude
 Code, put this into `.mcp.json` in your project:
 

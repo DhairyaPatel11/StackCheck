@@ -24,6 +24,7 @@
 | v0.17 | Semihosting that was left in | done |
 | v0.18 | Size of FreeRTOS's heap | done for heap_1, 2 and 4 |
 | v0.19 | Web pages for all results; honest savings, advice and an MCP server for AI agents | done; not tried with an AI client |
+| v0.20 | Explain a crash from its registers, with file and line | done; not tried with a crash on a chip |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -34,21 +35,20 @@ needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 1 | A crash is hard to explain | Register values from a fault, looked up in the firmware |
-| 2 | Two tasks use newlib's heap, which has no lock | `__malloc_lock` does nothing ([example](https://forums.freertos.org/t/6687)) |
-| 3 | The `.bin` file is enormous | A section with contents, stored far from the flash |
-| 4 | Unclear why a library function is linked | "Archive member included" in the map file; only the first reason is there |
-| 5 | Wrong start: vector table, first stack address, FPU, constructors | Vector table and reset code |
-| 6 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
-| 7 | Results name a function, but not the line | `.debug_line`, versions 2 to 5; also for SARIF and editors |
-| 8 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
-| 9 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
-| 10 | A FreeRTOS task returns | End of the task function |
-| 11 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
-| 12 | `malloc` grows into the main stack | `_sbrk` without a limit |
-| 13 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
-| 14 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
-| 15 | The web pages cannot be shared | A folder of HTML files |
+| 1 | Two tasks use newlib's heap, which has no lock | `__malloc_lock` does nothing ([example](https://forums.freertos.org/t/6687)) |
+| 2 | The `.bin` file is enormous | A section with contents, stored far from the flash |
+| 3 | Unclear why a library function is linked | "Archive member included" in the map file; only the first reason is there |
+| 4 | Wrong start: vector table, first stack address, FPU, constructors | Vector table and reset code |
+| 5 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
+| 6 | Results name a function, but not the line | `src/lines.rs` finds the line; still to be added to every result, SARIF and editors |
+| 7 | Unclear where flash and RAM went | Tree of folders whose sum is that of the linker, with a row for the rest |
+| 8 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
+| 9 | A FreeRTOS task returns | End of the task function |
+| 10 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
+| 11 | `malloc` grows into the main stack | `_sbrk` without a limit |
+| 12 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
+| 13 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
+| 14 | The web pages cannot be shared | A folder of HTML files |
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.

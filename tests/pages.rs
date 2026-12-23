@@ -130,12 +130,40 @@ fn a_function_shows_its_stack_before_its_code() {
     assert!(text.contains("Stack with calls") && text.contains("<h2>Instructions"));
 }
 
+#[test]
+fn a_crash_is_explained_from_pasted_text() {
+    let model = firmware("crash", None);
+    assert!(page(&model, "/crash/").contains("<textarea"));
+    let elf = model.memory.as_ref().unwrap();
+    let read = elf.functions.iter().find(|f| f.name == "read_offset");
+    let body = format!(
+        "registers=%3Cscript%3E+r0%3D0+pc%3D0x{:x}+cfsr%3D0x8200+bfar%3D0x8",
+        read.unwrap().address
+    );
+    let answer = server::respond(&model, "POST", "/crash/", &body);
+    let text = String::from_utf8(answer.body).unwrap();
+    assert!(!text.contains("<script") && text.contains("&lt;script&gt;"));
+    assert!(text.contains("<h2>In <a href=\"") && text.contains(">read_offset</a>"));
+    assert!(text.contains("PRECISERR") && text.contains("null pointer"));
+    let answer = server::respond(&model, "POST", "/crash/", "registers=hello");
+    assert!(String::from_utf8(answer.body)
+        .unwrap()
+        .contains("no register values"));
+    assert_eq!(server::respond(&model, "POST", "/memory/", "").status, 405);
+}
+
 /// The pages of 0.8.0 stay as they are.
 #[test]
 fn compat_has_none_of_this() {
     use stackcheck::puncover::Mode;
     let model = Collector::new(Mode::Compat { windows: false }, false);
-    for address in ["/problems/", "/stacks/", "/search/?q=a", "/code/"] {
+    for address in [
+        "/problems/",
+        "/stacks/",
+        "/search/?q=a",
+        "/code/",
+        "/crash/",
+    ] {
         assert_eq!(server::respond(&model, "GET", address, "").status, 404);
     }
     let text = String::from_utf8(server::respond(&model, "GET", "/", "").body).unwrap();

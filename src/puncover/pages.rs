@@ -3,6 +3,7 @@
 
 use super::html::{bytes, escape, Pages, Sort};
 use super::memory::Choice;
+use crate::crash::{self, Crash};
 use crate::folder::Checked;
 use crate::mcu::{self, percent, show, Mcu, Need, Part, Verdict};
 use crate::render::clean;
@@ -296,6 +297,109 @@ impl Pages<'_> {
             );
         }
         out + "</div>\n"
+    }
+
+    /// Explains the registers that a fault handler printed.
+    pub fn crash(&self, pasted: &str) -> String {
+        let mut out = "<h1>Explain a crash</h1>\n".to_owned();
+        if !pasted.trim().is_empty() {
+            let elf = self.collector.memory.as_ref();
+            let found = elf.map(|elf| {
+                let registers = crash::parse(pasted)?;
+                crash::explain(elf, &registers)
+            });
+            match found {
+                Some(Ok(found)) => out += &self.crashed(&found),
+                Some(Err(error)) => {
+                    let _ = writeln!(
+                        out,
+                        "<p><span class=\"is is-near\">{}</span></p>",
+                        text(&error.to_string())
+                    );
+                }
+                None => out += "<p>The firmware could not be read.</p>\n",
+            }
+        }
+        let _ = writeln!(
+            out,
+            "<form action=\"/crash/\" method=\"POST\">\n\
+             <p><label for=\"registers\">Paste what the fault handler printed. PC, LR and CFSR \
+             matter most.</label></p>\n\
+             <textarea class=\"form-control\" id=\"registers\" name=\"registers\" rows=\"12\" \
+             placeholder=\"R0 = 00000000  R1 = 00000010 ...&#10;LR = 0800010b  PC = 080000bc&#10;\
+             CFSR = 00008200  BFAR = 00000008\">{}</textarea>\n\
+             <p><button class=\"btn btn-default\" type=\"submit\">Explain</button></p>\n</form>\n\
+             <p class=\"secondary\">The text stays on this computer. The firmware must be the one \
+             that crashed. On the command line: <code>stackcheck crash firmware.elf log.txt</code></p>",
+            escape(pasted)
+        );
+        self.page("Crash", &out)
+    }
+
+    fn crashed(&self, found: &Crash) -> String {
+        let place = |place: &crash::Place| {
+            let start = place.address - place.offset;
+            let name = match self.collector.at_address(start.into()) {
+                Some(id) => {
+                    format!(
+                        "<a href=\"{}\">{}</a>",
+                        self.symbol_url(id),
+                        text(&place.function)
+                    )
+                }
+                None => text(&place.function),
+            };
+            let line = place.line.as_ref();
+            let line = line.map(|l| format!(" <code>{}</code>", text(&l.to_string())));
+            let line = line.unwrap_or(format!(" <code>+ 0x{:x}</code>", place.offset));
+            format!("{name}{line}")
+        };
+        let mut out = match &found.place {
+            Some(at) if found.place_is_late => format!("<h2>A little before {}</h2>\n", place(at)),
+            Some(at) => format!("<h2>In {}</h2>\n", place(at)),
+            None => "<h2>At an unknown place</h2>\n".into(),
+        };
+        if let Some(caller) = &found.caller {
+            let _ = writeln!(out, "<p>Called from {}</p>", place(caller));
+        }
+        if let Some(context) = &found.context {
+            let _ = writeln!(out, "<p>It ran {}.</p>", text(context));
+        }
+        for cause in &found.causes {
+            let _ = writeln!(
+                out,
+                "<div class=\"finding bad\"><span class=\"is is-bad\">{}</span>\
+                 <p>{}</p><p class=\"secondary\">{}</p></div>",
+                if cause.bit.is_empty() {
+                    "Cause"
+                } else {
+                    cause.bit
+                },
+                text(&cause.text),
+                text(cause.action)
+            );
+        }
+        if found.causes.is_empty() {
+            let _ = writeln!(
+                out,
+                "<p><span class=\"is is-open\">The cause is not known.</span></p>"
+            );
+        }
+        for detail in &found.details {
+            let _ = writeln!(out, "<p>{}</p>", text(detail));
+        }
+        if !found.notes.is_empty() {
+            let notes = found
+                .notes
+                .iter()
+                .map(|n| format!("<li>{}</li>\n", text(n)));
+            let _ = writeln!(
+                out,
+                "<h3>Notes</h3>\n<ul>\n{}</ul>",
+                notes.collect::<String>()
+            );
+        }
+        out
     }
 
     fn verdict(&self, mcu: Option<(&str, Verdict)>) -> String {

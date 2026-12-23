@@ -287,6 +287,33 @@ Limits:
 - Other output that only a debugger reads, such as ITM and RTT, does not stop the firmware
   by itself and is not looked for.
 
+## Crashes
+
+`stackcheck crash` uses the meaning that Arm's manuals give each bit of the fault registers, and
+the instruction at the PC. No crash was caused on a chip for this: the tests work out by hand
+which registers the processor would save for the compiled code in `examples/crash`. The forms of
+the text come from public posts and from the source of Zephyr, NuttX, CmBacktrace and Teensy.
+
+Compared with GCC's own tools on real firmware (FreeRTOS, a Teensy and a Nordic project):
+
+| What | Compared with | Compared | Different |
+|---|---|---:|---:|
+| File and line of an address | `addr2line` | 44,837 | 0 |
+| Which memory an instruction uses | `objdump` | 9,246 | 1, corrected (`tt` of ARMv8-M) |
+
+What it does not claim:
+
+- An address counts only if MMARVALID or BFARVALID is set.
+- After IMPRECISERR the PC is later than the cause, so the instruction there is not explained.
+- If the processor could not save the registers (STKERR, MSTKERR, STKOF), they may be wrong. Then
+  only the stack is named.
+- The bits stay set until somebody clears them. With several, some may be old.
+- The caller comes from LR, and only if there is a call right before that address. If the
+  function has already called another one, LR points into it, and the caller is not known.
+- The line is that of the debug information. GCC gives a value that is returned the line of the
+  closing brace.
+- Compressed debug information (`-gz`) is not read. Then there is no line.
+
 ## DMA buffers
 
 | Microcontroller | DMA1 and DMA2 cannot reach | Source |

@@ -10,7 +10,7 @@ use crate::json::{self, object, Value};
 use crate::puncover::{advice, collector::Collector};
 use crate::render::{self, clean, Format};
 use crate::su::StackUsage;
-use crate::{builds, deepest, err, explain, folder, mcu, savings, Error, Result};
+use crate::{builds, crash, deepest, err, explain, folder, mcu, savings, Error, Result};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -209,6 +209,7 @@ impl Server {
             "advise" => self.advise(&given),
             "compare" => self.compare(&given),
             "function" => self.function(&given),
+            "crash" => self.crash(&given),
             _ => explained(&given),
         });
         let (value, failed) = match found {
@@ -300,6 +301,13 @@ impl Server {
         let judged = pairs.iter().map(|p| (p, savings::judge(p, &expected)));
         let judged: Vec<_> = judged.collect();
         json::parse(render::savings(&judged, true, Format::Json).as_bytes())
+    }
+
+    fn crash(&self, given: &Given<'_>) -> Result<Value> {
+        let elf = Elf::read(&self.path(given.need("firmware")?)?)?;
+        let registers = crash::parse(given.need("registers")?)?;
+        let found = crash::explain(&elf, &registers)?;
+        json::parse(render::crash(&found, true).as_bytes())
     }
 
     fn function(&self, given: &Given<'_>) -> Result<Value> {
@@ -404,7 +412,7 @@ const MCU: Argument = text(
     "Microcontroller or board that it must fit, such as STM32F407VG.",
 );
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 6] = [
     Tool {
         name: "check",
         about: "Runs every check on the firmware in a build folder: stacks of RTOS tasks, interrupts, the main stack, DMA buffers, FreeRTOS's heap, semihosting and memory. Returns the problems, a line for each check, and what could not be checked.",
@@ -436,6 +444,14 @@ const TOOLS: [Tool; 5] = [
             FIRMWARE,
             text("name", true, "Its name, or file.c:name if several files have one."),
             SU_DIR,
+        ],
+    },
+    Tool {
+        name: "crash",
+        about: "Explains a HardFault or other crash from the registers that the fault handler printed: function, file and line, caller, the meaning of the fault registers, and the bad address. Notes say what is uncertain.",
+        arguments: &[
+            FIRMWARE,
+            text("registers", true, "What the fault handler printed, or values such as: pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4"),
         ],
     },
     Tool {

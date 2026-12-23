@@ -11,7 +11,8 @@ use stackcheck::puncover::{
 use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Status};
 use stackcheck::{
-    digest::sha256, elf::Elf, heap, interrupts, pointers, report::Report, startup, su::StackUsage,
+    digest::sha256, elf::Elf, heap, interrupts, lines, pointers, report::Report, startup,
+    su::StackUsage,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -782,4 +783,46 @@ fn the_heap_is_added_up() {
             }
         }
     });
+}
+
+/// File and line of every instruction, as `addr2line` gives them.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn lines_are_those_of_addr2line() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    for (name, option) in [
+        ("crash", "-gdwarf-2"),
+        ("crash", "-gdwarf-4"),
+        ("crash", "-gdwarf-5"),
+    ] {
+        let folder = format!("lines{option}/firmware.elf");
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
+        let options = ["-mcpu=cortex-m4", "-O2", option];
+        generate::single(name, &path, &options).unwrap();
+        let elf = Elf::read(path.to_str().unwrap()).unwrap();
+        let places = elf
+            .functions
+            .iter()
+            .flat_map(|f| (f.address..f.address + f.size).step_by(2));
+        let mut places: Vec<u32> = places.filter(|a| elf.is_code(*a)).collect();
+        places.sort_unstable();
+        places.dedup();
+        assert!(places.len() > 50);
+        let output = Command::new(format!("{prefix}addr2line"))
+            .arg("-e")
+            .arg(&path)
+            .args(places.iter().map(|a| format!("0x{a:x}")))
+            .output()
+            .unwrap();
+        let expected = String::from_utf8(output.stdout).unwrap();
+        let found = lines::find(&elf, &places);
+        assert_eq!(expected.lines().count(), found.len());
+        for (expected, found) in expected.lines().zip(found) {
+            let expected = expected.split(" (").next().unwrap();
+            let expected = expected.rsplit(['/', '\\']).next().unwrap();
+            let found = found.map_or("??:0".into(), |l| l.to_string());
+            let found = found.rsplit(['/', '\\']).next().unwrap().to_owned();
+            assert_eq!(found, expected.replace(":?", ":0"), "{option}");
+        }
+    }
 }

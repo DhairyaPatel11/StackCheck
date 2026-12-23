@@ -99,7 +99,9 @@ fn field(query: &str, name: &str) -> Option<String> {
 /// Answers one request. `target` is the part of the address after the host.
 pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) -> Response {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if !matches!(method, "GET" | "HEAD") && !(method == "POST" && path == "/rack/") {
+    if !matches!(method, "GET" | "HEAD")
+        && !(method == "POST" && matches!(path, "/rack/" | "/crash/"))
+    {
         return Response::error(405, "Method not allowed");
     }
     let sort = field(query, "sort")
@@ -118,6 +120,9 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
         "/stacks/" if collector.mode == Mode::Fixed => return Response::html(pages.stack_page()),
         "/search/" if collector.mode == Mode::Fixed => {
             return Response::html(pages.search(&field(query, "q").unwrap_or_default()));
+        }
+        "/crash/" if collector.mode == Mode::Fixed => {
+            return Response::html(pages.crash(&field(body, "registers").unwrap_or_default()));
         }
         "/advice/" if collector.mode == Mode::Fixed => return Response::html(pages.advice()),
         "/pointers/" if collector.mode == Mode::Fixed => return Response::html(pages.pointers()),

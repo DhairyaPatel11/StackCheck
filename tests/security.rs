@@ -4,6 +4,7 @@
 
 mod common;
 use common::{elf, func};
+use stackcheck::crash;
 use stackcheck::elf::Elf;
 use stackcheck::interrupts;
 use stackcheck::mcu;
@@ -426,4 +427,38 @@ fn damaged_firmware_never_crashes_the_result_pages() {
     }
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(shown > 0);
+}
+
+#[test]
+fn damaged_crash_reports_and_line_tables_never_crash() {
+    let firmware = load("crash/firmware.elf");
+    let log = "r0/a1: 0x00000000 R4: 00000001 00000002 00000003 LR [R14] = 8000123\n\
+        Precise data bus error\nCFSR: 8200 BFAR = 0x8 PC: 080000bc xPSR: 61000000\n\
+        MMFSR=1 BFSR=2 UFSR=3 HFSR=c0000002 SFSR=ff EXC_RETURN=fffffffd";
+    many(|random| {
+        let log = random.damage(log.as_bytes());
+        let elf = match random.below(3) {
+            0 => firmware.clone(),
+            _ => random.damage(&firmware),
+        };
+        let (Ok(elf), Ok(mut registers)) = (
+            Elf::parse(elf),
+            crash::parse(&String::from_utf8_lossy(&log)),
+        ) else {
+            return;
+        };
+        // Any place in the code, with any instruction
+        let any = 0x0800_0000 + random.below(0x180) as u32;
+        registers.values.insert(crash::Register::Pc, any);
+        registers
+            .values
+            .insert(crash::Register::Lr, any ^ random.below(64) as u32);
+        if random.below(2) == 0 {
+            let bits = 1 << random.below(32);
+            registers.values.insert(crash::Register::Cfsr, bits);
+        }
+        if let Ok(found) = crash::explain(&elf, &registers) {
+            let _ = (render::crash(&found, true), render::crash(&found, false));
+        }
+    });
 }

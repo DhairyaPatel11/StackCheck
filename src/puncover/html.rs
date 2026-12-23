@@ -334,6 +334,7 @@ impl Pages<'_> {
             ("/code/", "Code"),
             ("/pointers/", "Pointers"),
             ("/advice/", "Advice"),
+            ("/crash/", "Crash"),
         ] {
             let current = match name == title {
                 true => " aria-current=\"page\"",

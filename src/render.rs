@@ -3,6 +3,7 @@
 use crate::builds::{self, Change, Pair, Problem};
 use crate::calls::Limits;
 use crate::compare::Row;
+use crate::crash::{Cause, Crash, Place};
 use crate::deepest::{self, Deepest};
 use crate::dma::Dma;
 use crate::elf::{Elf, Function};
@@ -1859,6 +1860,90 @@ pub fn startup(found: &Startup, format: Format) -> String {
             let title = format!("StackCheck {}", issue.status.code());
             out += &annotation(&title, &format!("{function}: {}", issue.message));
         }
+    }
+    out
+}
+
+pub fn crash(found: &Crash, json: bool) -> String {
+    let place = |place: &Place| {
+        let near = if place.offset == 0 { "" } else { " + " };
+        let offset = match place.offset {
+            0 => String::new(),
+            offset => format!("0x{offset:x}"),
+        };
+        let line = place.line.as_ref();
+        let line = line.map(|l| format!(" at {}", clean(&l.to_string())));
+        let name = clean(&place.function);
+        format!("{name}{}", line.unwrap_or(format!("{near}{offset}")))
+    };
+    if json {
+        let place = |place: &Option<Place>| match place {
+            None => Value::Null,
+            Some(place) => object([
+                ("function", clean(&place.function).into()),
+                ("address", format!("0x{:08x}", place.address).into()),
+                ("offset", u64::from(place.offset).into()),
+                ("file", place.line.as_ref().map(|l| clean(&l.file)).into()),
+                (
+                    "line",
+                    place.line.as_ref().map(|l| u64::from(l.line)).into(),
+                ),
+            ]),
+        };
+        let cause = |cause: &Cause| {
+            object([
+                ("bit", cause.bit.into()),
+                ("meaning", cause.text.clone().into()),
+                ("action", cause.action.into()),
+            ])
+        };
+        let texts = |all: &[String]| all.iter().map(|s| clean(s)).collect::<Vec<_>>();
+        let value = object([
+            ("place", place(&found.place)),
+            ("place_is_only_near_the_cause", found.place_is_late.into()),
+            ("called_from", place(&found.caller)),
+            ("context", found.context.as_deref().map(clean).into()),
+            (
+                "causes",
+                found.causes.iter().map(cause).collect::<Vec<_>>().into(),
+            ),
+            ("details", texts(&found.details).into()),
+            ("notes", texts(&found.notes).into()),
+        ]);
+        return format!("{value}\n");
+    }
+    let mut out = match &found.place {
+        Some(at) if found.place_is_late => format!("Crash a little before {}\n", place(at)),
+        Some(at) => format!("Crash in {}\n", place(at)),
+        None => "Crash at an unknown place\n".into(),
+    };
+    if let Some(caller) = &found.caller {
+        let _ = writeln!(out, "  called from {}", place(caller));
+    }
+    if let Some(context) = &found.context {
+        let _ = writeln!(out, "  {}", clean(context));
+    }
+    for cause in &found.causes {
+        let bit = match cause.bit {
+            "" => String::new(),
+            bit => format!("[{bit}] "),
+        };
+        let _ = writeln!(out, "\n{bit}{}\n  {}", clean(&cause.text), cause.action);
+    }
+    if found.causes.is_empty() {
+        out += "\nThe cause is not known.\n";
+    }
+    if !found.details.is_empty() {
+        out += "\n";
+    }
+    for detail in &found.details {
+        let _ = writeln!(out, "{}", clean(detail));
+    }
+    if !found.notes.is_empty() {
+        out += "\n";
+    }
+    for note in &found.notes {
+        let _ = writeln!(out, "Note: {}", clean(note));
     }
     out
 }

@@ -390,7 +390,7 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
         graph: CallGraph::with_estimates(elf, usage.unwrap_or(&nothing)),
     };
 
-    let table = vector_table(&firmware, options.vectors.as_deref())?;
+    let table = vector_table(elf, &firmware.by_address, options.vectors.as_deref())?;
     let slots = slots(&firmware, table);
     // The entry that several interrupts share finds each handler in a table,
     // and each handler is counted on its own.
@@ -579,13 +579,22 @@ fn frame(float: bool) -> u64 {
     }
 }
 
+/// Address of the vector table, if there is exactly one.
+pub(crate) fn table(elf: &Elf) -> Option<u32> {
+    let functions = elf.functions.iter().map(|f| (f.address, f.clone()));
+    vector_table(elf, &functions.collect(), None).ok()
+}
+
 /// The table is found by its contents: the end of the stack, then the address
 /// the firmware starts at, then handlers.
-fn vector_table(firmware: &Firmware<'_>, given: Option<&str>) -> Result<u32> {
-    let elf = firmware.elf;
+fn vector_table(
+    elf: &Elf,
+    by_address: &BTreeMap<u32, Function>,
+    given: Option<&str>,
+) -> Result<u32> {
     let is_code = |address: Option<u32>| {
         let word = elf.word(address?)?;
-        let known = word & 1 == 1 && firmware.by_address.contains_key(&(word & !1));
+        let known = word & 1 == 1 && by_address.contains_key(&(word & !1));
         known.then_some(word & !1)
     };
     if let Some(text) = given {

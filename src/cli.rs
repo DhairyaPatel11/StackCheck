@@ -7,8 +7,8 @@ use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
-    builds, compare, deepest, digest, dma, err, explain, folder, heap, interrupts, map, mcp, mcu,
-    pointers, savings, startup, tasks, verify, Error, Result,
+    builds, compare, crash, deepest, digest, dma, err, explain, folder, heap, interrupts, map, mcp,
+    mcu, pointers, savings, startup, tasks, verify, Error, Result,
 };
 
 const HELP: &str = "\
@@ -145,6 +145,12 @@ USAGE
       --strict                 with --elf, as for verify
       --max-growth BYTES       fail if any function grows by more
       --old-tag TAG, --new-tag TAG
+
+  stackcheck crash FIRMWARE.elf LOG.txt [--json]
+      Explain a crash: where it was, who called it, and what the fault registers
+      mean. LOG.txt is what the fault handler printed; - reads it from the input.
+      Or give the values as one argument:
+      'pc=0x8001234 lr=0x8000f01 cfsr=0x8200 bfar=0x4'
 
   stackcheck advise FIRMWARE.elf [--su-dir DIR] [--json]
       List places where the firmware could use less memory. These are leads:
@@ -308,6 +314,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "advise" => run_advise(rest),
         "mcp" => run_mcp(rest),
         "ui" => run_ui(rest),
+        "crash" => run_crash(rest),
         "explain" => run_explain(rest),
         "inspect" => {
             let args = Args::parse(rest, &["FIRMWARE.elf"], &[], &["--json"])?;
@@ -346,6 +353,44 @@ pub fn run(args: &[String]) -> Result<Outcome> {
             ok(format!("Wrote {output}\n"))
         }
         other => err(format!("unknown command {other:?}; see stackcheck --help")),
+    }
+}
+
+fn run_crash(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(rest, &["FIRMWARE.elf", "LOG.txt"], &[], &["--json"])?;
+    let elf = Elf::read(&args.positional[0])?;
+    let log = &args.positional[1];
+    let text = if log == "-" {
+        use std::io::Read;
+        let mut data = Vec::new();
+        let input = std::io::stdin().lock();
+        let read = input.take(16 << 20).read_to_end(&mut data);
+        read.map_err(|e| Error(format!("cannot read the text: {e}")))?;
+        data
+    } else if log.contains('=') && !std::path::Path::new(log).exists() {
+        // The values themselves, as in "pc=0x8001234 lr=0x8000f01"
+        log.clone().into_bytes()
+    } else {
+        std::fs::read(log).map_err(|e| Error(format!("cannot read {log}: {e}")))?
+    };
+    let registers = crash::parse(&plain_text(&text))?;
+    let found = crash::explain(&elf, &registers)?;
+    Ok(Outcome {
+        stdout: render::crash(&found, args.option("--json").is_some()),
+        code: 0,
+    })
+}
+
+/// PowerShell writes UTF-16 with `>`.
+fn plain_text(data: &[u8]) -> String {
+    let wide = |order: fn([u8; 2]) -> u16| {
+        let units = data[2..].chunks_exact(2).map(|b| order([b[0], b[1]]));
+        String::from_utf16_lossy(&units.collect::<Vec<_>>())
+    };
+    match data {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(data).into_owned(),
     }
 }
 

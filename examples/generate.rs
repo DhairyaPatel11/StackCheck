@@ -75,6 +75,7 @@ pub fn generate(output: &Path) -> Result<(), String> {
             ("pointers", "-O2"),
             ("dma", "-O2"),
             ("heap", "-Os"),
+            ("crash", "-O2"),
         ] {
             let elf = output.join(name).join("firmware.elf");
             single(name, &elf, &["-mcpu=cortex-m4", level])?;
@@ -84,8 +85,7 @@ pub fn generate(output: &Path) -> Result<(), String> {
     })
 }
 
-/// `examples/interrupts`, `examples/pointers` or `examples/dma`. They need no
-/// report, and so no Puncover.
+/// The examples that need no report, and so no Puncover.
 pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String> {
     let prefix = env::var("STACKCHECK_GCC_PREFIX").ok();
     let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
@@ -100,8 +100,13 @@ pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String>
     } else {
         "../interrupts/link.ld"
     };
+    // Lines, but not the folder in which this was compiled.
+    let debug = format!("-fdebug-prefix-map={}=.", source.display());
+    let debug = ["-g", &debug];
+    let debug = if name == "crash" { &debug[..] } else { &[] };
     run(Command::new(gcc)
-        .current_dir(source)
+        .current_dir(&source)
+        .args(debug)
         .args(["-mthumb", "-ffreestanding", "-nostdlib", "-fno-lto"])
         .arg("-Wl,-z,max-page-size=4096")
         .args(options)

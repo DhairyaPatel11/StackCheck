@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck crash` explains the registers that a fault handler printed: function, line,
+  caller, cause and the bad address. Also as a web page and for AI agents.
 - `stackcheck ui` shows everything that `check` finds as web pages, without GCC tools. New
   pages: overview, problems, stacks with FreeRTOS's heap, and search. The pages have a new
   design with a dark version. `puncover-rs --compat` keeps the old one.

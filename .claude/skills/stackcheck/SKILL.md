@@ -7,7 +7,9 @@ argument-hint: "[folder or firmware.elf] [report.json] [function...]"
 Check the firmware named in: $ARGUMENTS
 
 1. If no files were given, look for a `.elf`, a Puncover `.json` report and `.su`
-   files, and say which you chose. For a demo use `examples/build/name-collision`.
+   files, and say which you chose. For a HardFault or registers from a crash, run
+   `stackcheck crash FIRMWARE.elf LOG.txt`, read the source at the place it names, and
+   pass on its notes. For a demo use `examples/build/name-collision`.
    If there is no report, or a whole folder was given, run `stackcheck check FOLDER`
    and go on with step 3. For a DMA transfer that never ends, run
    `stackcheck dma FIRMWARE.elf --mcu NAME`. For firmware that only runs with a debugger, run

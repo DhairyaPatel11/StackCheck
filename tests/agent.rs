@@ -174,6 +174,11 @@ fn agents_can_use_the_checks() {
     let firmware = r#"{"firmware":"examples/build/heap/firmware.elf","name":"xTaskCreate"}"#;
     let found = call(&mut server, "function", firmware);
     assert!(content(&found).0.line().contains("\"pvPortMalloc\""));
+    let crash = r#"{"firmware":"examples/build/crash/firmware.elf","registers":"pc=0 lr=8000123 cfsr=0x20000"}"#;
+    let found = call(&mut server, "crash", crash);
+    let (value, failed) = content(&found);
+    assert!(!failed && value.line().contains("INVSTATE"), "{value}");
+
     let found = call(&mut server, "explain", r#"{"code":"REVIEW"}"#);
     assert!(content(&found).0.get("limit").is_some());
     let both = r#"{"old":"examples/build/dma","new":"examples/build/dma"}"#;
@@ -230,7 +235,7 @@ fn the_newer_protocol_works_too() {
     assert_eq!(result.get("resultType"), Some(&"complete".into()));
     let found = ask("tools/list", meta);
     let tools = found.get("result").unwrap().get("tools").unwrap();
-    assert_eq!(tools.as_array().unwrap().len(), 5);
+    assert_eq!(tools.as_array().unwrap().len(), 6);
     let code = |answer: &Value| answer.get("error").unwrap().get("code").cloned();
     assert_eq!(code(&ask("tools/list", "")), Some(Value::Int(-32602)));
     let old = meta.replace("2026-07-28", "1999-01-01");

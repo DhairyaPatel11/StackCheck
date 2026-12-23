@@ -16,6 +16,7 @@ const SHF_WRITE: u32 = 1;
 const SHF_ALLOC: u32 = 2;
 const SHF_EXECINSTR: u32 = 4;
 const SHF_TLS: u32 = 0x400;
+const SHF_COMPRESSED: u32 = 0x800;
 const PT_LOAD: u32 = 1;
 const SHN_LORESERVE: u16 = 0xff00;
 const STT_NOTYPE: u8 = 0;
@@ -90,6 +91,8 @@ pub struct Elf {
     /// Size and name of the variable at an address.
     pub variables: BTreeMap<u32, (u32, String)>,
     pub build: Build,
+    /// Section with the names of the sections.
+    names: u16,
     /// Address the processor starts at.
     pub entry: u32,
 }
@@ -319,6 +322,7 @@ impl Elf {
             .and_then(|s| slice(&data, s.offset, s.size))
             .map_or_else(Build::default, build);
         let entry = word(24)? & !1;
+        let names_at = half(50)?;
         let elf = Self {
             data,
             sections,
@@ -333,6 +337,7 @@ impl Elf {
             objects,
             variables,
             build,
+            names: names_at,
             entry,
         };
         let sizes: BTreeMap<u32, u32> = elf.functions.iter().map(|f| (f.address, f.size)).collect();
@@ -658,6 +663,20 @@ impl Elf {
             }
         }
         found
+    }
+
+    /// Contents of a section that is not loaded, such as `.debug_line`.
+    /// `None` also if it is compressed.
+    pub fn section(&self, name: &str) -> Option<&[u8]> {
+        let names = self.sections.get(usize::from(self.names))?;
+        let names = slice(&self.data, names.offset, names.size)?;
+        let named = |s: &&Section| {
+            let tail = names.get(s.name as usize..).unwrap_or_default();
+            tail.starts_with(name.as_bytes()) && tail.get(name.len()) == Some(&0)
+        };
+        let found = self.sections.iter().find(named)?;
+        let plain = found.flags & SHF_COMPRESSED == 0 && found.kind != SHT_NOBITS;
+        slice(&self.data, found.offset, found.size).filter(|_| plain)
     }
 
     /// Whether `address` lies in a literal pool rather than in instructions.
