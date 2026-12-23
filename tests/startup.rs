@@ -100,3 +100,24 @@ fn a_function_can_look_for_a_debugger_first() {
     assert!(look(0xe000).passed());
     assert!(!look(0x4000).passed());
 }
+
+/// Without constants in the code, as with -mpure-code.
+#[test]
+fn an_address_built_by_two_instructions_is_used() {
+    // movw r3, #low; movt r3, #0x0800; str r3, [r1]; b .
+    let with = |low: u16| {
+        let code = [
+            0xf240,
+            0x0300 | low,
+            0xf6c0,
+            0x0300,
+            0x600b,
+            0xe7fe,
+            ASK[0],
+            ASK[1],
+        ];
+        firmware(&code, &[func("Reset_Handler", 0, 12), func("task", 12, 4)])
+    };
+    assert!(!checked(&with(13), &[]).passed());
+    assert!(checked(&with(12), &[]).passed());
+}

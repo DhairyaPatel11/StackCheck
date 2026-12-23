@@ -752,7 +752,8 @@ impl Priorities {
         let mut out = Self::default();
         let setter = |address: u32| {
             let name = firmware.plain(address);
-            SETTERS.iter().find(|(known, _)| *known == name)
+            let found = SETTERS.iter().find(|(known, _)| *known == name);
+            found.filter(|_| !changed(firmware.name(address)))
         };
         let mut callers: HashMap<u32, Vec<(u32, &Site)>> = HashMap::new();
         for (address, facts) in &firmware.facts {
@@ -924,8 +925,11 @@ impl Enabled {
         let mut callers: HashMap<u32, Vec<(u32, &Site)>> = HashMap::new();
         let enabler = |address: u32| {
             let name = firmware.plain(address);
-            ENABLERS.contains(&in_c_plus_plus(name).unwrap_or(name))
+            !changed(firmware.name(address))
+                && ENABLERS.contains(&in_c_plus_plus(name).unwrap_or(name))
         };
+        // Changes a bit of the control register, which may be this one.
+        let mut tick = None;
         for (address, facts) in &firmware.facts {
             if enabler(*address) {
                 continue;
@@ -939,6 +943,8 @@ impl Enabled {
                     (Some(TICK_CONTROL), Known::Const(value)) if value & 2 != 0 => {
                         out.numbers.entry(15).or_insert_with(|| name.to_owned());
                     }
+                    (Some(TICK_CONTROL), Known::Const(_)) => {}
+                    (Some(TICK_CONTROL), _) => tick = Some(name.to_owned()),
                     (Some(to), Known::Const(bits)) if ENABLE.contains(&to) => {
                         let first = FIRST_IRQ + (to - ENABLE.start) * 8;
                         for bit in (0..32).filter(|bit| bits >> bit & 1 == 1) {
@@ -956,6 +962,9 @@ impl Enabled {
                     _ => {}
                 }
             }
+        }
+        if let Some(name) = tick.filter(|_| !out.numbers.contains_key(&15)) {
+            out.unread.insert(name);
         }
         let all = firmware.by_address.keys().copied();
         let mut queue: Vec<(u32, Known)> = all
@@ -1102,6 +1111,11 @@ fn starts_with_svc(firmware: &Firmware<'_>) -> bool {
         start.contains(&firmware.plain(*address))
             && constants::calls_supervisor(firmware.elf, function)
     })
+}
+
+/// GCC made a copy of a function that takes other arguments.
+fn changed(name: &str) -> bool {
+    name.contains(".constprop") || name.contains(".isra")
 }
 
 /// The name of a C++ function that is in no class or namespace.

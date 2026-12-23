@@ -94,8 +94,12 @@ fn semihosting(
     let stored = elf.stored_code_addresses();
     let mut handles = BTreeSet::new();
     let mut careful = BTreeSet::new();
+    let mut taken = stored.clone();
     for (address, function) in functions {
         let facts = constants::facts(elf, function, &stored, &|_| false);
+        // Two instructions build the address, without a constant in between.
+        let built = facts.built.iter().filter(|a| *a & 1 == 1).map(|a| a & !1);
+        taken.extend(built);
         if facts.numbers.contains(&u32::from(SEMIHOSTING)) {
             handles.insert(*address);
         }
@@ -120,7 +124,7 @@ fn semihosting(
     // From the start first, then from what only an address leads to.
     let entry = elf.entry & !1;
     let first = [entry].into_iter().filter(|a| functions.contains_key(a));
-    let others = stored.iter().copied().filter(|a| functions.contains_key(a));
+    let others = taken.iter().copied().filter(|a| functions.contains_key(a));
     let mut before: HashMap<u32, Option<u32>> = HashMap::new();
     let mut reached: Vec<u32> = Vec::new();
     for root in first.chain(others) {

@@ -231,6 +231,20 @@ With heap_4, a heap that was 8 or 16 B too small failed, and the next larger one
 (`-O0`, `-Og`, `-O2`). `examples/heap` repeats this with a small stand-in for the kernel. It has not been
 compared with `xPortGetFreeHeapSize` on a board.
 
+A second look for wrong results, with 85 small programs around the same kernel, found
+eleven mistakes, which are corrected. The most serious: a task that sends a message from the
+heap in an endless loop was counted hundreds of times, so firmware without a mistake failed.
+In a comparison with 8 programs that also run on the PC (Cortex-M0+, M4 and M33, seven
+levels), no sum was too high.
+
+What counts, since other tasks run at the same time:
+
+- Memory that something may give back at a time that is not known, such as a message, only
+  counts at the moment when it is asked for. The same goes for a task that deletes itself.
+- In a loop without an end, one turn counts.
+- If there is no room for a request, the code behind it is followed again with the error. If
+  the firmware then asks for less, only that counts.
+
 Limits:
 
 - It is the least that is needed. Requests that depend on the device, a message or a variable
@@ -238,7 +252,9 @@ Limits:
   large enough.
 - FreeRTOS creates its idle task, and the queue and task for timers, in code that looks
   uncertain. These are known by their names in the kernel and count once.
-- Memory is added up as if it were in one piece. What tasks give back later is not followed.
+- Memory is added up as if it were in one piece.
+- Recursion, `switch` through a table and very long code are not followed to the end. If a
+  request may be missing for this reason, the function is named.
 - Functions called through a pointer, such as C++ constructors before `main`, are not
   followed.
 - A function that gets the address of a variable is expected to change only this variable and

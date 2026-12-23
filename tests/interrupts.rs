@@ -405,6 +405,18 @@ fn an_interrupt_without_a_handler_is_found() {
     // SysTick with and without its interrupt
     assert_eq!(write(0xe000_e010, 7), ["SysTick"]);
     assert!(write(0xe000_e010, 5).is_empty());
+    // Only a bit is changed, so it may be this one:
+    // ldr r3, =register; ldr r2, [r3]; str r2, [r3]; bx lr; the register
+    let found = starting(&[0x4b01, 0x681a, 0x601a, 0x4770, 0xe010, 0xe000], "other");
+    let said = |note: &String| note.starts_with("start switches interrupts whose");
+    assert!(found.stack.notes.iter().any(said), "{found:?}");
+
+    // GCC's copy of the function has no argument any more, so the 1 in r0 has
+    // another meaning.
+    let [a, b] = call(100, 160);
+    let code = [0xb510, 0x2001, a, b, 0xbd10];
+    let copy = starting(&code, "HAL_NVIC_EnableIRQ.constprop.0");
+    assert!(missing(&copy).is_empty());
 }
 
 /// It is a mistake even if no code seems to switch the interrupt on.

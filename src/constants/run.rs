@@ -18,6 +18,10 @@ use std::rc::Rc;
 const LONGEST: u32 = 10_000;
 const TOTAL: u32 = 500_000;
 const DEEPEST: usize = 48;
+/// For everything that is followed on its own, together.
+const ALTOGETHER: u32 = 8 * TOTAL;
+/// Notes in one loop, before it is taken for one without an end.
+const BUSY: usize = 100;
 
 /// What is decided outside when a function is called.
 pub enum Call {
@@ -340,6 +344,16 @@ fn wide(first: u16, second: u16, r: &[Known; 16], old: Flags) -> Result {
         // The number of the interrupt, and what holds interrupts back. All are
         // 0 in a task and at the start.
         0xf3e0 if matches!(second & 0xff, 5 | 16 | 17 | 19) => plain(rd, Some(0)),
+        // The flags come from a comparison of floating-point numbers, or out
+        // of a register: vmrs APSR_nzcv, fpscr and msr APSR.
+        0xeef0 if first & 15 == 1 && second & 0xff00 == 0xfa00 => Result {
+            flags: Some(Flags::default()),
+            ..NOTHING
+        },
+        0xf380 if second & 0xf0fc == 0x8000 => Result {
+            flags: Some(Flags::default()),
+            ..NOTHING
+        },
         _ => NOTHING,
     }
 }
@@ -482,6 +496,14 @@ pub struct Machine<'a, W: Watcher> {
     exposed: HashSet<u32>,
     running: Vec<u32>,
     steps: u32,
+    /// Those before the last `rest`.
+    earlier: u32,
+    /// Functions of which a part was not followed.
+    pub gaps: BTreeSet<u32>,
+    /// All functions that were followed.
+    pub visited: BTreeSet<u32>,
+    /// Something in a loop without an end was forgotten, except for one turn.
+    pub repeats: bool,
     /// How many unknown branches the run is inside of.
     unsure: u32,
     /// How many looks ahead it is inside of.
@@ -499,6 +521,10 @@ impl<'a, W: Watcher> Machine<'a, W> {
             exposed: HashSet::new(),
             running: Vec::new(),
             steps: 0,
+            earlier: 0,
+            gaps: BTreeSet::new(),
+            visited: BTreeSet::new(),
+            repeats: false,
             unsure: 0,
             ahead: 0,
             seen: HashMap::new(),
@@ -520,14 +546,30 @@ impl<'a, W: Watcher> Machine<'a, W> {
 
     /// Starts counting again, for something that runs on its own.
     pub fn rest(&mut self) {
-        self.steps = 0;
+        self.earlier = self.earlier.saturating_add(self.steps);
+        self.steps = match self.earlier < ALTOGETHER {
+            true => 0,
+            false => TOTAL,
+        };
+    }
+
+    /// Keeps only the first turn of a loop.
+    fn once(&mut self, first: usize) {
+        if self.watcher.mark() > first {
+            self.watcher.forget(first);
+            self.repeats = true;
+        }
     }
 
     pub fn run(&mut self, address: u32, arguments: &[Known; 4]) -> Outcome {
         let missing = !self.functions.contains_key(&address);
         if missing || self.running.len() >= DEEPEST || self.running.contains(&address) {
+            if !missing {
+                self.gaps.insert(address);
+            }
             return RETURNS;
         }
+        self.visited.insert(address);
         let arguments = arguments.map(|a| match a {
             // Places on another function's stack mean nothing here.
             Const(_) | Known::Near(_) => a,
@@ -574,11 +616,23 @@ impl<'a, W: Watcher> Machine<'a, W> {
         let mut own = 0;
         // What was known when a loop began again
         let mut turns = HashMap::new();
+        // For each beginning of a loop: what was noted when it was reached for
+        // the second time, and the last step at which it was.
+        let mut heads: BTreeMap<u32, (usize, u32)> = BTreeMap::new();
+        // The loop that a run of `own` steps ends in
+        let endless = |heads: &BTreeMap<u32, (usize, u32)>, own: u32| {
+            let still = heads.values().filter(|(_, last)| *last > own / 2);
+            still.map(|(mark, _)| *mark).min()
+        };
         loop {
             if self.tired() {
+                if let Some(first) = endless(&heads, own) {
+                    self.once(first);
+                }
                 return Some(RETURNS);
             }
             let Some(one) = code.get(&at) else {
+                self.gaps.insert(address);
                 return Some(RETURNS);
             };
             let condition = conditions.pop_front();
@@ -592,7 +646,9 @@ impl<'a, W: Watcher> Machine<'a, W> {
             // A loop that takes too long is followed like one with an unknown end.
             // Without a branch in it, there is no end at all.
             let branch = branch_condition(one).is_some();
-            if own <= if branch { LONGEST } else { 2 * LONGEST } {
+            let mark = self.watcher.mark();
+            let busy = branch && heads.values().any(|(first, _)| mark > first + BUSY);
+            if !busy && own <= if branch { LONGEST } else { 2 * LONGEST } {
                 let next = self.next(address, at, one, &state, flags, condition);
                 if next.exposed && slots {
                     return None;
@@ -619,8 +675,12 @@ impl<'a, W: Watcher> Machine<'a, W> {
                         // Nothing has changed since the last time, so it goes
                         // on like this forever.
                         if at <= from {
+                            let mark = self.watcher.mark();
+                            heads.entry(at).or_insert((mark, own)).1 = own;
                             let now = (state.clone(), flags);
                             if turns.get(&at) == Some(&now) {
+                                let first = heads[&at].0;
+                                self.once(first);
                                 return Some(Outcome {
                                     returns: false,
                                     ..RETURNS
@@ -634,6 +694,10 @@ impl<'a, W: Watcher> Machine<'a, W> {
                 }
             }
             // Not known which way it goes
+            if let Some(first) = endless(&heads, own).filter(|_| busy || own > LONGEST) {
+                self.once(first);
+            }
+            heads.clear();
             conditions.clear();
             own = 0;
             self.unsure += 1;
@@ -752,6 +816,7 @@ impl<'a, W: Watcher> Machine<'a, W> {
                 continue;
             }
             let Some(one) = code.get(&at).filter(|_| !self.tired()) else {
+                self.gaps.insert(function);
                 found.ends.insert(at, (Some(Unknown), false));
                 continue;
             };
@@ -855,6 +920,17 @@ impl<'a, W: Watcher> Machine<'a, W> {
         }
 
         if let Some((to, _)) = flow.call {
+            let name = self.functions.get(&to).map_or("", |f| f.name.as_str());
+            if let Some(kind) = name.strip_prefix("__gnu_thumb1_case_") {
+                match known(r[0]).and_then(|n| self.case(kind, after, n)) {
+                    Some(to) => next.add(self.elf, to, new, Flags::default()),
+                    None => {
+                        self.gaps.insert(function);
+                        next.returns = Some(Unknown);
+                    }
+                }
+                return next;
+            }
             let helper = self.helper(to, &r);
             if let (Some((low, high)), Some(true), true) = (helper, runs, flow.falls) {
                 (new.r[0], new.r[1]) = (Const(low), Const(high));
@@ -874,6 +950,7 @@ impl<'a, W: Watcher> Machine<'a, W> {
             return next;
         }
         if flow.lost || flow.stored {
+            self.gaps.insert(function);
             next.returns = Some(Unknown);
             return next;
         }
@@ -914,6 +991,29 @@ impl<'a, W: Watcher> Machine<'a, W> {
             }
         }
         next
+    }
+
+    /// Where a `switch` goes on Cortex-M0. The table is behind the call.
+    fn case(&self, kind: &str, table: u32, number: u32) -> Option<u32> {
+        let byte = |at: u32| {
+            let word = self.elf.word(at & !3)?;
+            Some(word.to_le_bytes()[(at & 3) as usize])
+        };
+        let half = |at: u32| Some(u16::from_le_bytes([byte(at)?, byte(at.checked_add(1)?)?]));
+        let places = |size: u32| table.checked_add(number.checked_mul(size)?);
+        let distance = match kind {
+            "uqi" => u32::from(byte(places(1)?)?) * 2,
+            "sqi" => (i32::from(byte(places(1)?)? as i8) * 2) as u32,
+            "uhi" => u32::from(half(places(2)?)?) * 2,
+            "shi" => (i32::from(half(places(2)?)? as i16) * 2) as u32,
+            "si" => {
+                let table = table.checked_add(3)? & !3;
+                let word = self.elf.word(table.checked_add(number.checked_mul(4)?)?)?;
+                return Some(table.wrapping_add(word) & !1);
+            }
+            _ => return None,
+        };
+        Some(table.wrapping_add(distance))
     }
 
     /// What GCC's own functions calculate on processors that cannot.
