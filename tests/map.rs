@@ -99,6 +99,15 @@ fn flash_at_address_zero_works() {
     assert_eq!(map.regions[0].used, 0x128, "debug sections are not in it");
 }
 
+/// A name like that of a debug section does not take a section out of memory.
+#[test]
+fn only_sections_without_an_address_are_left_out() {
+    let named = MAP.replacen("\n.bss ", "\n.line_buffers ", 1);
+    assert!(named.contains(".line_buffers"));
+    let used = |text: &str| parse(text).unwrap().regions[1].used;
+    assert_eq!(used(&named), used(MAP));
+}
+
 #[test]
 fn ideas_need_a_reason() {
     assert!(map().ideas.is_empty(), "{:?}", map().ideas);
@@ -123,13 +132,15 @@ fn what_is_not_a_map_is_an_error() {
         .filter(|l| !l.starts_with("FLASH") && !l.starts_with("RAM"))
         .map(|l| format!("{l}\n"))
         .collect();
-    let nothing = MAP.split("\n.text").next().unwrap();
+    let nothing = MAP.split("\n.text").next().unwrap().to_owned() + "\nOUTPUT(a.elf elf32)\n";
+    let last = MAP.split("OUTPUT(").next().unwrap();
     for (text, expected) in [
         ("", "not a map file"),
         ("VMA LMA Size Align Out In Symbol", "not a map file"),
         (cut, "not complete"),
         (&no_memory, "no MEMORY"),
-        (nothing, "no sections"),
+        (&nothing, "no sections"),
+        (last, "not complete"),
     ] {
         let error = parse(text).unwrap_err().0;
         assert!(error.contains(expected), "{expected}: {error}");

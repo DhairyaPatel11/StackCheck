@@ -259,6 +259,9 @@ fn pair(old: Option<&Checked>, new: &Checked, limits: &Limits) -> Pair {
     }
     let known = |reason: &&String| old.map_or(true, |o| !o.failed.contains(reason));
     pair.failed = new.failed.iter().filter(known).cloned().collect();
+    if new.need.is_none() && pair.failed.is_empty() {
+        pair.failed.extend(new.failed.iter().cloned());
+    }
     // A limit that cannot be checked must not look like a pass.
     if let Some(old) = old {
         let unread =

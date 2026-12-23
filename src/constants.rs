@@ -148,6 +148,8 @@ pub struct Facts {
     pub stores: Vec<Store>,
     /// Constants built by `movt`, which are mostly addresses.
     pub built: BTreeSet<u32>,
+    /// Everything large enough to be an address that was in a register.
+    pub numbers: BTreeSet<u32>,
     pub writes: Vec<Write>,
     /// Values given to `basepri`, which holds back less urgent interrupts.
     pub masks: Vec<Known>,
@@ -422,6 +424,14 @@ pub fn facts(
         found.asks_for_interrupt |= one.first == 0xf3ef && one.second & 0xf0ff == 0x8005;
         let mut after = state;
         let flow = step(elf, *at, one, &mut after);
+        for (old, new) in before.iter().zip(&after.r) {
+            match new {
+                Const(value) | Near(value) if old != new && *value >= FIRST_VARIABLE => {
+                    found.numbers.insert(*value);
+                }
+                _ => {}
+            }
+        }
         if one.length == 4 && one.first & 0xfbf0 == 0xf2c0 && one.second & 0x8000 == 0 {
             if let Const(value) = after.r[usize::from(one.second >> 8 & 15)] {
                 found.built.insert(value);

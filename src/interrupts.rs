@@ -998,13 +998,20 @@ fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
     let mut seen = HashSet::from([start]);
     let mut queue = std::collections::VecDeque::from([start]);
     let mut formats = BTreeSet::new();
+    let mut choosing = BTreeSet::new();
     while let Some(at) = queue.pop_front() {
         // Functions that ask whether an interrupt is running choose themselves.
-        if firmware
-            .facts
-            .get(&at)
-            .is_some_and(|f| f.asks_for_interrupt)
-        {
+        // The handler knows that it is one, and asks which.
+        let asks = |f: &Facts| f.asks_for_interrupt;
+        if at != start && firmware.facts.get(&at).is_some_and(asks) {
+            let (below, _) = firmware.graph.reachable(at);
+            let risky = |a: &u32| {
+                let name = firmware.plain(*a);
+                HEAP.contains(&name) || name == "HAL_Delay" || ZEPHYR_THREAD_ONLY.contains(&name)
+            };
+            if below.iter().any(risky) {
+                choosing.insert(firmware.name(at).to_owned());
+            }
             continue;
         }
         for to in firmware.graph.callees(at) {
@@ -1027,6 +1034,11 @@ fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
             } else {
                 if FORMAT.contains(&name) || PRINT.contains(&name) {
                     formats.insert(firmware.name(to).to_owned());
+                    // It does not use the heap, but may wait for its output.
+                    if PRINT.contains(&name) {
+                        from.insert(to, at);
+                        queue.push_back(to);
+                    }
                 } else if !FAILURE.contains(&name) && !firmware.only_stops(to, 3) {
                     from.insert(to, at);
                     queue.push_back(to);
@@ -1047,6 +1059,13 @@ fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
                 message: format!("{what} {problem}{doubt}"),
             });
         }
+    }
+    if !choosing.is_empty() {
+        let names: Vec<String> = choosing.into_iter().collect();
+        row.notes.push(format!(
+            "{} asks whether an interrupt is running. It can use the heap or wait, and whether it does so here is not checked.",
+            names.join(", ")
+        ));
     }
     if !formats.is_empty() {
         let names: Vec<String> = formats.into_iter().collect();

@@ -241,3 +241,14 @@ fn every_format_shows_the_changes() {
         "{text}"
     );
 }
+
+/// Two builds that cannot be read are no comparison.
+#[test]
+fn nothing_read_is_never_a_pass() {
+    let place = folder("unread");
+    let whole = image(30, &[func("main", 0, 20)]);
+    put(&place, "old.elf", &whole[..100]);
+    put(&place, "new.elf", &whole[..100]);
+    let (code, text) = compare(place.join("old.elf"), place.join("new.elf"), &[]);
+    assert!(code == 2 && text.contains("NOT_CHECKED"), "{text}");
+}

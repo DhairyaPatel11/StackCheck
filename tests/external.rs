@@ -623,7 +623,7 @@ fn buffers_are_right_or_unknown() {
                     generate::single("dma", &path, &[processor, level]).unwrap();
                     let elf = Elf::read(path.to_str().unwrap()).unwrap();
                     let found = stackcheck::dma::check(&elf, Some("STM32F407VG"), &[]).unwrap();
-                    assert_eq!(found.rows.len(), 15, "{processor} {level}: {found:?}");
+                    assert_eq!(found.rows.len(), 21, "{processor} {level}: {found:?}");
                     for row in &found.rows {
                         let expected = match row.function.split('_').next().unwrap() {
                             "ok" => Status::Ok,

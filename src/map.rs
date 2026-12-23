@@ -162,6 +162,10 @@ pub fn parse(text: &str) -> Result<Map> {
             "the linker script has no MEMORY block, so the sizes of flash and RAM are not known",
         );
     }
+    // The linker writes this last, also if the firmware is too big.
+    if !text.lines().any(|line| line.starts_with("OUTPUT(")) {
+        return err("the map file is not complete");
+    }
     let outputs = sections(lines);
     if outputs.iter().all(|o| o.size == 0) {
         return err(
@@ -312,8 +316,9 @@ fn sections<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Output<'a>> {
     for output in &mut outputs {
         output.inputs.retain(|i| !i.file.is_empty());
     }
+    // They have no address. Something in memory may have such a name too.
     let tool = |name: &str| NOT_IN_MEMORY.iter().any(|p| name.starts_with(p));
-    outputs.retain(|o| o.size > 0 && !tool(o.name));
+    outputs.retain(|o| o.size > 0 && (o.start > 0 || !tool(o.name)));
     // Everything else that is not in memory has address 0 as well.
     let mut at_zero = 0;
     outputs.retain(|o| {

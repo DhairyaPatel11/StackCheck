@@ -32,7 +32,8 @@ pub enum Family {
 }
 
 const CCM: Range<u32> = 0x1000_0000..0x1001_0000;
-const ITCM: Range<u32> = 0..0x1_0000;
+/// 16 KB in most chips, and up to 256 KB in the H72 and H73.
+const ITCM: Range<u32> = 0..0x4_0000;
 const DTCM: Range<u32> = 0x2000_0000..0x2002_0000;
 /// All that the BDMA of the H7 can reach: SRAM4 and the backup RAM.
 const BDMA: [Range<u32>; 2] = [0x3800_0000..0x3801_0000, 0x3880_0000..0x3880_1000];
@@ -66,7 +67,9 @@ impl Family {
 
     fn unreachable(self) -> &'static [(Range<u32>, &'static str)] {
         match self {
-            Family::F4 | Family::F3 | Family::G4 => &[(CCM, "CCM RAM")],
+            Family::F3 | Family::G4 => &[(CCM, "CCM RAM")],
+            // An F7 that was recognised by its registers counts as an F4.
+            Family::F4 => &[(CCM, "CCM RAM"), (ITCM, "ITCM RAM")],
             Family::F7 => &[(ITCM, "ITCM RAM")],
             Family::H7 => &[(ITCM, "ITCM RAM"), (DTCM, "DTCM RAM")],
             Family::Plain => &[],
@@ -210,6 +213,8 @@ const USERS: &[(&str, &[u8])] = &[
     ("DMAEx_List_Start_IT", &[]),
     ("CRYP_Encrypt_DMA", &[]),
     ("CRYP_Decrypt_DMA", &[]),
+    ("SDEx_ConfigDMAMultiBuffer", &[1, 2]),
+    ("MMCEx_ConfigDMAMultiBuffer", &[1, 2]),
     ("DMA2D_CLUTLoad", &[]),
     ("DMA2D_CLUTLoad_IT", &[]),
     ("DMA2D_CLUTStartLoad", &[]),
@@ -217,7 +222,8 @@ const USERS: &[(&str, &[u8])] = &[
 ];
 
 /// ST's LL functions, if the compiler did not copy them into their callers.
-const LOW_LEVEL: [(&str, &[u8]); 4] = [
+const LOW_LEVEL: [(&str, &[u8]); 5] = [
+    ("LL_DMA_Init", &[]),
     ("LL_DMA_SetMemoryAddress", &[2]),
     ("LL_DMA_SetMemory1Address", &[2]),
     ("LL_DMA_ConfigAddresses", &[2, 3]),
@@ -248,6 +254,88 @@ fn user(name: &str, family: Option<Family>, old_library: bool) -> Option<&'stati
     (name.ends_with("_DMA") && !other).then_some(&[])
 }
 
+/// What follows `HAL_` or `LL_` in the names of ST's drivers. Other names are
+/// functions of the project that only look like it.
+const DRIVERS: [&str; 76] = [
+    "ADC",
+    "ADCEx",
+    "CAN",
+    "CEC",
+    "COMP",
+    "CORDIC",
+    "CORTEX",
+    "CRC",
+    "CRCEx",
+    "CRYP",
+    "CRYPEx",
+    "DAC",
+    "DACEx",
+    "DCMI",
+    "DCMIEx",
+    "DFSDM",
+    "DFSDMEx",
+    "DMA",
+    "DMA2D",
+    "DMAEx",
+    "DSI",
+    "ETH",
+    "EXTI",
+    "FDCAN",
+    "FLASH",
+    "FLASHEx",
+    "FMAC",
+    "FMPI2C",
+    "FMPI2CEx",
+    "FMPSMBUS",
+    "GPIO",
+    "HASH",
+    "HASHEx",
+    "HCD",
+    "HRTIM",
+    "HSEM",
+    "I2C",
+    "I2CEx",
+    "I2S",
+    "I2SEx",
+    "IRDA",
+    "IWDG",
+    "JPEG",
+    "LPTIM",
+    "LPUART",
+    "LTDC",
+    "LTDCEx",
+    "MDIOS",
+    "MDMA",
+    "MMC",
+    "MMCEx",
+    "NAND",
+    "NOR",
+    "NVIC",
+    "OPAMP",
+    "OSPI",
+    "PCD",
+    "PWR",
+    "PWREx",
+    "QSPI",
+    "RCC",
+    "RCCEx",
+    "RNG",
+    "RTC",
+    "SAI",
+    "SAIEx",
+    "SD",
+    "SDEx",
+    "SDRAM",
+    "SMARTCARD",
+    "SMBUS",
+    "SPDIFRX",
+    "SPI",
+    "SRAM",
+    "SWPMI",
+    "SYSTICK",
+];
+const MORE_DRIVERS: [&str; 7] = ["TIM", "TIMEx", "UART", "UARTEx", "USART", "WWDG", "SPIEx"];
+
 /// ST's own drivers pass buffers on from their structures. Only the calls to
 /// them count.
 fn is_driver(function: &Function) -> bool {
@@ -258,7 +346,12 @@ fn is_driver(function: &Function) -> bool {
     let file = function.source.as_deref().unwrap_or_default();
     let file = file.to_ascii_lowercase();
     let library = file.starts_with("stm32") && (file.contains("_hal") || file.contains("_ll_"));
-    name.starts_with("HAL_") || name.starts_with("LL_") || library
+    let own = name
+        .strip_prefix("HAL_")
+        .or_else(|| name.strip_prefix("LL_"));
+    let driver = own.and_then(|rest| rest.split('_').next());
+    let known = |d: &str| DRIVERS.contains(&d) || MORE_DRIVERS.contains(&d);
+    library || driver.is_some_and(known)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -300,6 +393,28 @@ fn register(family: Family, address: u32) -> Option<Register> {
             first.or(basic)
         }
     }
+}
+
+/// The same for one of several channels. The compiler may have moved a part of
+/// the index into the address.
+fn some_register(family: Family, at: u32) -> Option<Register> {
+    let step: i32 = match family {
+        Family::F4 | Family::F7 => 0x18,
+        Family::H7 if at < 0x5000_0000 => 0x18,
+        _ => 0x14,
+    };
+    let mut places = (-8..=8).map(|n| at.wrapping_add_signed(n * step));
+    places.find_map(|at| register(family, at))
+}
+
+/// Whether an address register is this far from the beginning of a channel or
+/// of a whole controller.
+fn is_offset(offset: u32) -> bool {
+    let of = |first: u32, step: u32| {
+        let inside = offset.checked_sub(first).filter(|o| *o < 8 * step);
+        inside.is_some_and(|o| matches!(o % step, 8 | 12 | 16))
+    };
+    matches!(offset, 8 | 12 | 16) || of(0x10, 0x18) || of(8, 0x14)
 }
 
 /// Where in the firmware a buffer is.
@@ -359,7 +474,7 @@ pub fn check(elf: &Elf, chosen: Option<&str>, skipped: &[String]) -> Result<Dma>
     firmware.search(family);
 
     let mut rows: Vec<Row> = Vec::new();
-    let judge = Judge::new(elf, family);
+    let judge = Judge::new(&firmware, family);
     for (function, user, basic, place) in &firmware.found {
         let function = firmware.functions.get(function);
         let mut row = Row {
@@ -405,7 +520,7 @@ impl<'a> Firmware<'a> {
         for function in &elf.functions {
             functions.entry(function.address).or_insert(function);
         }
-        let stored = elf.stored_code_addresses();
+        let mut stored = elf.stored_code_addresses();
         let named = |a: u32| functions.get(&a).map_or("", |f| f.name.as_str());
         let is_switch = |to: u32| named(to).starts_with("__gnu_thumb1_case");
         let mut facts = HashMap::new();
@@ -418,6 +533,15 @@ impl<'a> Firmware<'a> {
                     calls.push((*address, site.arguments));
                 }
             }
+            // An address in two halves is stored nowhere. If it is not only
+            // for a call right here, the function may be called elsewhere.
+            let called: HashSet<u32> = {
+                let through = one.sites.iter().filter(|s| s.through_register);
+                through.map(|s| s.to).collect()
+            };
+            let kept = one.built.iter().filter(|a| *a & 1 == 1).map(|a| a & !1);
+            let kept = kept.filter(|a| functions.contains_key(a) && !called.contains(a));
+            stored.extend(kept.collect::<Vec<_>>());
             facts.insert(*address, one);
         }
         Self {
@@ -429,6 +553,34 @@ impl<'a> Firmware<'a> {
             steps: 0,
             found: BTreeSet::new(),
         }
+    }
+
+    /// All numbers of the program that may be addresses.
+    fn addresses(&self) -> BTreeSet<u32> {
+        let mut all = BTreeSet::new();
+        for (address, facts) in &self.facts {
+            if !self.functions.get(address).is_some_and(|f| is_driver(f)) {
+                all.extend(&facts.numbers);
+            }
+        }
+        for (start, (size, _)) in &self.elf.variables {
+            let words = (0..*size / 4).map(|n| start.saturating_add(n * 4));
+            all.extend(words.map_while(|at| self.elf.word(at)));
+        }
+        all
+    }
+
+    /// Whether some code gives the processor a second stack, as kernels do.
+    fn sets_task_stack(&self) -> bool {
+        let sizes = self.elf.code_sizes();
+        self.functions.values().any(|function| {
+            let mut whole = (*function).clone();
+            whole.size = sizes.get(&function.address).copied().unwrap_or(whole.size);
+            let code = self.elf.code(&whole).unwrap_or_default();
+            // msr psp, rN
+            let mut pairs = code.windows(4).step_by(2);
+            pairs.any(|b| b[0] & 0xf0 == 0x80 && b[1..] == [0xf3, 0x09, 0x88])
+        })
     }
 
     /// The address of the clock registers tells some families apart.
@@ -501,9 +653,6 @@ impl<'a> Firmware<'a> {
             }
         }
         // Registers that are written without a library.
-        if family.is_none() {
-            return;
-        }
         for (address, function) in &functions {
             if is_driver(function) {
                 continue;
@@ -537,21 +686,46 @@ impl<'a> Firmware<'a> {
             }
             let mut passed_on = false;
             match open.register {
-                Some((Known::Const(base), offset)) => {
-                    let kind = family.and_then(|f| register(f, base.wrapping_add(offset)));
+                Some((base @ (Known::Const(start) | Known::Near(start)), offset)) => {
+                    let one = matches!(base, Known::Const(_));
+                    let register = if one { register } else { some_register };
+                    let at = start.wrapping_add(offset);
+                    let kind = match family {
+                        Some(family) => register(family, at),
+                        // Without a name, only what is one for some family,
+                        // and gets the address of something in RAM.
+                        None => {
+                            let ram = matches!(
+                                open.value,
+                                Known::Const(0x1000_0000..=0x3fff_ffff)
+                                    | Known::Argument(_)
+                                    | Known::Field { .. }
+                            );
+                            let all = [Family::F4, Family::F3, Family::H7].into_iter();
+                            let mut all = all.filter_map(|f| register(f, at));
+                            all.find(|kind| ram && *kind != Register::Other)
+                        }
+                    };
                     let Some(kind) = kind else { continue };
                     open.optional = kind == Register::Other;
                     open.basic = kind == Register::Basic;
                     open.register = None;
                 }
-                Some((Known::Argument(_) | Known::Field { .. }, 8 | 12 | 16)) => passed_on = true,
+                Some((Known::Argument(_) | Known::Field { .. }, offset)) if is_offset(offset) => {
+                    passed_on = true;
+                }
                 Some(_) => continue,
                 None => {}
             }
             let place = match open.value {
                 _ if passed_on => None,
                 Known::Argument(_) | Known::Field { .. } => None,
-                Known::Const(at) | Known::Near(at) => Some(Place::At(at)),
+                Known::Const(at) => Some(Place::At(at)),
+                // Only the beginning of a variable shows where the sum is.
+                Known::Near(at) if in_variable(self.elf, at) => Some(Place::At(at)),
+                Known::Near(at) => Some(Place::Unknown(format!(
+                    "its address is calculated from 0x{at:X} and a value that is not known"
+                ))),
                 Known::Frame(_) | Known::Stack => Some(Place::Stack),
                 Known::Memory { at, .. } => Some(Place::Unknown(format!(
                     "its address is read from {}",
@@ -604,6 +778,11 @@ impl<'a> Firmware<'a> {
     }
 }
 
+fn in_variable(elf: &Elf, at: u32) -> bool {
+    let near = elf.variables.range(..=at).next_back();
+    near.is_some_and(|(start, (size, _))| at - start < *size)
+}
+
 /// Name of the variable at an address, or the address.
 fn variable(elf: &Elf, at: u32) -> String {
     let near = elf.variables.range(..=at).next_back();
@@ -618,13 +797,16 @@ struct Judge<'a> {
     family: Option<Family>,
     /// Where the main stack begins.
     stack: Option<u32>,
-    rtos: bool,
+    /// There are tasks, of any kernel.
+    other_stacks: bool,
     /// Memory that the DMA cannot reach holds something of this firmware.
     in_use: Option<String>,
 }
 
 impl<'a> Judge<'a> {
-    fn new(elf: &'a Elf, family: Option<Family>) -> Self {
+    fn new(firmware: &Firmware<'a>, family: Option<Family>) -> Self {
+        let elf = firmware.elf;
+        let used = firmware.addresses();
         let parts = elf.memory_parts();
         // The vector table: the first stack address, then the start code.
         let stack = parts.iter().find_map(|part| {
@@ -644,6 +826,12 @@ impl<'a> Judge<'a> {
             if let Some(part) = part {
                 in_use = in_use.or(Some(format!("{name} holds {}", part.name)));
             }
+            // Memory that no section describes, such as a pool at a fixed place.
+            // Small numbers are mostly no addresses.
+            let mut used = used.iter().filter(|_| range.start > 0);
+            if let Some(at) = used.find(|a| range.contains(a)) {
+                in_use = in_use.or(Some(format!("the code uses 0x{at:X} in the {name}")));
+            }
             match stack {
                 Some(stack) if overlaps(stack - 1, 1) => {
                     in_use = in_use.or(Some(format!("{name} holds the main stack")));
@@ -656,7 +844,7 @@ impl<'a> Judge<'a> {
             elf,
             family,
             stack,
-            rtos: has_rtos(elf),
+            other_stacks: has_rtos(elf) || firmware.sets_task_stack(),
             in_use,
         }
     }
@@ -675,7 +863,7 @@ impl<'a> Judge<'a> {
                     row.function
                 ));
                 // Tasks have stacks elsewhere.
-                self.stack.filter(|_| !self.rtos).map(|s| s - 1)
+                self.stack.filter(|_| !self.other_stacks).map(|s| s - 1)
             }
             Place::Unknown(_) => {
                 row.buffer = "unknown".into();

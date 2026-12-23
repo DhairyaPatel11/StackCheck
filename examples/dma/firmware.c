@@ -12,9 +12,11 @@ volatile uint32_t device;
 #define HAL __attribute__((noipa))
 
 typedef struct { volatile uint32_t CR, NDTR, PAR, M0AR, M1AR, FCR; } Stream;
+typedef struct { volatile uint32_t LISR, HISR, LIFCR, HIFCR; Stream S[8]; } Controller;
 typedef struct { Stream *stream; } DMA_Handle;
 typedef struct { DMA_Handle *dma; uint8_t *buffer; } Handle;
 #define DMA1_Stream5 ((Stream *)0x40026088)
+#define DMA2 ((Controller *)0x40026400)
 #define DMA2_Stream0 ((Stream *)0x40026410)
 
 HAL int HAL_DMA_Start_IT(DMA_Handle *dma, uint32_t from, uint32_t to, uint32_t length)
@@ -39,6 +41,13 @@ HAL int HAL_I2C_Mem_Read_DMA(Handle *i2c, uint16_t address, uint16_t place, uint
 {
     i2c->buffer = data + 0 * (address + place + bytes);
     return HAL_DMA_Start_IT(i2c->dma, 0x40005410, (uint32_t)data, size);
+}
+typedef struct { uint32_t PeriphAddress, MemoryAddress; } LL_DMA_InitTypeDef;
+HAL int LL_DMA_Init(Controller *controller, uint32_t stream, LL_DMA_InitTypeDef *init)
+{
+    controller->S[stream].PAR = init->PeriphAddress;
+    controller->S[stream].M0AR = init->MemoryAddress;
+    return 0;
 }
 HAL int HAL_UART_DMAStop(Handle *uart) { return uart->buffer != 0; }
 
@@ -90,11 +99,31 @@ NOINLINE static void start(Stream *stream, const void *data)
 NOINLINE void bad_own_driver(void) { start(DMA2_Stream0, fast); device++; }
 NOINLINE void ok_own_driver(void) { start(DMA2_Stream0, normal); device++; }
 
+/* The controller is known, but not always which of its streams. */
+NOINLINE void bad_some_stream(void) { DMA2->S[device & 7].M0AR = (uint32_t)fast; }
+NOINLINE static void start_second(Controller *controller, const void *data)
+{
+    controller->S[2].M0AR = (uint32_t)data;
+    controller->S[2].CR = 1;
+}
+NOINLINE void bad_controller(void) { start_second(DMA2, fast); device++; }
+NOINLINE void ok_controller(void) { start_second(DMA2, normal); device++; }
+/* Only looks like a part of the HAL. */
+NOINLINE void HAL_Board_Start(void) { HAL_UART_Receive_DMA(&uart, fast, 64); }
+
 /* Called by the HAL, but the user's code. */
 NOINLINE void HAL_UART_RxCpltCallback(Handle *handle) { HAL_UART_Receive_DMA(handle, fast, 64); }
 
 NOINLINE void unknown_pointer(void) { HAL_UART_Receive_DMA(&uart, chosen, 32); }
 NOINLINE void unknown_fifth_argument(void) { HAL_I2C_Mem_Read_DMA(&i2c, 0x50, 0, 1, normal, 32); }
+
+/* 4096 is no address. */
+NOINLINE void unknown_second_half(void) { HAL_UART_Receive_DMA(&uart, chosen + 4096, 32); }
+NOINLINE void unknown_init(void)
+{
+    LL_DMA_InitTypeDef init = {0x40011004, (uint32_t)fast};
+    LL_DMA_Init(DMA2, 2, &init);
+}
 
 /* ---- Start ---- */
 
@@ -107,7 +136,8 @@ int main(void)
     ok_uart(); ok_from_flash(); ok_one_of_many(); ok_stop(); ok_register(); ok_on_main_stack();
     bad_uart(); bad_one_of_several(); bad_register(); bad_through_helpers(); ok_through_helpers();
     bad_own_driver(); ok_own_driver(); HAL_UART_RxCpltCallback(&uart);
-    unknown_pointer(); unknown_fifth_argument();
+    bad_some_stream(); bad_controller(); ok_controller(); HAL_Board_Start();
+    unknown_pointer(); unknown_fifth_argument(); unknown_second_half(); unknown_init();
     for (;;)
         device++;
 }

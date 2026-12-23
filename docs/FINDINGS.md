@@ -203,7 +203,7 @@ whose stack need grew without running out is only listed, unless you set `--max-
 | STM32L4 | Nothing | ST RM0351, bus matrix |
 
 F0, F1 and G0 have one RAM, which the DMA reaches. Which arguments of the HAL are buffers was
-compared with 21 headers of ST's HAL for the STM32F4. `examples/dma` has 15 functions named
+compared with 21 headers of ST's HAL for the STM32F4. `examples/dma` has 21 functions named
 after their expected result; all are right at `-O0`, `-Og`, `-Os`, `-O2` and `-O3` for a
 Cortex-M3 and M4. **It has not been tried with firmware that contains ST's real HAL**, or on
 a board.
@@ -212,6 +212,26 @@ Not covered: other makers' chips, `HAL_I2C_Mem_*_DMA` and others whose buffer is
 register (always `UNKNOWN_BUFFER`, if it matters), registers whose address is only known at
 run time, and the controllers inside Ethernet and USB. For the H7, it is not known which HAL
 calls use the BDMA, and whether the data cache is handled is not checked.
+
+### Mistakes found by trying to fool it
+
+A review with firmware made to look right found these wrong passes. All are fixed, and each
+has a test:
+
+- An unknown address plus a constant such as 4096 counted as address 4096, which is no RAM.
+- A pool at a fixed address in the CCM RAM is in no section, so the CCM RAM seemed unused.
+- A task stack counted as the main stack if the kernel was neither FreeRTOS nor Zephyr.
+- `LL_DMA_Init`, a stream that is chosen while running, and a project's own function with a
+  name like `HAL_Board_Start` were overlooked.
+- `check` passed if the microcontroller was not known and buffers were found.
+- `map` left out sections with names such as `.line_buffers`, and accepted a map file that
+  was cut off.
+- An empty `.elf` file, as an interrupted link leaves it, was ignored without a word.
+- `compare` passed if neither build could be read.
+- An interrupt handler that asks which interrupt is running was not checked for `malloc`.
+
+The ITCM RAM counts as 256 KB, the most that ST's chips have to our knowledge; not checked
+against a manual. On the H7, the SDMMC1 may not reach all RAM either; that is not covered.
 
 ## Map files
 

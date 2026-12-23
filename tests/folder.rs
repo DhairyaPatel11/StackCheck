@@ -148,11 +148,16 @@ fn only_finished_firmware_is_checked() {
     put(&place, "main.o", &object);
     put(&place, "main", &object);
     put(&place, "host-tool", &intel);
-    put(&place, "notes.elf", "no firmware");
+    put(&place, "firmware-v1.2", &firmware);
     put(&place, "firmware.bin", &firmware);
     put(&place, "CMakeFiles/3.28/CompilerIdC/a.out", &changed);
     let (code, text) = check(&place, &[]);
     assert!(code == 2 && text.contains("1 programs for other"), "{text}");
+
+    assert!(
+        text.contains("firmware-v1.2: firmware with an unusual name"),
+        "{text}"
+    );
 
     put(&place, "zephyr/zephyr.elf", &firmware);
     put(&place, "zephyr/zephyr_pre0.elf", &changed);
@@ -171,6 +176,11 @@ fn only_finished_firmware_is_checked() {
 fn firmware_that_cannot_be_read_never_passes() {
     let place = folder("broken");
     let firmware = std::fs::read(INTERRUPTS).unwrap();
+    // The linker was stopped.
+    put(&place, "empty.elf", "");
+    let (code, text) = check(&place, &[]);
+    assert!(code == 2 && text.contains("empty.elf"), "{text}");
+    std::fs::remove_file(place.join("empty.elf")).unwrap();
     put(&place, "broken.elf", &firmware[..200]);
     let (code, text) = check(&place, &[]);
     assert!(code == 2 && text.contains("[NOT_CHECKED]"), "{text}");

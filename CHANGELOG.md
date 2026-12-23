@@ -4,6 +4,9 @@
 
 - `stackcheck deepest` lists the functions that need the most stack with everything they call.
   puncover-rs shows the same in the new column "With calls".
+- Fixed passes for firmware with a problem: see "Mistakes found by trying to fool it" in
+  docs/FINDINGS.md. `check` now needs `--mcu` if it finds DMA buffers and does not
+  recognise the microcontroller.
 - `stackcheck dma` and `check` find buffers that are given to the DMA of an STM32, and report
   those in memory that it cannot reach, such as CCM and DTCM RAM.
 - `stackcheck map` reads the linker's map file. If the firmware is too big to be linked, it

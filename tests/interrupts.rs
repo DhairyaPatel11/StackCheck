@@ -317,7 +317,8 @@ fn risky_calls_are_found_with_and_without_a_kernel() {
     assert!(own.rows[0].notes[0].contains("printf"), "{own:?}");
     // The handler asks whether an interrupt is running.
     let asks = kernel("malloc", &[0xf3ef, 0x8305]);
-    assert_eq!(asks.rows[0].status(), Status::Ok);
+    // So it knows, and asks which one.
+    assert_eq!(asks.rows[0].status(), Status::RiskyInIsr);
     let new = kernel("_Znwj", &[]);
     assert!(new.rows[0].issues[0].message.starts_with("new uses"));
 

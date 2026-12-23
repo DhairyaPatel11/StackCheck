@@ -35,6 +35,12 @@ pub struct Options {
     pub su_dir: Option<String>,
 }
 
+/// Files in build folders that are never linked firmware.
+const USUAL: [&str; 16] = [
+    "o", "obj", "a", "d", "c", "h", "cpp", "hpp", "s", "txt", "cmake", "json", "ninja", "bin",
+    "hex", "py",
+];
+
 /// What the search found.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Found {
@@ -45,6 +51,8 @@ pub struct Found {
     pub maps: Vec<PathBuf>,
     /// Programs for other processors, such as tools that run on the PC.
     pub other: usize,
+    /// Firmware that is not named like any.
+    pub renamed: Vec<PathBuf>,
     files: usize,
 }
 
@@ -178,6 +186,14 @@ pub fn check(path: &str, options: &Options) -> Result<Checks> {
         }
         checks.firmware.push(firmware(paths, elf, &found, options));
     }
+    if !one {
+        checks.left_out.extend(found.renamed.iter().map(|path| {
+            format!(
+                "{}: firmware with an unusual name; check it by itself",
+                shown(path)
+            )
+        }));
+    }
     if found.other > 0 && !one {
         let text = format!("{} programs for other processors", found.other);
         checks.left_out.push(text);
@@ -282,9 +298,16 @@ pub fn search(folder: &Path, depth: usize, found: &mut Found) -> Result<()> {
             None | Some("elf" | "axf" | "out") => match processor(&path)? {
                 Some(true) => found.firmware.push(path),
                 Some(false) => found.other += 1,
+                // Left by a link that was interrupted.
+                None if extension.is_some_and(|e| e != "out") => found.firmware.push(path),
                 None => {}
             },
-            Some(_) => {}
+            Some(extension) if USUAL.contains(&extension) => {}
+            Some(_) => {
+                if let Ok(Some(true)) = processor(&path) {
+                    found.renamed.push(path);
+                }
+            }
         }
     }
     for path in folders {
@@ -447,7 +470,7 @@ fn run(
         checked.notes.push(text);
     }
     if buffers.is_open() {
-        checked.notes.push(format!(
+        checked.failed.push(format!(
             "{} buffers for DMA were not checked. Name the microcontroller with --mcu, or use stackcheck dma.",
             buffers.rows.len()
         ));

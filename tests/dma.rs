@@ -33,7 +33,7 @@ fn status(found: &Dma, function: &str) -> Status {
 fn the_example_is_judged_as_named() {
     let found = example(None);
     assert_eq!(found.family, Some(Family::F4));
-    assert_eq!(found.rows.len(), 15, "{found:?}");
+    assert_eq!(found.rows.len(), 21, "{found:?}");
     for row in &found.rows {
         let expected = match row.function.split('_').next().unwrap() {
             "ok" => Status::Ok,
@@ -149,7 +149,7 @@ fn command_line_and_formats() {
     let (_, text) = run(&["dma", EXAMPLE, "--format=github"]);
     assert_eq!(
         text.matches("::error title=StackCheck").count(),
-        8,
+        13,
         "{text}"
     );
     let (_, text) = run(&["dma", EXAMPLE, "--format=markdown"]);
@@ -187,9 +187,43 @@ fn an_unknown_microcontroller_is_not_a_pass() {
     let path = path.to_str().unwrap();
     let (code, text) = run(&["dma", path]);
     assert!(code == 2 && text.contains("--mcu"), "{text}");
-    let (_, text) = run(&["check", path]);
-    assert!(text.contains("found, not checked"), "{text}");
+    let (code, text) = run(&["check", path, "--skip=nothing"]);
+    assert!(code != 0 && text.contains("found, not checked"), "{text}");
     assert_eq!(run(&["dma", path, "--mcu=STM32F407VG"]).0, 1);
+}
+
+/// Registers show a DMA even if no name of a microcontroller does.
+#[test]
+fn a_buffer_in_a_register_is_never_overlooked() {
+    let rows = |register, buffer| {
+        let found = check(&writes(register, buffer), None, &[]).unwrap();
+        assert_eq!(found.family, None);
+        (found.rows.len(), found.is_open())
+    };
+    assert_eq!(rows(0x4002_0014, 0x1000_0010), (1, true));
+    // No memory address, and no register for one
+    assert_eq!(rows(0x4002_0014, 0x40), (0, false));
+    assert_eq!(rows(0x4002_0008, 0x1000_0010), (0, false));
+}
+
+/// A pool at a fixed address is in no section.
+#[test]
+fn memory_without_a_section_counts() {
+    let judged = |add: u16| {
+        // push {r3, lr}; add.w r1, r0, #...; bl HAL_UART_Receive_DMA; pop {r3, pc}
+        let code = [0xb508, 0xf100, add, 0xf000, 0xf801, 0xbd08, 0x4770, 0x4770];
+        let symbols = [func("start", 0, 12), func("HAL_UART_Receive_DMA", 12, 2)];
+        let elf = Elf::parse(with_processor(elf(&halves(&code), &symbols), 13, b'M')).unwrap();
+        let found = check(&elf, Some("STM32F407VG"), &[]).unwrap();
+        found.rows[0].issues[0].message.clone()
+    };
+    let text = judged(0x5180);
+    assert!(
+        text.contains("the code uses 0x10000000 in the CCM RAM"),
+        "{text}"
+    );
+    let text = judged(0x5100); // #0x20000000
+    assert!(!text.contains("the code uses"), "{text}");
 }
 
 #[test]
@@ -199,7 +233,7 @@ fn the_folder_check_includes_it() {
         code == 1 && text.contains("[DMA_UNREACHABLE] bad_uart"),
         "{text}"
     );
-    assert!(text.contains("15 checked, 8 with problems"), "{text}");
+    assert!(text.contains("21 checked, 13 with problems"), "{text}");
     let (_, text) = run(&["check", EXAMPLE, "--skip=bad_uart"]);
     assert!(!text.contains("[DMA_UNREACHABLE] bad_uart"), "{text}");
     assert!(text.contains("--skip bad_uart leaves out"), "{text}");
