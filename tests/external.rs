@@ -10,7 +10,7 @@ use stackcheck::puncover::{
 };
 use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Status};
-use stackcheck::{digest::sha256, elf::Elf, report::Report, su::StackUsage};
+use stackcheck::{digest::sha256, elf::Elf, interrupts, report::Report, su::StackUsage};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -61,6 +61,62 @@ fn real_toolchain() {
         Status::OverBudget
     };
     assert_eq!(dropped, expected, "Puncover reported {bytes} B");
+}
+
+/// Handlers of `examples/interrupts` say in their name what is wrong with them.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn interrupts_are_right_or_reported() {
+    let check = |processor: &str, level: &str, suffix: usize| {
+        let folder = format!("interrupts{suffix}{level}/firmware.elf");
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
+        let mut options: Vec<&str> = processor.split(' ').collect();
+        options.push(level);
+        generate::interrupts(&path, &options).unwrap();
+        let elf = Elf::read(path.to_str().unwrap()).unwrap();
+        // With and without the number of priority bits.
+        let bits = processor.contains("m33").then_some(4);
+        let given = interrupts::Options {
+            priority_bits: bits,
+            ..Default::default()
+        };
+        let found = interrupts::check(&elf, None, &given).unwrap();
+        assert_eq!(found.rows.len(), 12, "{processor} {level}: {found:?}");
+        let small = processor.contains("m0");
+        for row in &found.rows {
+            let expected = match row.handler.split('_').next().unwrap() {
+                "task" => Status::NotFromIsr,
+                "urgent" if !small => Status::PriorityTooHigh,
+                "unknown" if !small => Status::UnknownPriority,
+                _ => Status::Ok,
+            };
+            // Without optimisation, a helper keeps its arguments in memory.
+            // Then its priorities cannot be read, and that must be reported.
+            let through_helper = ["ok_configured", "urgent_not_set"];
+            let expected = match through_helper.contains(&row.handler.as_str()) {
+                true if level == "-O0" && !small => Status::UnknownPriority,
+                _ => expected,
+            };
+            assert_eq!(row.status(), expected, "{processor} {level}: {row:?}");
+        }
+        assert_eq!(found.stack.size, Some(4092), "one variable is below it");
+        let status = found.stack.issues.first().map(|i| i.status);
+        assert_eq!(status, None, "{processor} {level}: {:?}", found.stack);
+    };
+    let processors = [
+        "-mcpu=cortex-m0",
+        "-mcpu=cortex-m3",
+        "-mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16",
+        "-mcpu=cortex-m7",
+        "-mcpu=cortex-m33",
+    ];
+    for level in ["-O0", "-Og", "-Os", "-O2", "-O3"] {
+        std::thread::scope(|scope| {
+            for (index, processor) in processors.iter().enumerate() {
+                scope.spawn(move || check(processor, level, index));
+            }
+        });
+    }
 }
 
 /// Tasks of `examples/task-stacks/tricky.c`. The others there depend on values

@@ -5,6 +5,7 @@
 mod common;
 use common::{elf, func};
 use stackcheck::elf::Elf;
+use stackcheck::interrupts;
 use stackcheck::mcu;
 use stackcheck::puncover::{advice, collector::Collector, server, Mode};
 use stackcheck::render::{self, Format};
@@ -141,6 +142,38 @@ fn damaged_files_never_crash_the_checks() {
 }
 
 #[test]
+fn damaged_firmware_never_crashes_the_interrupt_check() {
+    let example = load("interrupts/firmware.elf");
+    let options = |strict| interrupts::Options {
+        strict,
+        ..Default::default()
+    };
+    many(|random| {
+        // Damage everywhere mostly breaks the headers, so aim at the code too.
+        let data = if random.below(2) == 0 {
+            random.damage(&example)
+        } else {
+            let mut data = example.clone();
+            for _ in 0..=random.below(20) {
+                let at = 0x1000 + random.below(632);
+                if let Some(byte) = data.get_mut(at) {
+                    *byte = random.below(256) as u8;
+                }
+            }
+            data
+        };
+        let Ok(elf) = Elf::parse(data) else { return };
+        for strict in [false, true] {
+            if let Ok(found) = interrupts::check(&elf, None, &options(strict)) {
+                for format in [Format::Text, Format::Json, Format::Markdown, Format::Github] {
+                    let _ = render::interrupts(&found, format);
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn damaged_tool_output_never_crashes_puncover_rs() {
     let assembly = "08000000 <main>:\nmain():\n/p/main.c:4\n 8000000:\tb500      \tpush\t{lr}\n \
         8000002:\tb084      \tsub\tsp, #16\n 8000004:\tf000 f802 \tbl\t800000c <work>\n \
@@ -164,6 +197,7 @@ fn damaged_tool_output_never_crashes_puncover_rs() {
                 let _ = advice::text(&collector, &leads);
                 let _ = server::respond(&collector, "GET", "/advice/", "");
                 let _ = server::respond(&collector, "GET", "/memory/", "");
+                let _ = server::respond(&collector, "GET", "/interrupts/", "");
             }
         }
     });

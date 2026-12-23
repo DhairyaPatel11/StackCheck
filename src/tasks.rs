@@ -317,7 +317,7 @@ fn fill(register: Register, site: &Site) -> Option<Register> {
         Register::Argument(n) => match site.arguments[usize::from(n)] {
             Known::Const(value) => Some(Register::Const(value)),
             Known::Argument(n) => Some(Register::Argument(n)),
-            Known::Unknown => None,
+            Known::System | Known::Unknown => None,
         },
     }
 }
@@ -519,14 +519,14 @@ impl Task {
     }
 }
 
-struct FloatUse {
+pub(crate) struct FloatUse {
     users: HashSet<u32>,
     /// Something other than the task switch itself uses floating point.
     outside_kernel: bool,
 }
 
 impl FloatUse {
-    fn new(elf: &Elf) -> Self {
+    pub(crate) fn new(elf: &Elf) -> Self {
         let mut users = HashSet::new();
         let mut outside_kernel = false;
         for function in &elf.functions {
@@ -544,7 +544,7 @@ impl FloatUse {
 
     /// Whether the task may use floating point. The processor then saves far
     /// more registers.
-    fn possible(&self, graph: &CallGraph<'_>, entry: u32) -> bool {
+    pub(crate) fn possible(&self, graph: &CallGraph<'_>, entry: u32) -> bool {
         let (reached, closed) = graph.reachable(entry);
         reached.iter().any(|address| self.users.contains(address)) || !closed && self.outside_kernel
     }

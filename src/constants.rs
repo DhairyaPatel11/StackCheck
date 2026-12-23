@@ -16,9 +16,49 @@ pub enum Known {
     Const(u32),
     /// The function's own argument, 0 to 3, unchanged.
     Argument(u8),
+    /// Some address among the processor's own registers.
+    System,
     Unknown,
 }
-use Known::{Argument, Const, Unknown};
+use Known::{Argument, Const, System, Unknown};
+
+/// The registers that control interrupts, among others.
+const SYSTEM: std::ops::Range<u32> = 0xe000_e000..0xe000_f000;
+
+impl Known {
+    fn is_system(self) -> bool {
+        self == System || matches!(self, Const(address) if SYSTEM.contains(&address))
+    }
+
+    /// The sum of two values. An index into the processor's registers stays there.
+    fn plus(self, other: Known) -> Known {
+        match (self, other) {
+            (Const(a), Const(b)) => Const(a.wrapping_add(b)),
+            _ if self.is_system() || other.is_system() => System,
+            _ => Unknown,
+        }
+    }
+}
+
+/// A store to one of the processor's own registers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Write {
+    /// `None` if only the area is known.
+    pub to: Option<u32>,
+    pub bytes: u32,
+    pub value: Known,
+}
+
+/// What a function does that matters for interrupts, and its calls.
+#[derive(Debug, Default)]
+pub struct Facts {
+    pub sites: Vec<Site>,
+    pub writes: Vec<Write>,
+    /// Values given to `basepri`, which holds back less urgent interrupts.
+    pub masks: Vec<Known>,
+    /// Reads the number of the running interrupt.
+    pub asks_for_interrupt: bool,
+}
 
 /// A call, or a jump to another function, with registers r0 to r3.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +112,16 @@ pub fn sites(
     stored: &BTreeSet<u32>,
     is_switch: &dyn Fn(u32) -> bool,
 ) -> Vec<Site> {
+    facts(elf, function, stored, is_switch).sites
+}
+
+/// The same, together with what the function does to the processor's registers.
+pub fn facts(
+    elf: &Elf,
+    function: &Function,
+    stored: &BTreeSet<u32>,
+    is_switch: &dyn Fn(u32) -> bool,
+) -> Facts {
     let end = function.address.saturating_add(function.size);
     let code = sweep(elf, function);
     let mut states: BTreeMap<u32, Registers> = BTreeMap::from([(function.address, start())]);
@@ -106,17 +156,24 @@ pub fn sites(
             }
         }
     }
-    let mut found = Vec::new();
+    let mut found = Facts::default();
     for (at, one) in &code {
         // Code that no path reached may still run, so nothing is known there.
         let state = states.get(at).filter(|_| !lost);
         let before = state.copied().unwrap_or([Unknown; 16]);
+        found.writes.extend(write(one, &before));
+        if one.length == 4 && one.first & 0xfff0 == 0xf380 && matches!(one.second, 0x8811 | 0x8812)
+        {
+            found.masks.push(before[usize::from(one.first & 15)]);
+        }
+        // mrs rN, ipsr
+        found.asks_for_interrupt |= one.first == 0xf3ef && one.second & 0xf0ff == 0x8005;
         let flow = step(elf, *at, one, &mut before.clone());
         let outside = |to: &u32| !(function.address..end).contains(to);
         let jumps = flow.jumps.into_iter().filter(outside).map(|to| (to, false));
         let far = flow.far.filter(outside).map(|to| (to, true));
         for (to, through_register) in flow.call.into_iter().chain(jumps).chain(far) {
-            found.push(Site {
+            found.sites.push(Site {
                 address: *at,
                 to,
                 arguments: [before[0], before[1], before[2], before[3]],
@@ -142,6 +199,56 @@ pub fn floating_point(elf: &Elf, function: &Function) -> (bool, bool) {
         found.1 |= one.first & 0xfff0 == 0xed20 && one.second == 0x8a10;
     }
     found
+}
+
+/// Whether the function has no instruction that could leave it, except calls.
+/// `stops` says whether a function that it calls at its end returns.
+pub fn never_returns(elf: &Elf, function: &Function, stops: &dyn Fn(u32) -> bool) -> bool {
+    let code = sweep(elf, function);
+    let inside = function.address..function.address.saturating_add(function.size);
+    let leaves = |(at, one): (&u32, &Instruction)| {
+        if let (_, Some(Branch::Jump(to))) = decode(*at, one.first, Some(one.second)) {
+            return !inside.contains(&to);
+        }
+        match one.length {
+            // bx, a move to pc, pop {.., pc}
+            2 => {
+                one.first & 0xff80 == 0x4700
+                    || matches!(one.first & 0xff87, 0x4487 | 0x4687)
+                    || one.first & 0xff00 == 0xbd00
+            }
+            // ldm with pc, ldr pc, and table branches, which stay inside
+            _ => {
+                one.first & 0xfe50 == 0xe810 && one.second & 0x8000 != 0
+                    || one.first & 0xff70 == 0xf850 && one.second >> 12 == 15
+            }
+        }
+    };
+    // Padding at the end does not run.
+    let padding = |one: &Instruction| matches!(one.first, 0xbf00 | 0x46c0 | 0);
+    let mut ends = code.iter().rev().skip_while(|(_, one)| padding(one));
+    let falls_out = ends.next().map_or(true, |(at, one)| {
+        match decode(*at, one.first, Some(one.second)).1 {
+            Some(Branch::Jump(_)) => false,
+            Some(Branch::Call(to)) => !stops(to),
+            None => true,
+        }
+    });
+    !falls_out && !code.iter().any(leaves)
+}
+
+/// By how many bits the function shifts values to the left.
+pub fn left_shifts(elf: &Elf, function: &Function) -> BTreeSet<u32> {
+    let code = sweep(elf, function);
+    let shifts = code.values().filter_map(|one| match one.first {
+        0x0040..=0x07ff if one.length == 2 => Some(u32::from(one.first >> 6 & 31)),
+        // mov.w with a shift
+        0xea4f | 0xea5f if one.second & 0x30 == 0 => {
+            Some(u32::from(one.second >> 12 & 7) << 2 | u32::from(one.second >> 6 & 3))
+        }
+        _ => None,
+    });
+    shifts.collect()
 }
 
 /// Decodes from start to end, skipping constant pools.
@@ -185,7 +292,8 @@ fn sweep(elf: &Elf, function: &Function) -> BTreeMap<u32, Instruction> {
 fn join(mut a: Registers, b: Registers) -> Registers {
     for (a, b) in a.iter_mut().zip(b) {
         if *a != b {
-            *a = Unknown;
+            let system = a.is_system() || b.is_system();
+            *a = if system { System } else { Unknown };
         }
     }
     a
@@ -207,6 +315,55 @@ fn step(elf: &Elf, at: u32, one: &Instruction, r: &mut Registers) -> Flow {
         after_call(r);
     }
     flow
+}
+
+/// The store that an instruction makes, if it can go to the processor's registers.
+fn write(one: &Instruction, r: &Registers) -> Option<Write> {
+    let (op, second) = (one.first, one.second);
+    let reg = |shift: u16| r[usize::from(op >> shift & 7)];
+    let near = |n: u16| Const(u32::from(n));
+    let (to, value, bytes) = if one.length == 2 {
+        let offset = op >> 6 & 31;
+        match op {
+            0x5000..=0x51ff => (reg(3).plus(reg(6)), reg(0), 4),
+            0x5200..=0x53ff => (reg(3).plus(reg(6)), reg(0), 2),
+            0x5400..=0x55ff => (reg(3).plus(reg(6)), reg(0), 1),
+            0x6000..=0x67ff => (reg(3).plus(near(offset * 4)), reg(0), 4),
+            0x7000..=0x77ff => (reg(3).plus(near(offset)), reg(0), 1),
+            0x8000..=0x87ff => (reg(3).plus(near(offset * 2)), reg(0), 2),
+            _ => return None,
+        }
+    } else {
+        // str.w, strh.w and strb.w
+        if op & 0xff10 != 0xf800 || op & 0x60 == 0x60 {
+            return None;
+        }
+        let base = r[usize::from(op & 15)];
+        let byte = second & 0xff;
+        let to = if op & 0x80 != 0 {
+            base.plus(near(second & 0xfff))
+        } else if second & 0x0fc0 == 0 {
+            match r[usize::from(second & 15)] {
+                Const(index) => base.plus(Const(index << (second >> 4 & 3))),
+                index => base.plus(index),
+            }
+        } else if second & 0x0400 == 0 {
+            base // the address changes afterwards
+        } else if second & 0x0200 != 0 {
+            base.plus(near(byte))
+        } else {
+            base.plus(Const(u32::from(byte).wrapping_neg()))
+        };
+        (to, r[usize::from(second >> 12)], 1 << (op >> 5 & 3))
+    };
+    to.is_system().then_some(Write {
+        to: match to {
+            Const(address) => Some(address),
+            _ => None,
+        },
+        bytes,
+        value,
+    })
 }
 
 /// Registers that a called function may change.
@@ -233,16 +390,28 @@ fn narrow(elf: &Elf, at: u32, op: u16, r: &mut Registers, flow: &mut Flow) {
     match op {
         // movs rd, rm
         0x0000..=0x003f => r[low] = r[source],
-        0x0040..=0x1fff => r[low] = Unknown,
+        0x0040..=0x17ff => r[low] = Unknown,
+        // adds and subs with a register or a small number
+        0x1800..=0x1fff => {
+            let small = u32::from(op >> 6 & 7);
+            let from = r[usize::from(op >> 3 & 7)];
+            r[low] = match op {
+                0x1800..=0x19ff => from.plus(r[small as usize]),
+                0x1a00..=0x1bff => Unknown,
+                0x1c00..=0x1dff => from.plus(Const(small)),
+                _ => from.plus(Const(small.wrapping_neg())),
+            }
+        }
         0x2000..=0x27ff => r[high] = Const(value),
         // cmp rn, #n
         0x2800..=0x2fff => {}
         0x3000..=0x3fff => {
-            r[high] = match r[high] {
-                Const(old) if op < 0x3800 => Const(old.wrapping_add(value)),
-                Const(old) => Const(old.wrapping_sub(value)),
-                _ => Unknown,
-            }
+            let change = if op < 0x3800 {
+                value
+            } else {
+                value.wrapping_neg()
+            };
+            r[high] = r[high].plus(Const(change));
         }
         0x4000..=0x43ff => r[low] = Unknown,
         // add, cmp and mov with any register
@@ -256,6 +425,7 @@ fn narrow(elf: &Elf, at: u32, op: u16, r: &mut Registers, flow: &mut Flow) {
                 } else {
                     r[to] = match op & 0xff00 {
                         0x4600 if source != 15 => r[source],
+                        0x4400 => r[to].plus(r[source]),
                         _ => Unknown,
                     };
                 }
@@ -343,6 +513,26 @@ fn wide(elf: &Elf, at: u32, first: u16, second: u16, r: &mut Registers, flow: &m
         };
     } else if first & 0xfbef == 0xf04f && plain {
         r[middle] = Const(wide_immediate(first, second) as u32); // mov.w
+    } else if first & 0xfbef == 0xf06f && plain {
+        r[middle] = Const(!(wide_immediate(first, second) as u32)); // mvn
+    } else if plain && base != 15 && matches!(first & 0xfbe0, 0xf100 | 0xf1a0) {
+        // add.w and sub.w; without a destination they only compare
+        let value = wide_immediate(first, second) as u32;
+        let less = first & 0x00a0 == 0x00a0;
+        let change = if less { value.wrapping_neg() } else { value };
+        if middle != 15 {
+            r[middle] = r[base].plus(Const(change));
+        }
+    } else if plain && first & 0xffe0 == 0xeb00 {
+        // add.w with a register, which may be shifted
+        let index = r[usize::from(second & 15)];
+        r[middle] = match r[base].plus(index) {
+            Const(sum) if second & 0x70f0 == 0 => Const(sum),
+            Const(sum) if SYSTEM.contains(&sum) => System,
+            System => System,
+            _ if r[base].is_system() => System,
+            _ => Unknown,
+        };
     } else if first & 0xf800 == 0xf000 && !plain && second & 0x4000 != 0 {
         // Low-overhead loops and calls into ARM code.
         flow.lost = true;

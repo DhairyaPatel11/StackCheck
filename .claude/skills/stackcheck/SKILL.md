@@ -17,9 +17,12 @@ Check the firmware named in: $ARGUMENTS
    For RTOS firmware, also make the report with `--report-tasks` and run
    `stackcheck tasks ELF REPORT --su-dir DIR`. It finds the tasks itself. Never
    suggest `--skip` before the user has checked that task.
+   For Cortex-M firmware, also run `stackcheck interrupts ELF --su-dir DIR`. For
+   `UNKNOWN_PRIORITY`, find the priority in the source, tell the user where, and
+   run again with `--priority HANDLER=LEVEL`.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. The README lists every result.
 5. Pass on any `Note:` lines: they name calls the report could not count.
-6. Never call a pass a safe stack size. Function pointers and interrupts are not
-   covered.
+6. Never call a pass a safe stack size. Function pointers are not
+   covered, and nothing here ran on a board.

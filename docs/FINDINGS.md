@@ -109,6 +109,39 @@ for its embedded controller. NuttX has a
 depth. None found reads FreeRTOS and Zephyr task stacks from any ELF file. That is
 not proof that none exists; commercial tools were not tested.
 
+## Interrupts
+
+`stackcheck interrupts` finds the vector table by its contents, reads which priorities the
+code sets (written to the NVIC directly, or through functions such as
+`HAL_NVIC_SetPriority`), and follows the calls of each handler. FreeRTOS's limit is the
+value that its own code writes to `BASEPRI`. The rules checked are the kernel's: handlers
+may call only functions made for interrupts, and only at the limit or a larger number.
+
+| Firmware | Builds | Result |
+|---|---:|---|
+| `examples/interrupts`, 12 handlers named after their expected result | 25: Cortex-M0, M3, M4F, M7, M33 at `-O0`, `-Og`, `-Os`, `-O2`, `-O3` | Every result as expected |
+| Sensor logger on FreeRTOS V11.1.0 with 3 wrong handlers | 5 levels, with and without `.su` | All 3 found, nothing else |
+| The same with the 3 corrected | 5 levels, with and without `.su` | Passes |
+| Nordic Zephyr LTE modem, 12 handlers | 1 | Main stack 1692 of 2048 B; 2 priorities not readable |
+| Teensy 3.2 core, no RTOS | 1 | Main stack 720 B; 7 priorities not readable |
+
+At `-O0`, a priority that passes through a helper function goes through memory and is not
+readable. If that handler calls FreeRTOS, the result is `UNKNOWN_PRIORITY`.
+
+The main stack is the start code plus the deepest handler of each priority, with what the
+processor saves for each (36 B, or 108 B with floating point). Handlers of equal priority
+cannot interrupt each other; one of unknown priority is counted as if it could.
+
+What this does not cover:
+
+- Handlers called through function pointers, or installed in a vector table in RAM
+  while running. A table filled that way is not found, or its handlers are missing.
+- Fault handlers and the debug monitor.
+- Code that asks whether it runs in an interrupt (it reads `IPSR`), as CMSIS-RTOS does.
+  It is taken to be right, and a note says so.
+- Zephyr's own rules for interrupts.
+- The totals were not measured on a board or in a simulator.
+
 ## Memory
 
 `stackcheck memory` adds up the sections that take flash or RAM, and gaps below 1 KB

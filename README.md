@@ -44,6 +44,35 @@ hand, then leave it out with `--skip FUNCTION`.
 `stackcheck tasks firmware.elf` without a report just lists the tasks.
 [How it works and what was tested](docs/FINDINGS.md#tasks).
 
+## Check the interrupts
+
+```text
+stackcheck interrupts firmware.elf --su-dir build
+```
+
+finds every interrupt handler and looks for three mistakes that the compiler accepts:
+
+```text
+[PRIORITY_TOO_HIGH] ADC_IRQHandler
+  IRQ 18, priority 2, needs 68 B
+  Its priority is 2, but it calls xQueueGenericSendFromISR, which needs 5 or a larger number. FreeRTOS cannot hold it back, so it can destroy the kernel's data.
+[NOT_FROM_ISR] USART2_IRQHandler
+  IRQ 38, priority 5, needs 136 B
+  xQueueGenericSend may only be called from a task (USART2_IRQHandler -> publish -> xQueueGenericSend). Use xQueueSendFromISR or xSemaphoreGiveFromISR.
+```
+
+The third is a main stack that is too small when interrupts interrupt each other. Only
+the ELF is needed; `--su-dir` makes the stack sizes more exact. The web pages of
+puncover-rs show the same under **Interrupts**.
+
+Handlers come from the vector table, and priorities from the code that sets them. If a
+handler calls FreeRTOS and its priority cannot be read, you get `UNKNOWN_PRIORITY`. Look
+it up and add `--priority HANDLER=LEVEL`. Add `--priority-bits 4` (STM32) if priorities
+appear as `0x50`. `--stack SIZE` sets the size of the main stack; without it, the size
+comes from the linker script, or is all RAM above the variables.
+The two FreeRTOS checks do not cover Zephyr's own rules.
+[How it works and what was tested](docs/FINDINGS.md#interrupts).
+
 ## Does it fit on this microcontroller?
 
 ```text
@@ -119,6 +148,7 @@ stackcheck inspect examples/build/name-collision/normal.elf
 stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target sensor_task
 stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target process
 stackcheck tasks examples/build/task-stacks/firmware.elf examples/build/task-stacks/firmware.json --su-dir examples/build/task-stacks
+stackcheck interrupts examples/build/interrupts/firmware.elf
 stackcheck compare examples/build/name-collision/normal.json examples/build/name-collision/reversed.json --elf examples/build/name-collision/reversed.elf
 ```
 
@@ -181,8 +211,12 @@ always fails the check, even when the reported path does not go through it.
 | `AMBIGUOUS_FRAME` | Same-named source files have conflicting sizes | `--su-dir` |
 | `UNDERREPORTED` | The machine code reaches deeper than the report | `--su-dir` |
 | `UNBOUNDED` | Function-pointer calls, recursion or ARM-mode code below the target | `--strict` |
-| `STACK_TOO_SMALL` | A task needs more than its stack | `tasks` |
+| `STACK_TOO_SMALL` | A task, or the main stack, needs more than there is | `tasks`, `interrupts` |
 | `UNRESOLVED_TASK` | A task's entry or stack size could not be read | `tasks` |
+| `NOT_FROM_ISR` | An interrupt handler can reach a FreeRTOS function that only tasks may call | `interrupts` |
+| `PRIORITY_TOO_HIGH` | A handler calls FreeRTOS but is too urgent for it | `interrupts` |
+| `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
+| `UNKNOWN_STACK` | The size of the main stack could not be found | `interrupts` |
 | `TOO_BIG` | Not enough flash or RAM | `memory` |
 | `RAM_SPLIT` | Fits only if some variables move to another block of RAM | `memory` |
 | `WRONG_CORE` | Compiled for a processor that this chip does not have | `memory` |
@@ -205,9 +239,11 @@ Use `--json` in scripts, `--format markdown` for summaries.
       sensor_task
       telemetry_task:::512
     tasks: true
+    interrupts: true
 ```
 
 `tasks: true` also checks every task; make the report with `--report-tasks`.
+`interrupts: true` also checks interrupt handlers and the main stack.
 `mcu: STM32F407VG` also checks that the firmware fits.
 
 Failures appear as annotations and in the job summary.
@@ -220,15 +256,16 @@ Puncover, then verify with `--stamp report.stamp`.
 
 A pass is not a safe stack size. Function pointers, interrupts, recursion and
 assembly can all use more stack than any of these files show. `tasks` counts what
-an interrupt saves on the task's stack, but not the separate stack that Cortex-M
-interrupt handlers run on. If the compiler copied `xTaskCreate` into its caller, as
+an interrupt saves on the task's stack; `interrupts` counts the separate stack that
+Cortex-M interrupt handlers run on. That check does not see handlers called through
+function pointers, or a vector table that is filled in while the firmware runs. If the compiler copied `xTaskCreate` into its caller, as
 happens at `-O3`, you get `UNRESOLVED_TASK`. Tasks created by renamed kernel functions
 are not found, so compare the list with your source once.
 
 Supported: linked, unstripped, 32-bit little-endian ARM ELF files and C code.
 Call decoding covers Thumb code, which is all Cortex-M runs. C++ functions
 are reported as `UNVERIFIED_NAME` unless the report comes from puncover-rs.
-`tasks` needs Cortex-M firmware.
+`tasks` and `interrupts` need Cortex-M firmware.
 
 ## Development
 

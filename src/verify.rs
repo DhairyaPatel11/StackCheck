@@ -19,6 +19,9 @@ pub enum Status {
     Ambiguous,
     UnverifiedName,
     StaleReport,
+    NotFromIsr,
+    PriorityTooHigh,
+    UnknownPriority,
     UnboundedFrame,
     AmbiguousFrame,
     Underreported,
@@ -26,6 +29,7 @@ pub enum Status {
     Unbounded,
     OverBudget,
     StackTooSmall,
+    UnknownStack,
     Ok,
 }
 
@@ -46,6 +50,10 @@ impl Status {
             Status::Unbounded => "UNBOUNDED",
             Status::OverBudget => "OVER_BUDGET",
             Status::StackTooSmall => "STACK_TOO_SMALL",
+            Status::NotFromIsr => "NOT_FROM_ISR",
+            Status::PriorityTooHigh => "PRIORITY_TOO_HIGH",
+            Status::UnknownPriority => "UNKNOWN_PRIORITY",
+            Status::UnknownStack => "UNKNOWN_STACK",
             Status::Ok => "OK",
         }
     }

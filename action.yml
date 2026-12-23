@@ -19,6 +19,9 @@ inputs:
   tasks:
     description: Set to true to also check the stack of every RTOS task
     default: ""
+  interrupts:
+    description: Set to true to also check interrupt handlers and the main stack
+    default: ""
   mcu:
     description: Also check that the firmware fits on this microcontroller, such as STM32F407VG
     default: ""
@@ -45,6 +48,7 @@ runs:
         STAMP: ${{ inputs.stamp }}
         TASKS: ${{ inputs.tasks }}
         MCU: ${{ inputs.mcu }}
+        INTERRUPTS: ${{ inputs.interrupts }}
       run: |
         args=()
         shared=()
@@ -63,6 +67,12 @@ runs:
         }
         check verify "${args[@]}" "${shared[@]}"
         if [ "$TASKS" = true ]; then check tasks "${shared[@]}"; fi
+        if [ "$INTERRUPTS" = true ]; then
+          options=()
+          if [ -n "$SU_DIR" ]; then options+=(--su-dir "$SU_DIR"); fi
+          "$tool" interrupts "${options[@]}" --format markdown -- "$ELF" >> "$GITHUB_STEP_SUMMARY" || true
+          "$tool" interrupts "${options[@]}" --format github -- "$ELF" || result=$?
+        fi
         if [ -n "$MCU" ]; then
           "$tool" memory "--mcu=$MCU" --format markdown -- "$ELF" >> "$GITHUB_STEP_SUMMARY" || true
           "$tool" memory "--mcu=$MCU" --format github -- "$ELF" || result=$?

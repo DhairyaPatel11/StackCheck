@@ -26,6 +26,22 @@ const STB_LOCAL: u8 = 0;
 const MAX_NAMES: usize = 256 << 20;
 const MAX_CODE: u64 = 256 << 20;
 
+/// Linker symbols that say where the stack is, and the interrupt tables that
+/// Zephyr generates.
+const PLACES: [&str; 11] = [
+    "_Min_Stack_Size",
+    "__StackLimit",
+    "__stack_limit",
+    "_sstack",
+    "_sw_isr_table",
+    "z_sw_isr_table",
+    "_interrupt_stack",
+    "z_interrupt_stacks",
+    "_sbrk",
+    "_vector_end",
+    "__Vectors_End",
+];
+
 /// Record that Zephyr's `K_THREAD_DEFINE(name, ...)` creates.
 const STATIC_THREAD: &str = "_k_thread_data_";
 
@@ -64,6 +80,10 @@ pub struct Elf {
     pub static_threads: Vec<(String, u32)>,
     /// Size of the table that holds them.
     pub static_thread_bytes: u32,
+    /// Values of the symbols in `PLACES`.
+    pub places: BTreeMap<String, u32>,
+    /// Address and size of every variable.
+    pub objects: Vec<(u32, u32)>,
     pub build: Build,
     /// Address the processor starts at.
     pub entry: u32,
@@ -226,6 +246,8 @@ impl Elf {
         let mut current_file: Option<String> = None;
         let mut static_threads = Vec::new();
         let mut table = (None, None);
+        let mut places = BTreeMap::new();
+        let mut objects = Vec::new();
         let mut named = 0usize;
         for symbol in symbols.chunks_exact(16) {
             let value = u32_at(symbol, 4).ok_or_else(truncated)?;
@@ -242,6 +264,12 @@ impl Elf {
                 return err("corrupt ELF: the symbol names are too long");
             }
             if kind != STT_FILE && section != 0 {
+                if PLACES.contains(&name.as_str()) {
+                    places.insert(name.clone(), value);
+                }
+                if kind == STT_OBJECT && size > 0 {
+                    objects.push((value, size));
+                }
                 let plain = name.trim_start_matches('_');
                 if let Some(thread) = name.strip_prefix(STATIC_THREAD) {
                     static_threads.push((thread.to_owned(), value));
@@ -289,6 +317,8 @@ impl Elf {
                 (Some(start), Some(end)) => end.saturating_sub(start),
                 _ => 0,
             },
+            places,
+            objects,
             build,
             entry,
         };
@@ -474,6 +504,50 @@ impl Elf {
             .filter(|word| is_code(*word))
             .map(|word| word & !1)
             .collect()
+    }
+
+    /// Size of the code at every function address. Assembly code often records
+    /// none; then it ends where the next symbol starts.
+    pub fn code_sizes(&self) -> BTreeMap<u32, u32> {
+        let mut sizes: BTreeMap<u32, u32> = BTreeMap::new();
+        for function in &self.functions {
+            let size = sizes.entry(function.address).or_default();
+            *size = function.size.max(*size);
+        }
+        let mut starts: BTreeSet<u32> = sizes.keys().copied().collect();
+        starts.extend(self.objects.iter().map(|(at, _)| *at));
+        for (address, size) in sizes.iter_mut().filter(|(_, size)| **size == 0) {
+            let section = self.sections.iter().find(|s| {
+                s.flags & SHF_EXECINSTR != 0
+                    && *address >= s.address
+                    && address - s.address < s.size
+            });
+            let end = section.map_or(*address, |s| s.address.saturating_add(s.size));
+            let next = starts.range(address.saturating_add(1)..).next();
+            let end = next.map_or(end, |next| end.min(*next));
+            // Real assembly functions are short.
+            *size = (end - address).min(4096);
+        }
+        sizes
+    }
+
+    /// Words of the firmware's image that are aligned like a vector table.
+    pub fn table_places(&self) -> Vec<u32> {
+        let stored = self.sections.iter().filter(|s| {
+            s.kind != SHT_NOBITS
+                && s.flags & SHF_ALLOC != 0
+                && slice(&self.data, s.offset, s.size).is_some()
+        });
+        let mut found: Vec<u32> = stored
+            .flat_map(|s| {
+                let end = s.address.saturating_add(s.size);
+                let start = s.address.checked_next_multiple_of(128).unwrap_or(end);
+                (start..end).step_by(128)
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// Halves of numbers that `movw` and `movt` instructions load.

@@ -5,7 +5,7 @@ use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
-use crate::{compare, digest, err, mcu, tasks, verify, Error, Result};
+use crate::{compare, digest, err, interrupts, mcu, tasks, verify, Error, Result};
 
 const HELP: &str = "\
 StackCheck - can you trust this stack report?
@@ -36,6 +36,21 @@ USAGE
       --skip FUNCTION          leave out tasks that FUNCTION creates;
                                repeatable
 
+  stackcheck interrupts FIRMWARE.elf [options]
+      Check every interrupt handler: FreeRTOS functions that interrupts must
+      not call, priorities that FreeRTOS cannot hold back, and whether the
+      main stack is large enough when interrupts interrupt each other.
+      --su-dir DIR             use GCC .su files (recommended); without them,
+                               stack use is estimated from the machine code
+      --stack SIZE             size of the main stack, such as 1024 or 2K
+      --priority-bits N        how many priority bits the chip has
+      --priority HANDLER=LEVEL if the priority cannot be read; repeatable
+      --skip HANDLER           do not check which FreeRTOS functions HANDLER
+                               calls; repeatable
+      --vectors 0xADDRESS      vector table, if there are several
+      --strict                 also fail on function-pointer calls, recursion
+                               and vector tables in RAM
+
   stackcheck memory FIRMWARE.elf [options]
       Show how much flash and RAM the firmware needs, and which
       microcontrollers have that much.
@@ -54,7 +69,7 @@ USAGE
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (verify, tasks, memory and compare)
+OUTPUT (verify, tasks, interrupts, memory and compare)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -96,7 +111,9 @@ impl Args {
                 let Some(value) = inline.or_else(|| rest.next().cloned()) else {
                     return err(format!("{name} needs a value"));
                 };
-                if !["--target", "--skip"].contains(&name) && parsed.option(name).is_some() {
+                if !["--target", "--skip", "--priority"].contains(&name)
+                    && parsed.option(name).is_some()
+                {
                     return err(format!("{name} was given twice"));
                 }
                 parsed.options.push((name.to_owned(), value));
@@ -159,6 +176,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         }
         "verify" => run_verify(rest),
         "tasks" => run_tasks(rest),
+        "interrupts" => run_interrupts(rest),
         "compare" => run_compare(rest),
         "stamp" => {
             let names = ["FIRMWARE.elf", "REPORT.json"];
@@ -259,6 +277,54 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::tasks(&rows, &notes, report.is_some(), format),
         code: u8::from(!passed && report.is_some()),
+    })
+}
+
+fn run_interrupts(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["FIRMWARE.elf"],
+        &[
+            "--su-dir",
+            "--stack",
+            "--priority-bits",
+            "--priority",
+            "--skip",
+            "--vectors",
+            "--format",
+        ],
+        &["--json", "--strict"],
+    )?;
+    let format = args.format()?;
+    let all = |wanted: &'static str| {
+        let given = args.options.iter().filter(move |(name, _)| name == wanted);
+        given.map(|(_, value)| value.as_str())
+    };
+    let level = |text: &str| {
+        let (name, level) = text.rsplit_once('=')?;
+        Some((name.to_owned(), level.parse().ok()?))
+    };
+    let mut priorities = Vec::new();
+    for text in all("--priority") {
+        match level(text) {
+            Some(pair) => priorities.push(pair),
+            None => return err(format!("--priority needs HANDLER=LEVEL, not {text}")),
+        }
+    }
+    let bits = args.option("--priority-bits").map(str::parse).transpose();
+    let options = interrupts::Options {
+        vectors: args.option("--vectors").map(str::to_owned),
+        stack: args.option("--stack").map(mcu::size).transpose()?,
+        priority_bits: bits.map_err(|_| Error("--priority-bits needs a number".into()))?,
+        priorities,
+        skipped: all("--skip").map(str::to_owned).collect(),
+        strict: args.option("--strict").is_some(),
+    };
+    let elf = Elf::read(&args.positional[0])?;
+    let found = interrupts::check(&elf, args.usage()?.as_ref(), &options)?;
+    Ok(Outcome {
+        stdout: render::interrupts(&found, format),
+        code: u8::from(!found.passed()),
     })
 }
 

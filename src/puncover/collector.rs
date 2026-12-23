@@ -4,6 +4,7 @@ use super::tools::GccTools;
 use super::{lines, Mode};
 use crate::elf::Elf;
 use crate::mcu::Mcu;
+use crate::su::StackUsage;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -95,6 +96,8 @@ pub struct Collector {
     pub elements: Vec<Element>,
     /// The firmware itself, for reading constants.
     pub memory: Option<Elf>,
+    /// The `.su` files, for the interrupts page.
+    pub usage: Option<StackUsage>,
     /// Chosen with `--mcu`; the memory page starts with it.
     pub mcu: Option<Mcu>,
     by_address: HashMap<u64, usize>,
@@ -115,6 +118,7 @@ impl Collector {
             symbols: Vec::new(),
             elements: Vec::new(),
             memory: None,
+            usage: None,
             mcu: None,
             by_address: HashMap::new(),
             by_name: HashMap::new(),
@@ -155,6 +159,8 @@ impl Collector {
         }
         if mode == Mode::Fixed {
             collector.memory = elf.to_str().and_then(|path| Elf::read(path).ok());
+            // A folder without them was reported already.
+            collector.usage = su_dir.and_then(|dir| StackUsage::read_dir(dir).ok());
             collector.count_saved_arguments();
             collector.estimate_missing();
         }

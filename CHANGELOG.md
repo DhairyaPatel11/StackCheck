@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck interrupts` and an **Interrupts** page find FreeRTOS calls that are not
+  allowed in interrupts, wrong priorities, and a main stack that is too small.
 - `stackcheck memory` and a **Memory** page show whether the firmware fits on one of 25
   microcontrollers, or on your own sizes.
 - `puncover-rs --advise` and an **Advice** page list where the firmware could use less

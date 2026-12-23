@@ -13,6 +13,7 @@ pub mod collector;
 pub mod estimate;
 pub mod export;
 pub mod html;
+mod interrupts;
 pub mod lines;
 pub mod memory;
 pub mod server;

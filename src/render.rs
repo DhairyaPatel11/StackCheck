@@ -2,6 +2,7 @@
 
 use crate::compare::Row;
 use crate::elf::{Elf, Function};
+use crate::interrupts::{self, Interrupts, Priority};
 use crate::json::{object, Value};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::tasks;
@@ -474,6 +475,158 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
             for issue in &r.issues {
                 let title = format!("StackCheck {}", issue.status.code());
                 out += &annotation(&title, &format!("{}: {}", name(r), issue.message));
+            }
+        }
+    }
+    out
+}
+
+/// The priority of an interrupt in a few words.
+pub fn priority(found: &Interrupts, row: &interrupts::Row) -> String {
+    match &row.priority {
+        Priority::Known(0xff) => "lowest".into(),
+        Priority::Known(value) => found.level(*value),
+        Priority::Unset => "0 (not set)".into(),
+        Priority::Unknown(_) => "unknown".into(),
+        Priority::Fixed => "above all".into(),
+    }
+}
+
+pub fn interrupts(found: &Interrupts, format: Format) -> String {
+    let passed = found.passed();
+    let stack = &found.stack;
+    let result = |issues: &[Issue]| issues.first().map_or(Status::Ok, |i| i.status).code();
+    let needs = |bytes: Option<u64>| bytes.map_or("-".into(), |n| format!("{n} B"));
+    let limit = found.limit.map(|value| found.level(value));
+    let mut out = String::new();
+    if format == Format::Json {
+        let rows = found.rows.iter().map(|r| {
+            object([
+                ("handler", r.handler.clone().into()),
+                ("interrupt", r.interrupt.clone().into()),
+                ("status", result(&r.issues).into()),
+                ("priority", priority(found, r).into()),
+                ("needed_bytes", r.needs.into()),
+                (
+                    "issues",
+                    r.issues.iter().map(issue_json).collect::<Vec<_>>().into(),
+                ),
+                ("notes", r.notes.clone().into()),
+            ])
+        });
+        let nested = stack.nested.iter().map(|(name, bytes)| {
+            object([("handler", name.clone().into()), ("bytes", (*bytes).into())])
+        });
+        let main = object([
+            ("status", result(&stack.issues).into()),
+            ("stack_bytes", stack.size.into()),
+            ("size_from", stack.origin.clone().into()),
+            ("needed_bytes", stack.needs.into()),
+            ("main_bytes", stack.main.into()),
+            ("nested", nested.collect::<Vec<_>>().into()),
+            (
+                "issues",
+                stack
+                    .issues
+                    .iter()
+                    .map(issue_json)
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+            ("notes", stack.notes.clone().into()),
+        ]);
+        let value = object([
+            ("passed", passed.into()),
+            ("freertos_priority_limit", limit.into()),
+            ("interrupts", rows.collect::<Vec<_>>().into()),
+            ("main_stack", main),
+        ]);
+        return format!("{value}\n");
+    }
+    if format == Format::Markdown {
+        let _ = writeln!(
+            out,
+            "### StackCheck interrupts: {}\n\n| Handler | Interrupt | Priority | Needs | Result | Details |\n|---|---|---|---:|---|---|",
+            verdict(passed)
+        );
+        for r in &found.rows {
+            let messages = r.issues.iter().map(|i| &i.message);
+            let details: Vec<&str> = messages.chain(&r.notes).map(String::as_str).collect();
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} | {} |",
+                cell(&r.handler),
+                r.interrupt,
+                priority(found, r),
+                needs(r.needs),
+                result(&r.issues),
+                cell(&details.join(" "))
+            );
+        }
+        let messages = stack.issues.iter().map(|i| &i.message);
+        let details: Vec<&str> = messages.chain(&stack.notes).map(String::as_str).collect();
+        let _ = writeln!(
+            out,
+            "\n**Main stack:** {} needed, {} available, {}. {}",
+            needs(Some(stack.needs)),
+            needs(stack.size),
+            result(&stack.issues),
+            cell(&details.join(" "))
+        );
+        return out;
+    }
+    let messages = |out: &mut String, issues: &[Issue], notes: &[String]| {
+        for (index, issue) in issues.iter().enumerate() {
+            let label = if index == 0 || issue.status == issues[0].status {
+                String::new()
+            } else {
+                format!("{}: ", issue.status.code())
+            };
+            let _ = writeln!(out, "  {label}{}", clean(&issue.message));
+        }
+        for note in notes {
+            let _ = writeln!(out, "  Note: {}", clean(note));
+        }
+    };
+    for r in &found.rows {
+        let _ = writeln!(
+            out,
+            "[{}] {}\n  {}, priority {}, needs {}",
+            result(&r.issues),
+            clean(&r.handler),
+            r.interrupt,
+            priority(found, r),
+            needs(r.needs)
+        );
+        messages(&mut out, &r.issues, &r.notes);
+    }
+    if let Some(limit) = &limit {
+        let _ = writeln!(
+            out,
+            "\nHandlers that call FreeRTOS need priority {limit} or a larger number."
+        );
+    }
+    let _ = writeln!(out, "\n[{}] Main stack", result(&stack.issues));
+    match stack.size {
+        Some(size) => {
+            let _ = writeln!(out, "  {size} B, from {}", clean(&stack.origin));
+        }
+        None => out += "  Size not known\n",
+    }
+    let _ = writeln!(out, "  Needs up to {} B at once:", stack.needs);
+    for (name, bytes) in stack.parts() {
+        let _ = writeln!(out, "    {bytes:>6} B  {}", clean(&name));
+    }
+    messages(&mut out, &stack.issues, &stack.notes);
+    let _ = writeln!(out, "{}", verdict(passed));
+    if format == Format::Github {
+        out = without_commands(&out);
+        let main = ("Main stack", &stack.issues);
+        let rows = found.rows.iter().map(|r| (r.handler.as_str(), &r.issues));
+        for (name, issues) in rows.chain([main]) {
+            for issue in issues {
+                let title = format!("StackCheck {}", issue.status.code());
+                out += &annotation(&title, &format!("{name}: {}", issue.message));
             }
         }
     }

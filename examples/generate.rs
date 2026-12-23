@@ -70,9 +70,30 @@ pub fn generate(output: &Path) -> Result<(), String> {
             .iter()
             .map(|scenario| scope.spawn(move || build(scenario, output)))
             .collect();
+        interrupts(
+            &output.join("interrupts/firmware.elf"),
+            &["-mcpu=cortex-m4", "-Os"],
+        )?;
         jobs.into_iter()
             .try_for_each(|job| job.join().unwrap_or_else(|_| Err("build panicked".into())))
     })
+}
+
+/// `examples/interrupts`. It needs no report, and so no Puncover.
+pub fn interrupts(output: &Path, options: &[&str]) -> Result<(), String> {
+    let prefix = env::var("STACKCHECK_GCC_PREFIX").ok();
+    let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/interrupts");
+    let folder = output.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let output = std::path::absolute(output).map_err(|e| e.to_string())?;
+    run(Command::new(gcc)
+        .current_dir(source)
+        .args(["-mthumb", "-ffreestanding", "-nostdlib", "-fno-lto"])
+        .arg("-Wl,-z,max-page-size=4096")
+        .args(options)
+        .args(["-T", "link.ld", "firmware.c", "-o"])
+        .arg(output))
 }
 
 fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {

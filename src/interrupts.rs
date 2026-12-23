@@ -1,0 +1,1195 @@
+//! Finds the interrupt handlers of a firmware and checks them.
+//!
+//! Three mistakes are looked for: handlers that call FreeRTOS functions made
+//! for tasks, handlers that call FreeRTOS at a priority the kernel cannot hold
+//! back, and a main stack that is too small when interrupts interrupt each
+//! other. Everything is read from the ELF; what cannot be read is reported.
+
+use crate::calls::{CallGraph, Limits};
+use crate::constants::{self, Facts, Known, Site};
+use crate::elf::{puncover_name, Elf, Function};
+use crate::su::StackUsage;
+use crate::tasks::FloatUse;
+use crate::verify::{Issue, Status};
+use crate::{err, Result};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// The kernel functions that only tasks may call. Those that end in `FromISR`
+/// are for interrupts, and the rest only read a value.
+const TASK_ONLY: [&str; 49] = [
+    "pvPortMalloc",
+    "ulTaskGenericNotifyTake",
+    "ulTaskNotifyTake",
+    "vEventGroupDelete",
+    "vPortEnterCritical",
+    "vPortFree",
+    "vQueueDelete",
+    "vStreamBufferDelete",
+    "vTaskDelay",
+    "vTaskDelayUntil",
+    "vTaskDelete",
+    "vTaskEnterCritical",
+    "vTaskPlaceOnEventList",
+    "vTaskPrioritySet",
+    "vTaskResume",
+    "vTaskStartScheduler",
+    "vTaskSuspend",
+    "vTaskSuspendAll",
+    "xEventGroupClearBits",
+    "xEventGroupCreate",
+    "xEventGroupSetBits",
+    "xEventGroupSync",
+    "xEventGroupWaitBits",
+    "xQueueCreateCountingSemaphore",
+    "xQueueCreateMutex",
+    "xQueueGenericCreate",
+    "xQueueGenericReceive",
+    "xQueueGenericReset",
+    "xQueueGenericSend",
+    "xQueueGiveMutexRecursive",
+    "xQueuePeek",
+    "xQueueReceive",
+    "xQueueSelectFromSet",
+    "xQueueSemaphoreTake",
+    "xQueueTakeMutexRecursive",
+    "xStreamBufferGenericCreate",
+    "xStreamBufferReceive",
+    "xStreamBufferReset",
+    "xStreamBufferSend",
+    "xTaskAbortDelay",
+    "xTaskCreate",
+    "xTaskCreateStatic",
+    "xTaskDelayUntil",
+    "xTaskGenericNotify",
+    "xTaskGenericNotifyWait",
+    "xTaskNotifyWait",
+    "xTaskResumeAll",
+    "xTimerCreate",
+    "xTimerGenericCommandFromTask",
+];
+
+/// Exceptions with a fixed number. Faults (3 to 7) mean that the firmware has
+/// failed already, and 12 is for debuggers, so they are left out.
+const NAMES: [(u32, &str); 4] = [(2, "NMI"), (11, "SVCall"), (14, "PendSV"), (15, "SysTick")];
+const FIRST_IRQ: u32 = 16;
+/// Armv8-M allows 480 interrupts.
+const LAST: u32 = FIRST_IRQ + 480;
+
+/// One byte per interrupt.
+const PRIORITIES: u32 = 0xe000_e400;
+/// The same for exceptions 4 to 15.
+const EXCEPTION_PRIORITIES: u32 = 0xe000_ed18;
+const VECTOR_TABLE_REGISTER: u32 = 0xe000_ed08;
+
+/// The unit of the number that a function takes as priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Unit {
+    /// 0 is the most urgent, and each step is the next.
+    Level,
+    /// What the register holds: the level in its upper bits.
+    Byte,
+    /// Zephyr keeps the most urgent level for itself, and counts from the next.
+    Zephyr,
+}
+
+/// Functions that set a priority: the interrupt is their first argument, and
+/// the priority the second.
+const SETTERS: [(&str, Unit); 8] = [
+    ("HAL_NVIC_SetPriority", Unit::Level),
+    ("__NVIC_SetPriority", Unit::Level),
+    ("NVIC_SetPriority", Unit::Level),
+    ("nvic_set_priority", Unit::Byte),
+    ("irq_set_priority", Unit::Byte),
+    ("z_arm_irq_priority_set", Unit::Zephyr),
+    ("z_irq_priority_set", Unit::Zephyr),
+    ("_irq_priority_set", Unit::Zephyr),
+];
+
+/// Set the priorities of the kernel's own interrupts.
+const KERNEL_START: [&str; 2] = ["xPortStartScheduler", "vPortStartFirstTask"];
+
+/// Lost to alignment at the top of the stack.
+const RESERVED: u64 = 8;
+
+/// Given on the command line.
+#[derive(Debug, Default)]
+pub struct Options {
+    /// Name or address of the vector table.
+    pub vectors: Option<String>,
+    pub stack: Option<u64>,
+    pub priority_bits: Option<u32>,
+    /// Priority levels of handlers.
+    pub priorities: Vec<(String, u32)>,
+    /// Handlers whose calls were checked by hand.
+    pub skipped: Vec<String>,
+    pub strict: bool,
+}
+
+/// What is known about the priority of an interrupt, as the register holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Priority {
+    Known(u8),
+    /// No code sets it, so it has the value after a reset.
+    Unset,
+    /// Set by code that could not be read; the reason.
+    Unknown(String),
+    /// Fixed by the processor, above all others.
+    Fixed,
+}
+
+impl Priority {
+    fn value(&self) -> Option<u8> {
+        match self {
+            Priority::Known(value) => Some(*value),
+            Priority::Unset => Some(0),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub handler: String,
+    pub address: u32,
+    /// `SysTick`, or `IRQ 37`.
+    pub interrupt: String,
+    pub priority: Priority,
+    /// Stack for the handler and everything it calls.
+    pub needs: Option<u64>,
+    /// Saved by the processor when something interrupts this handler.
+    saved: u64,
+    pub issues: Vec<Issue>,
+    pub notes: Vec<String>,
+}
+
+impl Row {
+    pub fn status(&self) -> Status {
+        self.issues.first().map_or(Status::Ok, |i| i.status)
+    }
+}
+
+/// The stack that `main` and all interrupts share.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MainStack {
+    pub size: Option<u64>,
+    /// Where the size comes from.
+    pub origin: String,
+    /// Used before an interrupt comes.
+    pub main: u64,
+    /// The interrupts that can run on top of each other, and what each adds.
+    pub nested: Vec<(String, u64)>,
+    pub needs: u64,
+    pub issues: Vec<Issue>,
+    pub notes: Vec<String>,
+}
+
+impl MainStack {
+    /// Everything that `needs` consists of.
+    pub fn parts(&self) -> Vec<(String, u64)> {
+        let mut parts = Vec::new();
+        if self.main > 0 {
+            parts.push(("start code and main".to_owned(), self.main));
+        }
+        parts.extend(self.nested.iter().cloned());
+        let sum: u64 = parts.iter().map(|(_, bytes)| *bytes).sum();
+        let rest = "saved by the processor, and alignment";
+        parts.push((rest.into(), self.needs.saturating_sub(sum)));
+        parts
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interrupts {
+    pub rows: Vec<Row>,
+    pub stack: MainStack,
+    /// FreeRTOS holds back interrupts from this priority value on.
+    pub limit: Option<u8>,
+    pub priority_bits: Option<u32>,
+    pub freertos: bool,
+}
+
+impl Interrupts {
+    pub fn passed(&self) -> bool {
+        self.stack.issues.is_empty() && self.rows.iter().all(|r| r.issues.is_empty())
+    }
+
+    /// A register value as people write it: the level, if its place is known.
+    pub fn level(&self, value: u8) -> String {
+        match self.priority_bits {
+            Some(bits) => (value >> (8 - bits)).to_string(),
+            None => format!("0x{value:02X}"),
+        }
+    }
+}
+
+struct Slot {
+    number: u32,
+    /// Where the processor goes.
+    entry: u32,
+    /// The function that a shared entry finds in a table and calls.
+    then: Option<u32>,
+}
+
+impl Slot {
+    fn handler(&self) -> u32 {
+        self.then.unwrap_or(self.entry)
+    }
+
+    fn name(&self) -> String {
+        let known = NAMES.iter().find(|(number, _)| *number == self.number);
+        known.map_or_else(
+            || format!("IRQ {}", self.number.wrapping_sub(FIRST_IRQ)),
+            |(_, name)| (*name).to_owned(),
+        )
+    }
+}
+
+struct Firmware<'a> {
+    elf: &'a Elf,
+    by_address: BTreeMap<u32, Function>,
+    facts: BTreeMap<u32, Facts>,
+    graph: CallGraph<'a>,
+}
+
+impl Firmware<'_> {
+    fn name(&self, address: u32) -> &str {
+        self.by_address.get(&address).map_or("?", |f| &f.name)
+    }
+
+    fn plain(&self, address: u32) -> &str {
+        puncover_name(self.name(address))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.by_address.keys().any(|a| self.plain(*a) == name)
+    }
+
+    /// The usual handler for interrupts that nobody expects: once it runs, the
+    /// firmware has stopped.
+    fn only_stops(&self, address: u32, depth: u32) -> bool {
+        let function = self.by_address.get(&address);
+        let next = |to| depth > 0 && self.only_stops(to, depth - 1);
+        function.is_some_and(|f| constants::never_returns(self.elf, f, &next))
+    }
+}
+
+/// Finds and checks all interrupt handlers.
+pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result<Interrupts> {
+    if !elf.is_cortex_m() {
+        return err("interrupts needs firmware for a Cortex-M processor");
+    }
+    let sizes = elf.code_sizes();
+    let mut by_address: BTreeMap<u32, Function> = BTreeMap::new();
+    for function in &elf.functions {
+        by_address
+            .entry(function.address)
+            .or_insert_with(|| Function {
+                size: sizes.get(&function.address).copied().unwrap_or(0),
+                ..function.clone()
+            });
+    }
+    let named = |address: u32| by_address.get(&address).map_or("?", |f| f.name.as_str());
+    let is_switch = |to: u32| named(to).starts_with("__gnu_thumb1_case");
+    let stored = elf.stored_code_addresses();
+    let facts = by_address
+        .iter()
+        .map(|(at, f)| (*at, constants::facts(elf, f, &stored, &is_switch)))
+        .collect();
+    let nothing = StackUsage::default();
+    let firmware = Firmware {
+        elf,
+        by_address,
+        facts,
+        graph: CallGraph::with_estimates(elf, usage.unwrap_or(&nothing)),
+    };
+
+    let table = vector_table(&firmware, options.vectors.as_deref())?;
+    let slots = slots(&firmware, table);
+    let given = options.priorities.iter().map(|(name, _)| name);
+    for name in given.chain(&options.skipped) {
+        if !slots.iter().any(|s| firmware.name(s.handler()) == name) {
+            return err(format!("{name} is not an interrupt handler"));
+        }
+    }
+
+    // Without the register that holds back single interrupts, the kernel
+    // holds back all of them, and every priority is right.
+    let baseline = matches!(elf.build.architecture, 11 | 12 | 16);
+    let freertos = firmware.has("vTaskSwitchContext");
+    let bits = match options.priority_bits {
+        Some(bits) if !(1..=8).contains(&bits) => {
+            return err("--priority-bits must be between 1 and 8")
+        }
+        Some(bits) => Some(bits),
+        None => priority_bits(&firmware, baseline),
+    };
+    let mut priorities = Priorities::read(&firmware, bits, freertos);
+    for (name, level) in &options.priorities {
+        let Some(value) = bits.and_then(|bits| shift(*level, bits)) else {
+            return err(match bits {
+                Some(_) => format!("--priority {name}={level} is too large"),
+                None => "--priority also needs --priority-bits".into(),
+            });
+        };
+        for slot in &slots {
+            if firmware.name(slot.handler()) == name {
+                priorities
+                    .found
+                    .insert(slot.number, BTreeSet::from([value]));
+                priorities.unclear.remove(&slot.number);
+            }
+        }
+    }
+    let limit = if freertos && !baseline {
+        limit(&firmware)
+    } else {
+        Ok(None)
+    };
+
+    let float = FloatUse::new(elf);
+    let mut rows = Vec::new();
+    for slot in &slots {
+        let handler = slot.handler();
+        if firmware.only_stops(handler, 3) {
+            continue;
+        }
+        let mut row = Row {
+            handler: firmware.name(handler).to_owned(),
+            address: handler,
+            interrupt: slot.name(),
+            priority: priorities.of(slot.number),
+            needs: None,
+            saved: frame(float.possible(&firmware.graph, handler)),
+            issues: Vec::new(),
+            notes: Vec::new(),
+        };
+        let mut limits = firmware.graph.limits(handler);
+        let mut needs = firmware.graph.depth(handler).map(|d| d.bytes);
+        if slot.then.is_some() {
+            // The call through the table is known; only its cost is added.
+            let before = firmware.graph.depth(slot.entry).map(|d| d.bytes);
+            needs = needs.zip(before).map(|(a, b)| a.saturating_add(b));
+        }
+        if !firmware.by_address.contains_key(&handler) {
+            limits
+                .unknown
+                .insert(format!("the handler at 0x{handler:X}"));
+        }
+        judge_stack(&mut row.issues, &mut row.notes, &limits, options.strict);
+        row.needs = needs;
+        if let Priority::Unknown(reason) = &row.priority {
+            row.notes
+                .push(format!("The priority is not known: {reason}."));
+        }
+        if freertos {
+            let calls = !options.skipped.contains(&row.handler);
+            judge_calls(&mut row, &firmware, handler, &limit, calls, bits);
+        }
+        row.issues.sort_by_key(|issue| issue.status);
+        rows.push(row);
+    }
+
+    let mut stack = main_stack(&firmware, table, &rows, bits, freertos, &float, options);
+    if let Err(reason) = &limit {
+        stack.issues.push(Issue {
+            status: Status::UnknownPriority,
+            message: reason.clone(),
+        });
+    }
+    if priorities.table_moves {
+        let message = "The firmware can switch to a vector table in RAM. Handlers that it installs there are not checked.";
+        note(
+            &mut stack.issues,
+            &mut stack.notes,
+            options.strict,
+            message.into(),
+        );
+    }
+    stack.issues.sort_by_key(|issue| issue.status);
+    Ok(Interrupts {
+        rows,
+        stack,
+        limit: limit.unwrap_or(None),
+        priority_bits: bits,
+        freertos,
+    })
+}
+
+/// A limit of the analysis: a note, or a failure with `--strict`.
+fn note(issues: &mut Vec<Issue>, notes: &mut Vec<String>, strict: bool, message: String) {
+    if strict {
+        issues.push(Issue {
+            status: Status::Unbounded,
+            message,
+        });
+    } else {
+        notes.push(message);
+    }
+}
+
+fn shift(level: u32, bits: u32) -> Option<u8> {
+    (level < 1 << bits).then(|| (level << (8 - bits)) as u8)
+}
+
+/// Registers that the processor saves, with one word for alignment.
+fn frame(float: bool) -> u64 {
+    if float {
+        104 + 4
+    } else {
+        32 + 4
+    }
+}
+
+/// The table is found by its contents: the end of the stack, then the address
+/// the firmware starts at, then handlers.
+fn vector_table(firmware: &Firmware<'_>, given: Option<&str>) -> Result<u32> {
+    let elf = firmware.elf;
+    let is_code = |address: Option<u32>| {
+        let word = elf.word(address?)?;
+        let known = word & 1 == 1 && firmware.by_address.contains_key(&(word & !1));
+        known.then_some(word & !1)
+    };
+    if let Some(text) = given {
+        let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
+        let address = digits.and_then(|d| u32::from_str_radix(d, 16).ok());
+        let Some(address) = address else {
+            return err(format!(
+                "--vectors needs an address such as 0x8000000, not {text}"
+            ));
+        };
+        if address % 128 != 0 || is_code(address.checked_add(4)).is_none() {
+            return err(format!("no vector table at 0x{address:X}"));
+        }
+        return Ok(address);
+    }
+    let all: Vec<(u32, u32)> = elf
+        .table_places()
+        .into_iter()
+        .filter_map(|at| {
+            let top = elf.word(at)?;
+            let ram = (0x1000_0000..0x4000_0000).contains(&top) && top % 4 == 0;
+            let reset = is_code(at.checked_add(4)).filter(|_| ram)?;
+            // The two that every Cortex-M needs: NMI and HardFault
+            is_code(at.checked_add(8))?;
+            is_code(at.checked_add(12))?;
+            Some((at, reset))
+        })
+        .collect();
+    let starts_here: Vec<&(u32, u32)> = all.iter().filter(|(_, r)| *r == elf.entry).collect();
+    match (&starts_here[..], &all[..]) {
+        ([only], _) => Ok(only.0),
+        ([], [only]) => Ok(only.0),
+        ([], []) => err("no vector table found; name its address with --vectors"),
+        _ => {
+            let places: Vec<String> = all.iter().map(|(at, _)| format!("0x{at:X}")).collect();
+            err(format!(
+                "several vector tables found: {}; choose one with --vectors",
+                places.join(", ")
+            ))
+        }
+    }
+}
+
+fn slots(firmware: &Firmware<'_>, table: u32) -> Vec<Slot> {
+    let elf = firmware.elf;
+    let word = |number: u32| elf.word(table.checked_add(number * 4)?);
+    let named = |number: u32| {
+        let entry = word(number).filter(|w| w & 1 == 1)? & !1;
+        firmware.by_address.contains_key(&entry).then_some(entry)
+    };
+    // Zephyr sends all interrupts through one function and a second table.
+    let places = |names: [&str; 2]| names.iter().find_map(|n| elf.places.get(*n).copied());
+    let second = places(["_sw_isr_table", "z_sw_isr_table"]);
+    // The table may say itself how long it is.
+    let first_irq = table.saturating_add(4 * FIRST_IRQ);
+    let object = elf.objects.iter().filter_map(|(at, size)| {
+        let end = at.checked_add(*size)?;
+        ([table, first_irq].contains(at) && end >= first_irq).then_some(end)
+    });
+    let marks = ["_vector_end", "__Vectors_End"];
+    let marks = marks.iter().filter_map(|n| elf.places.get(*n).copied());
+    let end = object.chain(marks.filter(|at| *at >= first_irq)).min();
+    let count = end.map_or(LAST, |end| ((end - table) / 4).min(LAST));
+    let mut found = Vec::new();
+    for number in 2..count {
+        let inside = |n: u32| table.checked_add(n * 4);
+        if inside(number).map_or(true, |at| firmware.by_address.contains_key(&at)) {
+            break; // code follows
+        }
+        let Some(entry) = named(number) else {
+            // A gap, a reserved place, or the end
+            let mut next = number + 1..count.min(number + 9);
+            let more = number < FIRST_IRQ || end.is_some() || next.any(|n| named(n).is_some());
+            if !more && word(number) != Some(0) {
+                break;
+            }
+            let missing = word(number).filter(|w| w & 1 == 1 && number >= FIRST_IRQ && more);
+            if let Some(entry) = missing {
+                found.push(Slot {
+                    number,
+                    entry: entry & !1,
+                    then: None,
+                });
+            }
+            continue;
+        };
+        if (3..=10).contains(&number) || matches!(number, 12 | 13) {
+            continue;
+        }
+        let mut then = None;
+        if let Some(second) = second.filter(|_| firmware.plain(entry) == "_isr_wrapper") {
+            let record = (number.wrapping_sub(FIRST_IRQ))
+                .wrapping_mul(8)
+                .wrapping_add(4);
+            then = elf.word(second.wrapping_add(record)).map(|w| w & !1);
+            if then.is_some_and(|to| firmware.plain(to) == "z_irq_spurious") {
+                continue; // nothing uses this interrupt
+            }
+        }
+        found.push(Slot {
+            number,
+            entry,
+            then,
+        });
+    }
+    found
+}
+
+/// How many of the eight bits the processor has. This differs between chips,
+/// and is not written down, but the function that sets a priority shows it.
+fn priority_bits(firmware: &Firmware<'_>, baseline: bool) -> Option<u32> {
+    if baseline {
+        return Some(2);
+    }
+    let armv7 = matches!(firmware.elf.build.architecture, 10 | 13);
+    if armv7 && firmware.has("HAL_NVIC_SetPriority") {
+        return Some(4); // every STM32 with a Cortex-M3, M4 or M7
+    }
+    let mut shifts = BTreeSet::new();
+    for (address, function) in &firmware.by_address {
+        let known = [
+            "__NVIC_SetPriority",
+            "NVIC_SetPriority",
+            "z_arm_irq_priority_set",
+        ];
+        if known.contains(&firmware.plain(*address)) {
+            shifts.extend(constants::left_shifts(firmware.elf, function));
+        }
+    }
+    shifts.remove(&0);
+    match shifts.into_iter().collect::<Vec<_>>()[..] {
+        [one] if one < 8 => Some(8 - one),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default)]
+struct Priorities {
+    found: BTreeMap<u32, BTreeSet<u8>>,
+    /// Interrupts with a priority that could not be read, and the reason.
+    unclear: BTreeMap<u32, String>,
+    /// Functions that set the priority of an interrupt that is not known.
+    anywhere: BTreeSet<String>,
+    table_moves: bool,
+}
+
+/// How a function sets a priority from its arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Recipe {
+    interrupt: Known,
+    priority: Known,
+    unit: Unit,
+}
+
+impl std::hash::Hash for Known {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Known::Const(n) => (0u8, *n).hash(state),
+            Known::Argument(n) => (1u8, u32::from(*n)).hash(state),
+            Known::System => 2u8.hash(state),
+            Known::Unknown => 3u8.hash(state),
+        }
+    }
+}
+
+fn fill(value: Known, site: &Site) -> Known {
+    match value {
+        Known::Argument(n) => site.arguments[usize::from(n & 3)],
+        other => other,
+    }
+}
+
+impl Priorities {
+    fn read(firmware: &Firmware<'_>, bits: Option<u32>, freertos: bool) -> Self {
+        let mut out = Self::default();
+        let setter = |address: u32| {
+            let name = firmware.plain(address);
+            SETTERS.iter().find(|(known, _)| *known == name)
+        };
+        let mut callers: HashMap<u32, Vec<(u32, &Site)>> = HashMap::new();
+        for (address, facts) in &firmware.facts {
+            for write in &facts.writes {
+                if write.to == Some(VECTOR_TABLE_REGISTER) {
+                    let flash = matches!(write.value, Known::Const(to)
+                        if !(0x1000_0000..0x4000_0000).contains(&to));
+                    out.table_moves |= !flash;
+                }
+            }
+            if setter(*address).is_some() {
+                continue;
+            }
+            for site in &facts.sites {
+                callers.entry(site.to).or_default().push((*address, site));
+            }
+            if KERNEL_START.contains(&firmware.plain(*address)) {
+                continue;
+            }
+            out.direct(firmware.name(*address), facts);
+        }
+
+        let mut queue: Vec<(u32, Recipe)> = Vec::new();
+        for address in firmware.by_address.keys() {
+            if let Some((_, unit)) = setter(*address) {
+                let (interrupt, priority) = (Known::Argument(0), Known::Argument(1));
+                queue.push((
+                    *address,
+                    Recipe {
+                        interrupt,
+                        priority,
+                        unit: *unit,
+                    },
+                ));
+            }
+        }
+        let mut seen: HashSet<(u32, Recipe)> = queue.iter().copied().collect();
+        while let Some((to, recipe)) = queue.pop() {
+            for (caller, site) in callers.get(&to).into_iter().flatten() {
+                let next = Recipe {
+                    interrupt: fill(recipe.interrupt, site),
+                    priority: fill(recipe.priority, site),
+                    ..recipe
+                };
+                let passes_on = |value| matches!(value, Known::Argument(_));
+                let open = passes_on(next.interrupt) || passes_on(next.priority);
+                if open && callers.contains_key(caller) {
+                    if seen.insert((*caller, next)) {
+                        queue.push((*caller, next));
+                    }
+                    continue;
+                }
+                out.add(firmware.name(*caller), next, bits);
+            }
+        }
+        if freertos {
+            // The kernel gives these two the lowest priority when it starts.
+            for number in [14, 15] {
+                out.found.insert(number, BTreeSet::from([0xff]));
+                out.unclear.remove(&number);
+            }
+        }
+        out
+    }
+
+    /// Stores to the priority registers in this function.
+    fn direct(&mut self, function: &str, facts: &Facts) {
+        for write in &facts.writes {
+            let Some(to) = write.to else {
+                // Words with an unknown place switch interrupts on and off.
+                if write.bytes == 1 {
+                    self.anywhere.insert(function.to_owned());
+                }
+                continue;
+            };
+            for n in 0..write.bytes {
+                let at = to.wrapping_add(n);
+                let number = if (PRIORITIES..PRIORITIES + 480).contains(&at) {
+                    at - PRIORITIES + FIRST_IRQ
+                } else if (EXCEPTION_PRIORITIES..EXCEPTION_PRIORITIES + 12).contains(&at) {
+                    at - EXCEPTION_PRIORITIES + 4
+                } else {
+                    continue;
+                };
+                match write.value {
+                    Known::Const(value) => {
+                        let values = self.found.entry(number).or_default();
+                        values.insert((value >> (8 * n)) as u8);
+                    }
+                    _ => self.unread(number, function),
+                }
+            }
+        }
+    }
+
+    fn unread(&mut self, number: u32, function: &str) {
+        let reason = format!("{function} sets it to a value that is not a constant");
+        self.unclear.entry(number).or_insert(reason);
+    }
+
+    fn add(&mut self, caller: &str, recipe: Recipe, bits: Option<u32>) {
+        let Known::Const(interrupt) = recipe.interrupt else {
+            self.anywhere.insert(caller.to_owned());
+            return;
+        };
+        // Exceptions have negative numbers: SysTick is -1.
+        let number = interrupt.wrapping_add(FIRST_IRQ);
+        if !(2..LAST).contains(&number) {
+            return;
+        }
+        let Known::Const(priority) = recipe.priority else {
+            self.unread(number, caller);
+            return;
+        };
+        let value = match (recipe.unit, bits) {
+            (Unit::Byte, _) => priority as u8,
+            (Unit::Level, Some(bits)) => (priority << (8 - bits)) as u8,
+            (Unit::Zephyr, Some(bits)) => (priority.saturating_add(1) << (8 - bits)) as u8,
+            (Unit::Level | Unit::Zephyr, None) => {
+                let reason = format!(
+                    "it is {priority}, but how many priority bits the chip has is not known; add --priority-bits"
+                );
+                self.unclear.entry(number).or_insert(reason);
+                return;
+            }
+        };
+        self.found.entry(number).or_default().insert(value);
+    }
+
+    fn of(&self, number: u32) -> Priority {
+        if number < 4 {
+            return Priority::Fixed;
+        }
+        if let Some(reason) = self.unclear.get(&number) {
+            return Priority::Unknown(reason.clone());
+        }
+        let values: Vec<u8> = self
+            .found
+            .get(&number)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        match values[..] {
+            [one] => Priority::Known(one),
+            [] => match self.anywhere.first() {
+                Some(function) => Priority::Unknown(format!(
+                    "{function} sets priorities of interrupts that could not be read"
+                )),
+                None => Priority::Unset,
+            },
+            _ => Priority::Unknown("it is set to different values".into()),
+        }
+    }
+}
+
+/// `configMAX_SYSCALL_INTERRUPT_PRIORITY`, from the kernel's own code.
+fn limit(firmware: &Firmware<'_>) -> std::result::Result<Option<u8>, String> {
+    let mut found = BTreeSet::new();
+    for (address, facts) in &firmware.facts {
+        let name = firmware.plain(*address);
+        let kernel = [
+            "xTask", "vTask", "ulTask", "xQueue", "vPort", "xPort", "ulPort", "ulSet",
+        ];
+        let kernel = kernel.iter().any(|start| name.starts_with(start));
+        let handler = ["PendSV_Handler", "SysTick_Handler"].contains(&name);
+        for value in facts.masks.iter().filter(|_| kernel || handler) {
+            if let Known::Const(value) = value {
+                found.insert(*value as u8);
+            }
+        }
+    }
+    // Zero lets all interrupts through again.
+    let set: Vec<u8> = found.iter().copied().filter(|v| *v != 0).collect();
+    match set[..] {
+        [one] => Ok(Some(one)),
+        [] if found.contains(&0) => Err(
+            "configMAX_SYSCALL_INTERRUPT_PRIORITY is 0. The kernel then holds back no interrupt at all, and its data can be destroyed.".into(),
+        ),
+        _ => Err("The priority limit of FreeRTOS could not be read, so priorities are not checked.".into()),
+    }
+}
+
+/// Puts what the analysis could not count into words.
+fn judge_stack(issues: &mut Vec<Issue>, notes: &mut Vec<String>, limits: &Limits, strict: bool) {
+    let list = |set: &BTreeSet<String>| {
+        let names: Vec<&str> = set.iter().take(5).map(String::as_str).collect();
+        let more = set.len().saturating_sub(5);
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        format!("{}{more}", names.join(", "))
+    };
+    let missing: BTreeSet<String> = limits.unknown.union(&limits.unread).cloned().collect();
+    if !missing.is_empty() {
+        issues.push(Issue {
+            status: Status::UnknownFrame,
+            message: format!("Stack use is not known for {}.", list(&missing)),
+        });
+    }
+    if !limits.unbounded.is_empty() {
+        issues.push(Issue {
+            status: Status::UnboundedFrame,
+            message: format!(
+                "Stack use has no fixed limit in {}.",
+                list(&limits.unbounded)
+            ),
+        });
+    }
+    if !limits.indirect.is_empty() {
+        let text = format!(
+            "Calls through function pointers are not counted or checked. Found in {}.",
+            list(&limits.indirect)
+        );
+        note(issues, notes, strict, text);
+    }
+    if !limits.recursive.is_empty() {
+        let text = format!(
+            "Recursion is counted once. Found in {}.",
+            list(&limits.recursive)
+        );
+        note(issues, notes, strict, text);
+    }
+}
+
+/// What a handler reaches in the kernel.
+#[derive(Default)]
+struct Reached {
+    /// One path to each function that only tasks may call.
+    forbidden: Vec<Vec<u32>>,
+    /// The first kernel function made for interrupts.
+    for_interrupts: Option<u32>,
+    /// Functions that ask whether an interrupt is running before they choose.
+    choosing: BTreeSet<String>,
+}
+
+fn reached(firmware: &Firmware<'_>, start: u32) -> Reached {
+    let mut out = Reached::default();
+    let mut from: HashMap<u32, u32> = HashMap::new();
+    let mut seen = HashSet::from([start]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(at) = queue.pop_front() {
+        let asks = |a: u32| firmware.facts.get(&a).is_some_and(|f| f.asks_for_interrupt);
+        let callees = firmware.graph.callees(at);
+        // The question may be a small function of its own.
+        let small = |a: &u32| asks(*a) && firmware.graph.callees(*a).is_empty();
+        let choosing = asks(at) || callees.iter().any(small);
+        for to in callees {
+            let name = firmware.plain(to);
+            let name = name.strip_prefix("MPU_").unwrap_or(name);
+            if name.ends_with("FromISR") {
+                out.for_interrupts.get_or_insert(to);
+                continue;
+            }
+            if TASK_ONLY.contains(&name) {
+                if choosing {
+                    out.choosing.insert(firmware.name(at).to_owned());
+                } else if seen.insert(to) {
+                    let mut path = vec![to, at];
+                    while let Some(before) = path.last().and_then(|a| from.get(a)) {
+                        path.push(*before);
+                    }
+                    path.reverse();
+                    out.forbidden.push(path);
+                }
+                continue;
+            }
+            if seen.insert(to) {
+                from.insert(to, at);
+                queue.push_back(to);
+            }
+        }
+    }
+    out
+}
+
+fn judge_calls(
+    row: &mut Row,
+    firmware: &Firmware<'_>,
+    handler: u32,
+    limit: &std::result::Result<Option<u8>, String>,
+    calls: bool,
+    bits: Option<u32>,
+) {
+    let reached = reached(firmware, handler);
+    if calls {
+        for path in &reached.forbidden {
+            let names: Vec<&str> = path.iter().map(|a| firmware.name(*a)).collect();
+            let last = names.last().copied().unwrap_or("?");
+            let plain = puncover_name(last);
+            let plain = plain.strip_prefix("MPU_").unwrap_or(plain);
+            let instead = INSTEAD.iter().find(|(name, _)| *name == plain);
+            let advice = instead.map_or("Do this in a task instead".to_owned(), |(_, use_this)| {
+                format!("Use {use_this}")
+            });
+            row.issues.push(Issue {
+                status: Status::NotFromIsr,
+                message: format!(
+                    "{last} may only be called from a task ({}). {advice}.",
+                    names.join(" -> ")
+                ),
+            });
+        }
+        if !reached.choosing.is_empty() {
+            let names: Vec<&str> = reached.choosing.iter().map(String::as_str).collect();
+            row.notes.push(format!(
+                "{} checks for itself whether an interrupt is running.",
+                names.join(", ")
+            ));
+        }
+    }
+    let (Some(function), Ok(Some(limit))) = (reached.for_interrupts, limit) else {
+        return;
+    };
+    let function = firmware.name(function);
+    let show = |value: u8| match bits {
+        Some(bits) => (value >> (8 - bits)).to_string(),
+        None => format!("0x{value:02X}"),
+    };
+    match (&row.priority, row.priority.value()) {
+        (Priority::Unknown(reason), _) => {
+            row.notes
+                .retain(|n| !n.starts_with("The priority is not known"));
+            row.issues.push(Issue {
+            status: Status::UnknownPriority,
+            message: format!(
+                "It calls {function}, but its priority is not known: {reason}. After checking it by hand, add --priority {}=LEVEL.",
+                row.handler
+            ),
+        })
+        }
+        (_, Some(value)) if value < *limit => {
+            let now = match row.priority {
+                Priority::Unset => "No code sets its priority, so it is 0".to_owned(),
+                _ => format!("Its priority is {}", show(value)),
+            };
+            row.issues.push(Issue {
+                status: Status::PriorityTooHigh,
+                message: format!(
+                    "{now}, but it calls {function}, which needs {} or a larger number. FreeRTOS cannot hold it back, so it can destroy the kernel's data.",
+                    show(*limit)
+                ),
+            });
+        }
+        (Priority::Fixed, _) => row.issues.push(Issue {
+            status: Status::PriorityTooHigh,
+            message: format!(
+                "It calls {function}, but FreeRTOS can never hold this interrupt back."
+            ),
+        }),
+        _ => {}
+    }
+}
+
+/// What to use instead, where an interrupt has its own version.
+const INSTEAD: [(&str, &str); 13] = [
+    ("vPortEnterCritical", "taskENTER_CRITICAL_FROM_ISR"),
+    ("vTaskEnterCritical", "taskENTER_CRITICAL_FROM_ISR"),
+    ("vTaskResume", "xTaskResumeFromISR"),
+    ("xEventGroupClearBits", "xEventGroupClearBitsFromISR"),
+    ("xEventGroupSetBits", "xEventGroupSetBitsFromISR"),
+    (
+        "xQueueGenericSend",
+        "xQueueSendFromISR or xSemaphoreGiveFromISR",
+    ),
+    ("xQueuePeek", "xQueuePeekFromISR"),
+    ("xQueueReceive", "xQueueReceiveFromISR"),
+    ("xQueueSemaphoreTake", "xSemaphoreTakeFromISR"),
+    ("xStreamBufferReceive", "xStreamBufferReceiveFromISR"),
+    ("xStreamBufferSend", "xStreamBufferSendFromISR"),
+    ("xTaskGenericNotify", "xTaskNotifyFromISR"),
+    (
+        "xTimerGenericCommandFromTask",
+        "the FromISR version, such as xTimerStartFromISR",
+    ),
+];
+
+/// Adds up the deepest nesting: one interrupt of every priority.
+fn main_stack(
+    firmware: &Firmware<'_>,
+    table: u32,
+    rows: &[Row],
+    bits: Option<u32>,
+    freertos: bool,
+    float: &FloatUse,
+    options: &Options,
+) -> MainStack {
+    let elf = firmware.elf;
+    let mut stack = MainStack::default();
+    let zephyr = ["_interrupt_stack", "z_interrupt_stacks"];
+    let zephyr = zephyr.iter().find_map(|name| elf.places.get(*name));
+    let object = |start: &u32| elf.objects.iter().find(|(at, _)| at == start);
+    let top = elf.word(table).unwrap_or(0);
+
+    if let Some(size) = options.stack {
+        (stack.size, stack.origin) = (Some(size), "--stack".into());
+    } else if let Some((_, size)) = zephyr.and_then(object) {
+        stack.size = Some(u64::from(*size));
+        stack.origin = "Zephyr's interrupt stack".into();
+    } else {
+        stack_size(elf, top, &mut stack);
+    }
+
+    // The deepest one of each priority.
+    let mut levels: BTreeMap<u8, (&Row, u64)> = BTreeMap::new();
+    let mut free = Vec::new();
+    let mut nested = Vec::new();
+    for row in rows {
+        let cost = row.needs.unwrap_or(0) + row.saved;
+        match row.priority.value() {
+            Some(value) => {
+                let best = levels.entry(value).or_insert((row, cost));
+                if cost > best.1 {
+                    *best = (row, cost);
+                }
+            }
+            None if row.priority == Priority::Fixed => nested.push((row, cost)),
+            None => free.push((row, cost)),
+        }
+    }
+    // An unknown priority may be one that no other interrupt has.
+    free.sort_by_key(|(row, cost)| (std::cmp::Reverse(*cost), row.interrupt.clone()));
+    let places = bits.map_or(usize::MAX, |bits| {
+        (1usize << bits).saturating_sub(levels.len())
+    });
+    let mut known: Vec<(&Row, u64)> = levels.into_values().rev().collect();
+    if places < free.len() {
+        // Then some share a priority; which ones is not known.
+        known.append(&mut free);
+        known.sort_by_key(|(_, cost)| std::cmp::Reverse(*cost));
+        known.truncate(bits.map_or(usize::MAX, |bits| 1 << bits));
+    } else {
+        known.append(&mut free);
+    }
+    known.append(&mut nested);
+
+    // Nothing interrupts the last one, but which one that is does not matter
+    // much: leaving out the smallest saved part is always safe.
+    let spare = known.iter().map(|(row, _)| row.saved).min().unwrap_or(0);
+    let mut total: u64 = known.iter().map(|(_, cost)| *cost).sum::<u64>() - spare;
+    stack.nested = known
+        .iter()
+        .map(|(row, cost)| {
+            (
+                format!("{} ({})", row.handler, row.interrupt),
+                cost - row.saved,
+            )
+        })
+        .collect();
+
+    // Zephyr's main function has a stack of its own.
+    if zephyr.is_none() {
+        let reset = elf.word(table.wrapping_add(4)).unwrap_or(0) & !1;
+        let limits = firmware.graph.limits(reset);
+        judge_stack(&mut stack.issues, &mut stack.notes, &limits, options.strict);
+        for text in stack
+            .issues
+            .iter_mut()
+            .map(|i| &mut i.message)
+            .chain(&mut stack.notes)
+        {
+            *text = format!("Before interrupts: {text}");
+        }
+        stack.main = firmware.graph.depth(reset).map_or(0, |d| d.bytes);
+        total += stack.main;
+        if !known.is_empty() {
+            total += frame(float.possible(&firmware.graph, reset));
+        }
+    }
+    stack.needs = total + RESERVED;
+    let part = |r: &&Row| {
+        let known = [Status::UnknownFrame, Status::UnboundedFrame];
+        r.issues.iter().any(|i| known.contains(&i.status))
+    };
+    let missing: Vec<&str> = rows
+        .iter()
+        .filter(part)
+        .map(|r| r.handler.as_str())
+        .collect();
+    if !missing.is_empty() {
+        stack.issues.push(Issue {
+            status: Status::UnknownFrame,
+            message: format!(
+                "It needs more than this, because the stack use of {} is not fully known.",
+                missing.join(", ")
+            ),
+        });
+    }
+    match stack.size {
+        Some(size) if size < stack.needs => stack.issues.push(Issue {
+            status: Status::StackTooSmall,
+            message: format!("The main stack is {} B too small.", stack.needs - size),
+        }),
+        Some(_) => {}
+        None => stack.issues.push(Issue {
+            status: Status::UnknownStack,
+            message: "The size of the main stack is not known. Give it with --stack.".into(),
+        }),
+    }
+    let uncertain = rows
+        .iter()
+        .filter(|r| matches!(r.priority, Priority::Unknown(_)))
+        .count();
+    if uncertain > 0 {
+        stack.notes.push(format!(
+            "Interrupts with unknown priority: {uncertain}. They are counted as if they could all interrupt each other."
+        ));
+    }
+    if freertos && zephyr.is_none() {
+        stack
+            .notes
+            .push("Tasks have their own stacks; check those with stackcheck tasks.".into());
+    }
+    stack
+}
+
+/// The room between the end of the stack and whatever is below it.
+fn stack_size(elf: &Elf, top: u32, stack: &mut MainStack) {
+    let below = |name: &str| elf.places.get(name).copied().filter(|at| *at < top);
+    if let Some((_, size)) = elf
+        .objects
+        .iter()
+        .find(|(at, size)| at.checked_add(*size) == Some(top))
+    {
+        stack.size = Some(u64::from(*size));
+        stack.origin = "the variable that holds it".into();
+        return;
+    }
+    // malloc may take everything up to this reserve.
+    if let (Some(size), true) = (
+        elf.places.get("_Min_Stack_Size"),
+        elf.places.contains_key("_sbrk"),
+    ) {
+        stack.size = Some(u64::from(*size));
+        stack.origin = "_Min_Stack_Size, because malloc may take the rest".into();
+        return;
+    }
+    for name in ["__StackLimit", "__stack_limit", "_sstack"] {
+        if let Some(limit) = below(name) {
+            stack.size = Some(u64::from(top - limit));
+            stack.origin = format!("the linker symbol {name}");
+            return;
+        }
+    }
+    let parts = elf.memory_parts();
+    let reserve = |name: &str| name.contains("stack") || name.contains("heap");
+    let used = parts
+        .iter()
+        .filter(|p| p.ram && p.address < top && !reserve(&p.name.to_lowercase()))
+        .map(|p| u64::from(p.address) + p.size)
+        .max();
+    let Some(end) = used.filter(|end| *end <= u64::from(top)) else {
+        return;
+    };
+    // Something in another memory says nothing about this one.
+    if u64::from(top) - end >= 0x0100_0000 {
+        return;
+    }
+    stack.size = Some(u64::from(top) - end);
+    stack.origin = "the free RAM above the variables".into();
+    if elf.places.contains_key("_sbrk") {
+        stack
+            .notes
+            .push("malloc can take memory from this stack.".into());
+    }
+}

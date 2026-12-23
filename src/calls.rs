@@ -144,18 +144,55 @@ impl Limits {
 
 impl<'a> CallGraph<'a> {
     pub fn new(elf: &'a Elf, usage: &StackUsage) -> Self {
+        Self::build(elf, usage, false)
+    }
+
+    /// The same, but a function without a `.su` line counts with everything
+    /// that its machine code puts on the stack. That can be too much, but not
+    /// too little.
+    pub fn with_estimates(elf: &'a Elf, usage: &StackUsage) -> Self {
+        Self::build(elf, usage, true)
+    }
+
+    fn build(elf: &'a Elf, usage: &StackUsage, estimate: bool) -> Self {
         let mut nodes: HashMap<u32, Node<'a>> = HashMap::new();
-        for function in &elf.functions {
+        let measured = if estimate {
+            elf.code_sizes()
+        } else {
+            Default::default()
+        };
+        for original in &elf.functions {
+            let mut sized = original.clone();
+            if let Some(size) = measured.get(&original.address).filter(|_| sized.size == 0) {
+                sized.size = *size;
+            }
+            let function = &sized;
             // `.su` sizes leave out saved arguments, so the code can prove more.
             let frame = usage
                 .frame(function)
                 .map(|size| size.max(entry_growth(elf, function)));
+            let sizes = usage.sizes(function, &[]).len();
+            let (frame, sizes) = match frame {
+                None if estimate => match all_growth(elf, function) {
+                    Some(size) => (Some(size), 1),
+                    None => (None, 0),
+                },
+                // Of several sizes, only the largest is safe.
+                Some(size) if estimate && sizes > 1 => {
+                    let largest = usage.sizes(function, &[]).into_iter().max();
+                    (largest.map(|n| n.max(size) + alignment(elf, function)), 1)
+                }
+                // GCC says 0 for functions that are written in assembly.
+                Some(0) if estimate => (all_growth(elf, function), sizes),
+                Some(size) if estimate => (Some(size + alignment(elf, function)), sizes),
+                known => (known, sizes),
+            };
             match nodes.get_mut(&function.address) {
                 // Aliases share code; keep whichever name has a known frame.
                 Some(node) if node.frame == 0 && frame.is_some() => {
-                    node.name = &function.name;
+                    node.name = &original.name;
                     node.frame = frame.unwrap_or(0);
-                    node.sizes = usage.sizes(function, &[]).len();
+                    node.sizes = sizes;
                     node.unbounded = usage.is_unbounded(function);
                 }
                 Some(_) => {}
@@ -165,11 +202,11 @@ impl<'a> CallGraph<'a> {
                     nodes.insert(
                         function.address,
                         Node {
-                            name: &function.name,
+                            name: &original.name,
                             frame: frame.unwrap_or(0),
                             branches,
                             indirect,
-                            sizes: usage.sizes(function, &[]).len(),
+                            sizes,
                             unbounded: usage.is_unbounded(function),
                             readable: readable && function.size > 0,
                             unnamed: Vec::new(),
@@ -181,7 +218,10 @@ impl<'a> CallGraph<'a> {
         let ends: HashMap<u32, u32> = elf
             .functions
             .iter()
-            .map(|f| (f.address, f.address.saturating_add(f.size)))
+            .map(|f| {
+                let size = measured.get(&f.address).copied().unwrap_or(f.size);
+                (f.address, f.address.saturating_add(size.max(f.size)))
+            })
             .collect();
         let mut recursive = HashSet::new();
         for address in nodes.keys().copied().collect::<Vec<_>>() {
@@ -208,6 +248,12 @@ impl<'a> CallGraph<'a> {
         }
         recursive.extend(call_cycles(&nodes));
         Self { nodes, recursive }
+    }
+
+    /// The functions that `address` calls or jumps to, by address.
+    pub fn callees(&self, address: u32) -> Vec<u32> {
+        let node = self.nodes.get(&address);
+        node.map_or(Vec::new(), |n| n.targets().collect())
     }
 
     /// Everything reachable from `start` that `depth` cannot fully count.
@@ -335,6 +381,81 @@ fn entry_growth(elf: &Elf, function: &Function) -> u64 {
         };
     }
     bytes
+}
+
+/// GCC starts functions marked `interrupt` with `mov r0, sp`,
+/// `bic.w r1, r0, #7` and `mov sp, r1`, with other instructions in between.
+/// That can take one word, which `.su` files leave out.
+fn alignment(elf: &Elf, function: &Function) -> u64 {
+    let code = elf.code(function).filter(|_| function.thumb);
+    let halves = code.unwrap_or_default().chunks_exact(2).take(16);
+    let halves: Vec<u16> = halves.map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    let rounds = halves.windows(2).position(|two| two == [0xf020, 0x0107]);
+    let set = halves.iter().position(|half| *half == 0x468d);
+    match (halves.first(), rounds, set) {
+        (Some(0x4668), Some(rounds), Some(set)) if rounds < set => 4,
+        _ => 0,
+    }
+}
+
+/// Bytes that all instructions of a function together put on the stack, or
+/// `None` if one moves the stack pointer by an amount that is not known.
+fn all_growth(elf: &Elf, function: &Function) -> Option<u64> {
+    let whole = function.thumb && function.size > 0;
+    let code = elf.code(function).filter(|_| whole)?;
+    let half = |at: usize| {
+        let pair = code.get(at..at + 2)?;
+        Some(u16::from_le_bytes([pair[0], pair[1]]))
+    };
+    let mut at = 0usize;
+    let mut bytes = alignment(elf, function);
+    // These put the old stack pointer back at the end.
+    let aligned = bytes > 0;
+    while let Some(first) = half(at) {
+        let address = function.address.wrapping_add(at as u32);
+        if elf.is_data(address) {
+            at += 2;
+            continue;
+        }
+        let (length, _) = decode(address, first, half(at + 2));
+        at += length as usize;
+        if length == 2 {
+            bytes += match first {
+                0xb400..=0xb5ff => 4 * u64::from((first & 0x1ff).count_ones()),
+                0xb080..=0xb0ff => 4 * u64::from(first & 0x7f),
+                // add sp, rN and mov sp, rN. Going back to a frame pointer
+                // frees memory, but other values are not known.
+                _ if first & 0xff87 == 0x4485 => return None,
+                _ if first & 0xff87 == 0x4685 && first >> 3 & 15 != 7 && !aligned => return None,
+                _ => 0,
+            };
+            continue;
+        }
+        let second = half(at - 2)?;
+        let (base, to) = (first & 15, second >> 8 & 15);
+        bytes += match first {
+            0xe92d => 4 * u64::from(second.count_ones()),
+            0xf1ad | 0xf5ad | 0xf2ad | 0xf6ad if second & 0x8f00 == 0x0d00 => {
+                wide_immediate(first, second)
+            }
+            // str and strd with the address written back: `[sp, #-n]!`
+            _ if base == 13 && first & 0xff90 == 0xf800 && second & 0x0f00 == 0x0d00 => {
+                u64::from(second & 0xff)
+            }
+            _ if base == 13 && first & 0xfff0 == 0xe960 => 4 * u64::from(second & 0xff),
+            // vpush
+            _ if first & 0xffbf == 0xed2d && matches!(second >> 8 & 15, 9..=11) => {
+                4 * u64::from(second & 0xff)
+            }
+            // add.w and addw only free memory.
+            0xf10d | 0xf50d | 0xf20d | 0xf60d => 0,
+            // Other arithmetic that writes the stack pointer
+            _ if first & 0xf800 == 0xf000 && second & 0x8000 == 0 && to == 13 => return None,
+            _ if first & 0xfe00 == 0xea00 && to == 13 => return None,
+            _ => 0,
+        };
+    }
+    Some(bytes)
 }
 
 /// The constant of `sub.w` (encoded) or `subw` (plain 12 bits).

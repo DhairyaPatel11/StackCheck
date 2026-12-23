@@ -11,6 +11,7 @@ mod constants;
 pub mod digest;
 pub mod elf;
 pub mod graph;
+pub mod interrupts;
 pub mod json;
 pub mod mcu;
 mod names;

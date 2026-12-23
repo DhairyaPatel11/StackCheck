@@ -53,3 +53,10 @@ jobs:
           tasks: true
       - if: steps.tasks.outcome != 'failure'
         run: exit 1
+      - name: The wrong interrupt handlers must be found
+        run: |
+          result=0
+          "$RUNNER_TEMP/stackcheck/bin/stackcheck" interrupts examples/build/interrupts/firmware.elf > found.txt || result=$?
+          test "$result" = 1
+          test "$(grep -c '^.NOT_FROM_ISR' found.txt)" = 3
+          test "$(grep -c '^.PRIORITY_TOO_HIGH' found.txt)" = 2
