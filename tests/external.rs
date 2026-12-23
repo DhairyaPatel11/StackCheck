@@ -651,6 +651,43 @@ fn map_agrees_with_the_linker() {
     }
 }
 
+/// Tasks in `tests/data/ending_tasks.c` say in their name what must be found.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn tasks_that_can_return_are_found() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ending");
+    std::fs::create_dir_all(&folder).unwrap();
+    for processor in ["cortex-m0", "cortex-m4"] {
+        for level in ["-O0", "-Og", "-O1", "-Os", "-O2", "-O3"] {
+            let path = folder.join(format!("{processor}{level}.elf"));
+            let output = Command::new(format!("{prefix}gcc"))
+                .args([&format!("-mcpu={processor}"), "-mthumb", level])
+                .args(["-ffreestanding", "-nostdlib", "tests/data/ending_tasks.c"])
+                .args(["-T", "examples/interrupts/link.ld", "-lgcc", "-o"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let elf = Elf::read(path.to_str().unwrap()).unwrap();
+            let tasks = find(&elf, &[]).unwrap();
+            let pointers = pointers::find(&elf, &[]).unwrap();
+            let rows = stackcheck::tasks::calculate(&elf, &tasks, None, &pointers, false);
+            assert_eq!(rows.len(), 18, "{processor} {level}: {rows:?}");
+            for row in rows {
+                let failed = row.issues.iter().any(|i| i.status == Status::TaskReturns);
+                let noted = row.notes.iter().any(|n| n.contains("can return"));
+                let expected = match row.entry.split('_').next().unwrap() {
+                    "bad" => (true, false),
+                    "ok" => (false, false),
+                    _ => (false, true),
+                };
+                assert_eq!((failed, noted), expected, "{processor} {level}: {row:?}");
+            }
+        }
+    }
+}
+
 /// The calls of `tests/data/recursion.c`, with the frames that GCC reports.
 #[test]
 #[ignore = "needs ARM GCC"]

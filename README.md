@@ -589,6 +589,7 @@ always fails the check, even when the reported path does not go through it.
 | `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
 | `HEAP_TOO_SMALL` | FreeRTOS's heap cannot hold what is created | `heap` |
 | `HEAP_NOT_LOCKED` | Several tasks use `malloc`, and nothing locks its heap | `tasks`, `check` |
+| `TASK_RETURNS` | The function of a FreeRTOS task can return, which stops the firmware | `tasks`, `check` |
 | `BAD_VECTOR_TABLE` | The vector table is misaligned, has a handler without the Thumb bit, or `VTOR` points elsewhere | `startup` |
 | `BAD_STACK_START` | The main stack starts at no multiple of 8, or behind the chip's RAM (`--mcu`) | `startup` |
 | `FPU_OFF` | Code uses the FPU, and nothing switches it on | `startup` |

@@ -11,7 +11,7 @@ use crate::pointers::Pointers;
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{shorten, verify_with, Finding, Issue, Settled, Status, Target, POINTERS};
-use crate::{err, newlib, Result};
+use crate::{ends, err, newlib, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -486,6 +486,7 @@ pub fn calculate(
         rows.push(row);
     }
     newlib::check(elf, tasks, &graph, &mut rows);
+    ends::check(elf, tasks, &graph, pointers, &mut rows);
     for row in &mut rows {
         row.issues.sort_by_key(|issue| issue.status);
     }
@@ -530,6 +531,7 @@ pub fn check(
     }
     if report.is_some() {
         newlib::check(elf, tasks, &graph, &mut rows);
+        ends::check(elf, tasks, &graph, pointers, &mut rows);
     }
     rows.extend(unresolved(tasks));
     Ok(rows)

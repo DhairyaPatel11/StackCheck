@@ -553,6 +553,102 @@ pub fn never_returns(elf: &Elf, function: &Function, stops: &dyn Fn(u32) -> bool
     !falls_out && !code.iter().any(leaves)
 }
 
+/// Where the jump table at `from` leads, which a helper of GCC for processors
+/// without `tbb` reads. It ends where the first of its targets begins.
+fn cases(elf: &Elf, kind: &str, from: u32, end: u32) -> Option<Vec<u32>> {
+    let (start, size) = match kind {
+        "si" => (from.checked_add(3)? & !3, 4),
+        "uhi" | "shi" => (from, 2),
+        "uqi" | "sqi" => (from, 1),
+        _ => return None,
+    };
+    let mut targets = Vec::new();
+    let mut first = end;
+    let mut at = start;
+    while at < first {
+        let word = elf.word(at & !3)? >> (8 * (at & 3));
+        let distance = match kind {
+            "si" => word,
+            "uhi" => (word & 0xffff) * 2,
+            "shi" => (i32::from(word as u16 as i16) * 2) as u32,
+            "uqi" => (word & 0xff) * 2,
+            _ => (i32::from(word as u8 as i8) * 2) as u32,
+        };
+        let to = start.wrapping_add(distance) & !1;
+        if to >= start {
+            first = first.min(to);
+        }
+        targets.push(to);
+        at += size;
+    }
+    // Without a target behind it, the end of the table is not known.
+    (first < end).then_some(targets)
+}
+
+/// Where the function can return to its caller. `comes_back` tells whether the
+/// call at an address does, to a function or through a pointer. `doubt` is
+/// what to assume if the way through the function is lost. `table` has the kind
+/// of jump table that a called compiler helper reads.
+pub fn exit(
+    elf: &Elf,
+    function: &Function,
+    stored: &BTreeSet<u32>,
+    comes_back: &dyn Fn(u32, Option<u32>) -> bool,
+    table: &dyn Fn(u32) -> Option<String>,
+    doubt: bool,
+) -> Option<u32> {
+    let end = function.address.saturating_add(function.size);
+    let code = sweep(elf, function);
+    let mut seen = BTreeSet::from([function.address]);
+    let mut queue = vec![function.address];
+    while let Some(at) = queue.pop() {
+        // After a call that does not come back, there can be data.
+        let Some(one) = code.get(&at) else { continue };
+        let mut state = start(false);
+        let flow = step(elf, at, one, &mut state);
+        if let Some(kind) = flow.call.and_then(|(to, _)| table(to)) {
+            match cases(elf, &kind, at.wrapping_add(one.length), end) {
+                Some(targets) => queue.extend(targets.into_iter().filter(|to| seen.insert(*to))),
+                None if doubt => return Some(at),
+                None => {}
+            }
+            continue;
+        }
+        let (first, second) = (one.first, one.second);
+        let returns = match one.length {
+            // bx lr; mov pc, lr; pop {.., pc}
+            2 => first & 0xfff8 == 0x4770 || first == 0x46f7 || first & 0xff00 == 0xbd00,
+            // ldm sp!, {.., pc}; ldr pc, [sp], #n
+            _ => first == 0xe8bd && second & 0x8000 != 0 || first == 0xf85d && second >> 12 == 15,
+        };
+        let outside = |to: &u32| !(function.address..end).contains(to);
+        let leaves = flow.jumps.iter().chain(&flow.far).find(|to| outside(to));
+        let pointer = one.length == 2 && matches!(first, 0x4700..=0x47ff)
+            || one.length == 4 && first & 0xff70 == 0xf850 && second >> 12 == 15 && !flow.stored;
+        let gone = match (flow.call, leaves) {
+            _ if returns => true,
+            (_, Some(to)) => comes_back(at, Some(*to)),
+            (None, None) if pointer && !flow.falls => comes_back(at, None),
+            _ => false,
+        };
+        if gone || flow.lost && doubt {
+            return Some(at);
+        }
+        let falls = match flow.call {
+            Some((to, _)) => comes_back(at, Some(to)),
+            None if pointer && flow.falls => comes_back(at, None),
+            None => flow.falls,
+        };
+        let mut next = flow.jumps;
+        if flow.stored {
+            next.extend(stored.range(function.address..end));
+        }
+        next.extend((falls || one.conditional).then_some(at.wrapping_add(one.length)));
+        queue.extend(next.into_iter().filter(|to| seen.insert(*to)));
+    }
+    None
+}
+
 /// Whether the function has an `svc` instruction.
 pub fn calls_supervisor(elf: &Elf, function: &Function) -> bool {
     let code = sweep(elf, function);

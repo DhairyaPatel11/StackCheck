@@ -15,6 +15,7 @@ pub mod deepest;
 pub mod digest;
 pub mod dma;
 pub mod elf;
+mod ends;
 pub mod explain;
 pub mod folder;
 pub mod graph;

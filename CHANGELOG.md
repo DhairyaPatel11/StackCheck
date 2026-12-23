@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `TASK_RETURNS`: the function of a FreeRTOS task can return, after which the kernel stops
+  the whole firmware.
 - `--recursion FUNCTION=N` counts a function that calls itself, also through others, up to N
   open calls. Before, recursion was counted once and only noted.
 - `MISSING_VOLATILE`: a loop waits for a variable that an interrupt changes, but the compiler

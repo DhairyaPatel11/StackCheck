@@ -460,6 +460,24 @@ Not covered: map files of LLVM's lld, Arm Compiler and IAR, which give an error.
 Teensy and sensor logger firmware has no such call in a handler. Library functions are
 recognised by name, so a renamed or inlined one is not found.
 
+## Tasks that return
+
+FreeRTOS's ports for Cortex-M send a task that returns to `prvTaskExitError`, which
+switches the interrupts off and stays in a loop. `TASK_RETURNS` follows every way through
+the task's function. A way ends at `vTaskDelete(NULL)` and at functions that never return
+themselves.
+
+- `tests/data/ending_tasks.c` has 18 tasks: 9 that can return, 7 that cannot, and 2 that
+  depend on a callback or on which task a handle names. GCC 11, M0 and M4, six
+  optimisation levels: all 216 judged right. The last two are notes, not failures.
+- The same in a build with the real FreeRTOS kernel: found, with file and line.
+- 539 tasks in 137 other firmware files: no result. Most of these are builds made for
+  other tests here, so this says little about large projects.
+
+Whether the program ever takes the way to the return is not checked. If the firmware has no
+`prvTaskExitError`, the project may handle returning tasks itself, and it is only a note.
+Zephyr allows it.
+
 ## Recursion
 
 With `--recursion FUNCTION=N`, a circle of calls needs at most: for each function with a
