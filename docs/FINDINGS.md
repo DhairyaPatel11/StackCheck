@@ -460,6 +460,29 @@ Not covered: map files of LLVM's lld, Arm Compiler and IAR, which give an error.
 Teensy and sensor logger firmware has no such call in a handler. Library functions are
 recognised by name, so a renamed or inlined one is not found.
 
+## Loops that miss a change
+
+`tests/data/waits.c` has loops that wait for a variable which an interrupt sets. GCC 11
+(Cortex-M0 and M4) makes three things of `while (!ready);` without `volatile`:
+
+- `-Og` reads the variable each time. It works, and nothing is reported.
+- `-O1`, `-Os`, `-O2` and `-O3` read once and then jump in place, or compare the same
+  register for ever. Six kinds of such loops are reported at each level.
+- After `ready = 0;` GCC does not read at all, and a time difference such as
+  `ticks - start` becomes a constant. Nothing in the code names the variable any more, so
+  **this is not found**. Neither are pointers to the variable.
+
+`if (stop) for (;;);` gives the same instructions as a wait. The line numbers tell them
+apart if the endless loop is on another line. Without `-g`, or for a member of a structure,
+it is a note. An assertion written on one line, about a variable that an interrupt changes
+and that is not `volatile`, is reported although it stops on purpose.
+
+A loop that contains `wfi` is read again by GCC 11, because of the `asm volatile`.
+
+110 other firmware files gave no result. FreeRTOS's idle task has such a loop
+(`tasks.c`, the shortcut for more than one idle task), but there the tick switches tasks
+anyway, so it is left out by name.
+
 ## Memory
 
 `stackcheck memory` adds up the sections that take flash or RAM, and gaps below 1 KB

@@ -154,6 +154,10 @@ pub struct Facts {
     pub numbers: BTreeSet<u32>,
     /// Fixed addresses that words are read from.
     pub reads: BTreeSet<u32>,
+    /// Fixed addresses of variables of any size, by the instruction that reads.
+    pub loads: BTreeMap<u32, u32>,
+    /// Fixed addresses that something of any size is written to.
+    pub changes: BTreeSet<u32>,
     pub writes: Vec<Write>,
     /// Values given to `basepri`, which holds back less urgent interrupts.
     pub masks: Vec<Known>,
@@ -430,7 +434,24 @@ pub fn facts(
         });
         let before = state.r;
         found.writes.extend(write(one, &before));
-        found.stores.extend(stores(one, &before));
+        let stored = stores(one, &before);
+        let small = |(base, offset): (Known, u32)| (base, offset, true);
+        let whole = stored.iter().map(|s| (s.base, s.offset, true));
+        let read = access(one, &before).map(|(base, offset)| (base, offset, false));
+        for (base, offset, is_store) in whole
+            .chain(small_store(one, &before).map(small))
+            .chain(read)
+        {
+            if let Const(base) = base {
+                let address = base.wrapping_add(offset);
+                if is_store {
+                    found.changes.insert(address);
+                } else {
+                    found.loads.insert(*at, address);
+                }
+            }
+        }
+        found.stores.extend(stored);
         // ldr rT, [rN, #offset]
         let (base, offset) = match (one.length, one.first) {
             (2, 0x6800..=0x6fff) => (one.first >> 3 & 7, one.first >> 4 & 0x7c),
@@ -823,6 +844,42 @@ fn stores(one: &Instruction, r: &Registers) -> Vec<Store> {
         offset,
         value,
     }]
+}
+
+/// Base and offset of a number that an instruction loads.
+fn access(one: &Instruction, r: &Registers) -> Option<(Known, u32)> {
+    let op = one.first;
+    let low = |shift: u16| r[usize::from(op >> shift & 7)];
+    let offset = u32::from(op >> 6 & 31);
+    match (one.length, op) {
+        (2, 0x5600..=0x5fff) => Some((low(3).plus(low(6)), 0)),
+        (2, 0x6800..=0x6fff) => Some((low(3), offset * 4)),
+        (2, 0x7800..=0x7fff) => Some((low(3), offset)),
+        (2, 0x8800..=0x8fff) => Some((low(3), offset * 2)),
+        (4, _)
+            if matches!(op & 0xfff0, 0xf8d0 | 0xf890 | 0xf8b0 | 0xf990 | 0xf9b0)
+                && op & 15 < 13 =>
+        {
+            Some((r[usize::from(op & 15)], u32::from(one.second & 0xfff)))
+        }
+        _ => None,
+    }
+}
+
+/// Base and offset of one or two bytes that an instruction stores.
+fn small_store(one: &Instruction, r: &Registers) -> Option<(Known, u32)> {
+    let op = one.first;
+    let low = |shift: u16| r[usize::from(op >> shift & 7)];
+    let offset = u32::from(op >> 6 & 31);
+    match (one.length, op) {
+        (2, 0x5200..=0x55ff) => Some((low(3).plus(low(6)), 0)),
+        (2, 0x7000..=0x77ff) => Some((low(3), offset)),
+        (2, 0x8000..=0x87ff) => Some((low(3), offset * 2)),
+        (4, _) if matches!(op & 0xfff0, 0xf880 | 0xf8a0) && op & 15 < 13 => {
+            Some((r[usize::from(op & 15)], u32::from(one.second & 0xfff)))
+        }
+        _ => None,
+    }
 }
 
 /// Registers that a called function may change.

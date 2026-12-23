@@ -3,7 +3,7 @@
 
 use crate::elf::Elf;
 use crate::lines::Reader;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Attributes that are read in all; more than any firmware has.
 const MOST: usize = 200_000_000;
@@ -17,6 +17,15 @@ const LOCATION: u64 = 0x02;
 const NAME: u64 = 0x03;
 const LOW_PC: u64 = 0x11;
 const COMP_DIR: u64 = 0x1b;
+const SPECIFICATION: u64 = 0x47;
+const TYPE: u64 = 0x49;
+
+const ENUMERATION: u64 = 0x04;
+const POINTER: u64 = 0x0f;
+const TYPEDEF: u64 = 0x16;
+const BASE: u64 = 0x24;
+const CONST: u64 = 0x26;
+const VOLATILE: u64 = 0x35;
 
 /// One kind of entry: its tag, and each attribute with its form.
 type Kinds = HashMap<u64, (u64, Vec<(u64, u64)>)>;
@@ -25,6 +34,8 @@ enum Data<'a> {
     Text(&'a [u8]),
     Address(u32),
     Block(&'a [u8]),
+    /// Another entry of the same unit, counted from its start.
+    Entry(u32),
     Other,
 }
 
@@ -78,18 +89,25 @@ fn read<'a>(
         0x1f => info
             .word()
             .map(|at| text_at(line_strings, at).map_or(Data::Other, Data::Text)),
-        0x0d | 0x0f | 0x15 | 0x1a | 0x1b | 0x22 | 0x23 => {
+        0x11 => info.byte().map(|at| Data::Entry(at.into())),
+        0x12 => info.half().map(|at| Data::Entry(at.into())),
+        0x13 => info.word().map(Data::Entry),
+        0x15 => {
+            let at = info.number()?;
+            Some(u32::try_from(at).map_or(Data::Other, Data::Entry))
+        }
+        0x0d | 0x0f | 0x1a | 0x1b | 0x22 | 0x23 => {
             info.number()?;
             Some(Data::Other)
         }
         // Flags that are only present, and values kept with the declaration
         0x19 | 0x21 => Some(Data::Other),
-        0x0b | 0x0c | 0x11 | 0x25 | 0x29 => skip(info, 1),
-        0x05 | 0x12 | 0x26 | 0x2a => skip(info, 2),
+        0x0b | 0x0c | 0x25 | 0x29 => skip(info, 1),
+        0x05 | 0x26 | 0x2a => skip(info, 2),
         0x27 | 0x2b => skip(info, 3),
         // In version 2, a reference has the size of an address.
         0x10 if unit.version == 2 => skip(info, unit.address.into()),
-        0x06 | 0x10 | 0x13 | 0x17 | 0x1c | 0x1d | 0x28 | 0x2c | 0x1f20 | 0x1f21 => skip(info, 4),
+        0x06 | 0x10 | 0x17 | 0x1c | 0x1d | 0x28 | 0x2c | 0x1f20 | 0x1f21 => skip(info, 4),
         0x07 | 0x14 | 0x20 | 0x24 => skip(info, 8),
         0x1e => skip(info, 16),
         _ => None,
@@ -137,12 +155,70 @@ fn path(name: &[u8], folder: &[u8]) -> String {
     )
 }
 
-/// The source file for the address of each function and variable.
-pub fn files(elf: &Elf) -> BTreeMap<u32, String> {
-    let mut found = BTreeMap::new();
+/// One entry: its tag and what of it is used here.
+#[derive(Default)]
+struct Entry<'a> {
+    tag: u64,
+    name: &'a [u8],
+    folder: &'a [u8],
+    address: Option<u32>,
+    /// The entry with its type
+    kind: Option<u32>,
+    /// The declaration that this one completes
+    declared: Option<u32>,
+}
+
+/// Everything needed to read an entry of a unit.
+struct Source<'a> {
+    /// From the version on, which is 4 bytes after the start of the unit.
+    data: &'a [u8],
+    unit: Unit,
+    kinds: &'a Kinds,
+    strings: &'a [u8],
+    line_strings: &'a [u8],
+}
+
+impl<'a> Source<'a> {
+    fn entry(&self, info: &mut Reader<'a>, left: &mut usize) -> Option<Entry<'a>> {
+        let mut entry = Entry::default();
+        let code = info.number()?;
+        if code == 0 {
+            return Some(entry);
+        }
+        let (tag, attributes) = self.kinds.get(&code)?;
+        entry.tag = *tag;
+        *left = left.checked_sub(attributes.len() + 1)?;
+        for (attribute, form) in attributes {
+            let data = read(info, *form, &self.unit, self.strings, self.line_strings)?;
+            match (*attribute, data) {
+                (NAME, Data::Text(text)) => entry.name = text,
+                (COMP_DIR, Data::Text(text)) => entry.folder = text,
+                (LOW_PC, Data::Address(at)) if *tag == SUBPROGRAM => entry.address = Some(at),
+                // DW_OP_addr and nothing else
+                (LOCATION, Data::Block([0x03, a, b, c, d])) if *tag == VARIABLE => {
+                    entry.address = Some(u32::from_le_bytes([*a, *b, *c, *d]));
+                }
+                (TYPE, Data::Entry(at)) => entry.kind = Some(at),
+                (SPECIFICATION, Data::Entry(at)) => entry.declared = Some(at),
+                _ => {}
+            }
+        }
+        // Code that the linker removed is still described, at 0.
+        entry.address = entry.address.filter(|at| *at != 0);
+        Some(entry)
+    }
+
+    fn at(&self, at: u32, left: &mut usize) -> Option<Entry<'a>> {
+        let mut info = Reader(self.data.get((at as usize).checked_sub(4)?..)?);
+        self.entry(&mut info, left)
+    }
+}
+
+/// Calls `each` for all entries of all units.
+fn visit(elf: &Elf, each: &mut dyn FnMut(&Source<'_>, &Entry<'_>, &mut usize)) {
     let (Some(info), Some(all_kinds)) = (elf.section(".debug_info"), elf.section(".debug_abbrev"))
     else {
-        return found;
+        return;
     };
     let strings = elf.section(".debug_str").unwrap_or_default();
     let line_strings = elf.section(".debug_line_str").unwrap_or_default();
@@ -170,45 +246,17 @@ pub fn files(elf: &Elf) -> BTreeMap<u32, String> {
                     .get(at as usize..)
                     .and_then(|table| kinds(table, &mut kinds_left))
             });
-            let kinds = kinds.as_ref()?;
-            let unit = Unit { version, address };
-            let mut file = None;
+            let source = Source {
+                data: unit,
+                unit: Unit { version, address },
+                kinds: kinds.as_ref()?,
+                strings,
+                line_strings,
+            };
             while !info.0.is_empty() {
-                let code = info.number()?;
-                if code == 0 {
-                    continue;
-                }
-                let (tag, attributes) = kinds.get(&code)?;
-                left = left.checked_sub(attributes.len() + 1)?;
-                let (mut name, mut folder): (&[u8], &[u8]) = (b"", b"");
-                for (attribute, form) in attributes {
-                    let data = read(&mut info, *form, &unit, strings, line_strings)?;
-                    let place = match (*tag, *attribute, data) {
-                        (COMPILE_UNIT, NAME, Data::Text(text)) => {
-                            name = text;
-                            continue;
-                        }
-                        (COMPILE_UNIT, COMP_DIR, Data::Text(text)) => {
-                            folder = text;
-                            continue;
-                        }
-                        (SUBPROGRAM, LOW_PC, Data::Address(at)) => at,
-                        // DW_OP_addr and nothing else
-                        (VARIABLE, LOCATION, Data::Block([0x03, a, b, c, d])) => {
-                            u32::from_le_bytes([*a, *b, *c, *d])
-                        }
-                        _ => continue,
-                    };
-                    // Code that the linker removed is still described, at 0.
-                    if let Some(file) = file.as_ref().filter(|_| place != 0) {
-                        found.entry(place).or_insert_with(|| String::clone(file));
-                    }
-                }
-                if *tag == COMPILE_UNIT {
-                    file = (1..LONGEST)
-                        .contains(&(name.len() + folder.len()))
-                        .then(|| path(name, folder))
-                        .filter(|_| !name.is_empty());
+                let entry = source.entry(&mut info, &mut left)?;
+                if entry.tag != 0 {
+                    each(&source, &entry, &mut left);
                 }
             }
             Some(())
@@ -218,5 +266,59 @@ pub fn files(elf: &Elf) -> BTreeMap<u32, String> {
             break;
         }
     }
+}
+
+/// The source file for the address of each function and variable.
+pub fn files(elf: &Elf) -> BTreeMap<u32, String> {
+    let mut found = BTreeMap::new();
+    let mut file: Option<String> = None;
+    visit(elf, &mut |_, entry, _| {
+        if entry.tag == COMPILE_UNIT {
+            file = (1..LONGEST)
+                .contains(&(entry.name.len() + entry.folder.len()))
+                .then(|| path(entry.name, entry.folder))
+                .filter(|_| !entry.name.is_empty());
+        }
+        if let (Some(address), Some(file)) = (entry.address, &file) {
+            found.entry(address).or_insert_with(|| file.clone());
+        }
+    });
+    found
+}
+
+/// Whether variables are declared `volatile`, for those whose type is a
+/// number, a pointer or an enumeration. Members of a structure are not known.
+pub fn volatile(elf: &Elf, wanted: &BTreeSet<u32>) -> BTreeMap<u32, bool> {
+    let mut found = BTreeMap::new();
+    visit(elf, &mut |source, entry, left| {
+        let Some(address) = entry.address.filter(|at| wanted.contains(at)) else {
+            return;
+        };
+        if entry.tag != VARIABLE {
+            return;
+        }
+        let mut kind = entry.kind.or_else(|| {
+            let declared = source.at(entry.declared?, left)?;
+            declared.kind
+        });
+        // Names for types, and `const`, can be on top of each other.
+        for _ in 0..20 {
+            let Some(next) = kind.and_then(|at| source.at(at, left)) else {
+                return;
+            };
+            match next.tag {
+                VOLATILE => {
+                    found.insert(address, true);
+                    return;
+                }
+                BASE | ENUMERATION | POINTER => {
+                    found.entry(address).or_insert(false);
+                    return;
+                }
+                TYPEDEF | CONST => kind = next.kind,
+                _ => return,
+            }
+        }
+    });
     found
 }

@@ -13,7 +13,7 @@ use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::tasks::FloatUse;
 use crate::verify::{Issue, Status};
-use crate::{err, Result};
+use crate::{err, lines, units, waits, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The kernel functions that only tasks may call. Those that end in `FromISR`
@@ -502,6 +502,8 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
             options,
         ));
     }
+
+    judge_waits(&mut rows, &firmware, options);
 
     let known = rows.iter().any(|r| r.status() == Status::MissingHandler);
     for name in unlinked
@@ -1324,6 +1326,80 @@ fn doubt(row: &Row, firmware: &Firmware<'_>, path: &[u32]) -> String {
 
 /// Looks for functions that use the heap, print or wait. Only the first one on
 /// each path counts, because it is what the user called.
+fn judge_waits(rows: &mut [Row], firmware: &Firmware<'_>, options: &Options) {
+    let elf = firmware.elf;
+    let mut waits = Vec::new();
+    for (address, function) in &firmware.by_address {
+        // FreeRTOS only looks there for a shortcut; the tick does the rest.
+        if function.name == "prvIdleTask" {
+            continue;
+        }
+        if let Some(facts) = firmware.facts.get(address) {
+            let found = waits::find(elf, function, facts);
+            waits.extend(found.into_iter().map(|wait| (*address, wait)));
+        }
+    }
+    waits.retain(|(_, wait)| !wait.reads.is_empty());
+    if waits.is_empty() {
+        return;
+    }
+    let read = waits.iter().flat_map(|(_, w)| &w.reads);
+    let kinds = units::volatile(elf, &read.map(|(variable, _)| *variable).collect());
+    let mut told = BTreeSet::new();
+    for row in rows
+        .iter_mut()
+        .filter(|r| !options.skipped.contains(&r.handler))
+    {
+        let (below, _) = firmware.graph.reachable(row.address);
+        let changed: BTreeSet<u32> = below
+            .iter()
+            .filter_map(|f| firmware.facts.get(f))
+            .flat_map(|f| f.changes.iter().copied())
+            .collect();
+        for (function, wait) in waits.iter().filter(|(f, _)| !below.contains(f)) {
+            let Some((variable, load)) = wait.reads.iter().find(|(v, _)| changed.contains(v))
+            else {
+                continue;
+            };
+            if !told.insert(wait.at) {
+                continue;
+            }
+            let lines = lines::find(elf, &[wait.at, *load]);
+            let same = lines[0].is_some() && lines[0] == lines[1];
+            let known = elf.variable_at(*variable);
+            let known = known.and_then(|(at, _)| Some((at, &elf.variables.get(&at)?.1)));
+            // How to name it in a sentence, and at the start of one
+            let (name, start) = match known {
+                Some((at, name)) if at == *variable => (name.clone(), name.clone()),
+                Some((at, name)) => {
+                    let place = format!("byte {} of {name}", variable - at);
+                    (place, format!("That member of {name}"))
+                }
+                None => (format!("the variable at 0x{variable:X}"), "It".to_owned()),
+            };
+            let who = firmware.name(*function);
+            match (wait.tests, kinds.get(variable)) {
+                // `if (failed) for (;;);` stops on purpose, and looks the same.
+                (false, Some(true)) => {}
+                (false, _) if !same && lines[0].is_some() => {}
+                (true, _) | (false, Some(false)) if wait.tests || same => {
+                    let message = format!(
+                        "{who} waits in a loop for {name}, which this handler changes. But the \
+                         loop reads it only once, so it never ends. {start} must be volatile."
+                    );
+                    row.issues
+                        .push(Issue::new(Status::MissingVolatile, message).after(vec![wait.at]));
+                }
+                _ => row.notes.push(format!(
+                    "{who} stays in an endless loop, depending on {name}, which this handler \
+                     changes. If it is meant to wait there, that must be volatile."
+                )),
+            }
+        }
+        row.issues.sort_by_key(|issue| issue.status);
+    }
+}
+
 fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
     let mut from: HashMap<u32, u32> = HashMap::new();
     let mut seen = HashSet::from([start]);

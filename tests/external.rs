@@ -9,7 +9,7 @@ use stackcheck::puncover::{
     Mode,
 };
 use stackcheck::tasks::find;
-use stackcheck::verify::{verify, Status};
+use stackcheck::verify::{verify, Issue, Status};
 use stackcheck::{
     digest::sha256, elf::Elf, heap, interrupts, lines, pointers, report::Report, startup,
     su::StackUsage,
@@ -648,6 +648,54 @@ fn map_agrees_with_the_linker() {
             messages.matches("overflowed by").count(),
             index.count_ones() as usize
         );
+    }
+}
+
+/// Functions in `tests/data/waits.c` say in their name what must be found.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn loops_that_miss_a_change_are_found() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("waits");
+    std::fs::create_dir_all(&folder).unwrap();
+    for processor in ["cortex-m0", "cortex-m4"] {
+        for level in ["-Og", "-O1", "-Os", "-O2", "-O3"] {
+            for debug in ["-g", "-g0"] {
+                let path = folder.join(format!("{processor}{level}{debug}.elf"));
+                let output = std::process::Command::new(format!("{prefix}gcc"))
+                    .args([&format!("-mcpu={processor}"), "-mthumb", level, debug])
+                    .args(["-ffreestanding", "-nostdlib", "tests/data/waits.c"])
+                    .args(["-T", "examples/interrupts/link.ld", "-o"])
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                let elf = Elf::read(path.to_str().unwrap()).unwrap();
+                let found = interrupts::check(&elf, None, &Default::default()).unwrap();
+                let row = found.rows.iter().find(|r| r.handler == "TIM2").unwrap();
+                let name = |text: &str| text.split(' ').next().unwrap().to_owned();
+                let is = |i: &&Issue| i.status == Status::MissingVolatile;
+                let failed: Vec<_> = row.issues.iter().filter(is).collect();
+                let failed: Vec<String> = failed.iter().map(|i| name(&i.message)).collect();
+                let noted: Vec<String> = row.notes.iter().map(|n| name(n)).collect();
+                let context = format!("{processor} {level} {debug}: {failed:?}, {noted:?}");
+                // At -Og, GCC reads the variable each time, and all of it works.
+                if level == "-Og" {
+                    assert!(failed.is_empty(), "{context}");
+                    assert!(!noted.iter().any(|n| n.starts_with("bad_")), "{context}");
+                    continue;
+                }
+                assert!(!failed.iter().any(|n| n.starts_with("ok_")), "{context}");
+                for bad in ["not", "equal", "static", "body", "two", "bit"] {
+                    let bad = format!("bad_{bad}");
+                    let told = failed.contains(&bad) || debug == "-g0" && noted.contains(&bad);
+                    assert!(told, "{bad} {context}");
+                }
+                if debug == "-g" {
+                    assert!(!noted.iter().any(|n| n.starts_with("ok_")), "{context}");
+                }
+            }
+        }
     }
 }
 

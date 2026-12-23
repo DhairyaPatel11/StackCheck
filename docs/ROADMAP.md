@@ -30,6 +30,7 @@
 | v0.23 | File and line of each result; SARIF; output like GCC | done |
 | v0.24 | Where all the flash and RAM went, as a tree | done |
 | v0.25 | Why a function is in the firmware, and what goes with it | done |
+| v0.26 | Loops that wait for an interrupt but read the variable once | done for interrupts, not for other tasks |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -40,14 +41,13 @@ needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 1 | A loop waits for a flag that it reads once, because `volatile` is missing | Load, branch to itself; only if an interrupt or another task writes it |
-| 2 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
-| 3 | A FreeRTOS task returns | End of the task function |
-| 4 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
-| 5 | `malloc` grows into the main stack | `_sbrk` without a limit |
-| 6 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
-| 7 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
-| 8 | The web pages cannot be shared | A folder of HTML files |
+| 1 | Recursion cannot be counted | `--recursion FUNCTION=N`, given by the user |
+| 2 | A FreeRTOS task returns | End of the task function |
+| 3 | A dump of the stack is hard to read | Return addresses, looked up in the firmware |
+| 4 | `malloc` grows into the main stack | `_sbrk` without a limit |
+| 5 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
+| 6 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
+| 7 | The web pages cannot be shared | A folder of HTML files |
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.

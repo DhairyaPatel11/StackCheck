@@ -34,6 +34,8 @@ Check the firmware named in: $ARGUMENTS
    For Cortex-M firmware, also run `stackcheck interrupts ELF --su-dir DIR`. For
    `UNKNOWN_PRIORITY`, find the priority in the source, tell the user where, and
    run again with `--priority HANDLER=LEVEL`.
+   For `MISSING_VOLATILE`, open the line it names. If the loop waits, declare the
+   variable `volatile`; if it stops on purpose, such as an assertion, say so instead.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. `stackcheck explain RESULT` has the meaning and the

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `MISSING_VOLATILE`: a loop waits for a variable that an interrupt changes, but the compiler
+  reads it only once, so the firmware hangs there.
 - `stackcheck why` tells why a function or variable is in the firmware: the chain of uses with
   file and line, and how much would go with each step. Also on the web pages and for AI agents.
 - `stackcheck sizes` shows where all the flash and RAM went: folders, files and names whose

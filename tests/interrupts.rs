@@ -463,3 +463,39 @@ fn the_kernel_needs_its_handlers() {
         .message
         .contains("Name xPortPendSVHandler PendSV_Handler"));
 }
+
+/// `bump` is a handler, `wait` waits for what it writes.
+#[test]
+fn a_wait_that_reads_once_never_ends() {
+    let found = |store: u16, wait: [u16; 2], skipped: bool| {
+        let code = [
+            // ldr r3, =variable; movs r2, #1; the store; bx lr
+            [0x4b01, 0x2201, store, 0x4770, 0, 0x2000],
+            // ldr r3, =variable; ldr r3, [r3]; the loop; bx lr
+            [0x4b02, 0x681b, wait[0], wait[1], 0x4770, 0xbf00],
+        ];
+        let mut code = code.concat();
+        code.extend([0, 0x2000]);
+        let symbols = vec![func("bump", 96, 12), func("wait", 108, 16)];
+        let options = Options {
+            skipped: skipped.then(|| "bump".to_owned()).into_iter().collect(),
+            ..Default::default()
+        };
+        let found = check(&firmware([88, 96, 88, 88], &code, symbols), None, &options).unwrap();
+        let row = found.rows.iter().find(|r| r.handler == "bump").unwrap();
+        let told = |text: &String| text.starts_with("wait stays in an endless loop");
+        (row.status(), row.notes.iter().any(told))
+    };
+    let (word, byte, nothing) = (0x601a, 0x701a, 0xbf00);
+    let once = [0x2b00, 0xd0fd]; // cmp r3, #0; beq to the cmp
+    let again = [0x2b00, 0xd0fc]; // beq to the ldr
+    let stop = [0xb903, 0xe7fe]; // cbnz r3, past the loop; b to itself
+    assert_eq!(found(word, once, false), (Status::MissingVolatile, false));
+    assert_eq!(found(byte, once, false), (Status::MissingVolatile, false));
+    assert_eq!(found(word, again, false), (Status::Ok, false));
+    assert_eq!(found(nothing, once, false), (Status::Ok, false));
+    assert_eq!(found(word, once, true), (Status::Ok, false));
+    // Without line numbers, this could also be a stop on purpose.
+    assert_eq!(found(word, stop, false), (Status::Ok, true));
+    assert_eq!(found(nothing, stop, false), (Status::Ok, false));
+}

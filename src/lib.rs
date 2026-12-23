@@ -38,6 +38,7 @@ pub mod su;
 pub mod tasks;
 pub mod units;
 pub mod verify;
+mod waits;
 pub mod why;
 
 /// Invalid or unsupported input. The CLI turns this into exit code 2.
