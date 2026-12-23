@@ -2,9 +2,11 @@
 
 mod formats;
 mod sizes;
+mod why;
 
 pub use formats::{gcc, sarif};
 pub use sizes::{large, sizes};
+pub use why::{keepers, short_path, why, why_json, MEANING, NOTHING};
 
 use crate::builds::{self, Change, Pair, Problem};
 use crate::calls::Limits;

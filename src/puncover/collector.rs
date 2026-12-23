@@ -7,6 +7,7 @@ use crate::folder::Checked;
 use crate::mcu::Mcu;
 use crate::sizes::{self, Node};
 use crate::su::StackUsage;
+use crate::why::Why;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -106,6 +107,8 @@ pub struct Collector {
     pub checked: Option<Checked>,
     /// Where the flash and RAM went.
     pub tree: Option<Node>,
+    /// What keeps each function and variable in the firmware.
+    pub why: Option<Why>,
     /// Name of the file, its age and the like, for the first line.
     pub identity: Vec<String>,
     by_address: HashMap<u64, usize>,
@@ -130,6 +133,7 @@ impl Collector {
             mcu: None,
             checked: None,
             tree: None,
+            why: None,
             identity: Vec::new(),
             by_address: HashMap::new(),
             by_name: HashMap::new(),
@@ -171,6 +175,8 @@ impl Collector {
         if mode == Mode::Fixed {
             collector.memory = elf.to_str().and_then(|path| Elf::read(path).ok());
             collector.tree = collector.memory.as_ref().map(sizes::tree);
+            let elf = collector.memory.as_ref();
+            collector.why = elf.and_then(|elf| Why::new(elf).ok());
             // A folder without them was reported already.
             collector.usage = su_dir.and_then(|dir| StackUsage::read_dir(dir).ok());
             collector.count_saved_arguments();

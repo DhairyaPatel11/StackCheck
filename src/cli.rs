@@ -9,7 +9,7 @@ use crate::su::StackUsage;
 use crate::verify::{Status, Target};
 use crate::{
     builds, compare, crash, deepest, digest, dma, err, explain, folder, heap, interrupts, map, mcp,
-    mcu, pointers, savings, sizes, startup, tasks, verify, Error, Result,
+    mcu, pointers, savings, sizes, startup, tasks, verify, why::Why, Error, Result,
 };
 
 const HELP: &str = "\
@@ -100,6 +100,11 @@ USAGE
       Show where all the flash and RAM went: folders, files and names whose
       sum is what the firmware needs. Files need firmware built with -g.
       --all                    also what takes less than 1 percent
+
+  stackcheck why FIRMWARE.elf [NAME]
+      Why a function or variable is in the firmware: what uses it, up to the
+      start of the program, and how much would go with each step.
+      Without NAME: what keeps the most (--top N, default 20).
 
   stackcheck dma FIRMWARE.elf [options]
       Find the buffers that are given to a DMA controller, and check that it
@@ -286,6 +291,14 @@ impl Args {
         })
     }
 
+    fn top(&self) -> Result<usize> {
+        match self.option("--top").map(str::parse) {
+            None => Ok(20),
+            Some(Ok(number)) if number > 0 => Ok(number),
+            _ => err("--top must be a number above 0"),
+        }
+    }
+
     fn format(&self) -> Result<Format> {
         let json = self.option("--json").is_some();
         match self.option("--format") {
@@ -318,6 +331,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "--version" | "-V" => ok(format!("stackcheck {}\n", env!("CARGO_PKG_VERSION"))),
         "memory" => run_memory(rest),
         "sizes" => run_sizes(rest),
+        "why" => run_why(rest),
         "dma" => run_dma(rest),
         "startup" => run_startup(rest),
         "heap" => run_heap(rest),
@@ -595,13 +609,7 @@ fn run_deepest(rest: &[String]) -> Result<Outcome> {
         &["--json"],
     )?;
     let format = args.format()?;
-    let top = match args.option("--top") {
-        None => 20,
-        Some(text) => match text.parse() {
-            Ok(number) if number > 0 => number,
-            _ => return err("--top must be a number above 0"),
-        },
-    };
+    let top = args.top()?;
     let elf = Elf::read(&args.positional[0])?;
     let usage = args.usage()?;
     let found = deepest::find(&elf, usage.as_ref(), &args.calls()?, top)?;
@@ -664,6 +672,9 @@ fn run_memory(rest: &[String]) -> Result<Outcome> {
     })
 }
 
+pub(crate) const NO_SUCH_NAME: &str = "no function or variable in the firmware has this name; it \
+    may be part of another function (inlined), or not in the firmware at all";
+
 fn run_sizes(rest: &[String]) -> Result<Outcome> {
     let args = Args::parse(rest, &["FIRMWARE.elf"], &["--format"], &["--json", "--all"])?;
     let format = args.format()?;
@@ -672,6 +683,26 @@ fn run_sizes(rest: &[String]) -> Result<Outcome> {
         stdout: render::sizes(&tree, args.option("--all").is_some(), format),
         code: 0,
     })
+}
+
+fn run_why(rest: &[String]) -> Result<Outcome> {
+    let options = ["--top", "--format"];
+    let args = Args::parse(rest, &["FIRMWARE.elf", "[NAME]"], &options, &["--json"])?;
+    let format = args.format()?;
+    let elf = Elf::read(&args.positional[0])?;
+    let why = Why::new(&elf)?;
+    let stdout = match args.positional.get(1) {
+        Some(name) => {
+            let found = why.find(&elf, name);
+            if found.is_empty() {
+                return err(NO_SUCH_NAME);
+            }
+            let reasons: Vec<_> = found.iter().map(|i| why.reason(&elf, *i)).collect();
+            render::why(&why, &reasons, format)
+        }
+        None => render::keepers(&why, &why.largest(args.top()?), format),
+    };
+    Ok(Outcome { stdout, code: 0 })
 }
 
 fn run_dma(rest: &[String]) -> Result<Outcome> {

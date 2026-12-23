@@ -1155,3 +1155,77 @@ fn sizes_add_up_to_those_of_the_linker() {
         }
     }
 }
+
+/// Removes calls to the C library, links again, and compares with the forecast.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn what_goes_with_a_function_is_what_the_linker_leaves_out() {
+    use stackcheck::{mcu, why::Why};
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("why");
+    std::fs::create_dir_all(&folder).unwrap();
+    let calls = [
+        ("snprintf", "snprintf(text, sizeof text, \"%f\", real)"),
+        ("sin", "real = sin(real)"),
+        ("mktime", "number = mktime((struct tm *)text)"),
+    ];
+    let mut source = String::from(
+        "#include <math.h>\n#include <stdio.h>\n#include <time.h>\n\
+         char text[40]; volatile double real; volatile int number;\n\
+         void _exit(int n) { (void)n; for (;;); }\n\
+         int _close(int f) { return -1; }\n\
+         int _write(int f, char *p, int n) { return n; }\n\
+         int _read(int f, char *p, int n) { return 0; }\n\
+         int _lseek(int f, int a, int b) { return 0; }\n\
+         int _fstat(int f, void *s) { return 0; }\n\
+         int _isatty(int f) { return 1; }\n\
+         int _kill(int a, int b) { return 0; }\n\
+         int _getpid(void) { return 1; }\n\
+         extern char end; static char *top = &end;\n\
+         void *_sbrk(int n) { char *p = top; top += n; return p; }\n",
+    );
+    for (name, call) in calls {
+        source +=
+            &format!("void use_{name}(void) {{\n#ifndef NO_{name}\n    {call};\n#endif\n}}\n");
+    }
+    source += "int main(void) { use_snprintf(); use_sin(); use_mktime(); }\n";
+    std::fs::write(folder.join("a.c"), source).unwrap();
+    for nano in [false, true] {
+        let build = |without: Option<&str>| {
+            let name = format!("{}{nano}.elf", without.unwrap_or("all"));
+            let mut command = Command::new(format!("{prefix}gcc"));
+            command.current_dir(&folder).args([
+                "-w",
+                "-Os",
+                "-fno-inline",
+                "-mthumb",
+                "-mcpu=cortex-m4",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections",
+                "a.c",
+                "-o",
+                &name,
+            ]);
+            if nano {
+                command.args(["--specs=nano.specs", "-u", "_printf_float"]);
+            }
+            command.args(without.map(|n| format!("-DNO_{n}")));
+            let output = command.arg("-lm").output().unwrap();
+            let error = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert!(output.status.success(), "{error}");
+            Elf::read(folder.join(name).to_str().unwrap()).unwrap()
+        };
+        let all = build(None);
+        let why = Why::new(&all).unwrap();
+        for (name, _) in calls {
+            let less = mcu::need(&all).flash - mcu::need(&build(Some(name))).flash;
+            let item = &why.items[why.find(&all, name)[0]];
+            let forecast = item.with_all[0];
+            assert!(
+                forecast.abs_diff(less) <= 80 + less / 50,
+                "{name}, nano {nano}: {forecast} and really {less}"
+            );
+        }
+    }
+}

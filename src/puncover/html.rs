@@ -758,6 +758,7 @@ impl Pages<'_> {
         let fixed = self.collector.mode == Mode::Fixed;
         if fixed {
             out += &worst;
+            out += &self.why_part(id);
             out += "<h2>Instructions</h2>\n";
         }
         if let Some(previous) = symbol.previous {

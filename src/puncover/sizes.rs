@@ -197,7 +197,9 @@ impl Pages<'_> {
         out += &picture(tree, |n| n.flash);
         out += "</section>\n<section>\n<h2>RAM</h2>\n";
         out += &picture(tree, |n| n.ram);
-        out += "</section>\n</div>\n<h2>Folders, files and names</h2>\n<div class=\"tree\">\n\
+        out += "</section>\n</div>\n";
+        out += &self.keepers();
+        out += "<h2>Folders, files and names</h2>\n<div class=\"tree\">\n\
                 <div class=\"leaf head\"><span class=\"what\">Where</span> <span class=\"n\">Flash</span> \
                 <span class=\"n\">RAM</span> <span>Part of the flash</span> <span>Part of the RAM</span></div>\n";
         for child in &tree.children {

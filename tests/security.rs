@@ -125,6 +125,15 @@ fn damaged_files_never_crash_the_checks() {
         let sums = sums.fold((0, 0), |s, n| (s.0 + n.flash, s.1 + n.ram));
         assert!(tree.children.is_empty() || sums == (tree.flash, tree.ram));
         let _ = render::sizes(&tree, false, Format::Markdown);
+        if let Ok(why) = stackcheck::why::Why::new(&elf) {
+            let most = why.largest(3);
+            let _ = render::keepers(&why, &most, Format::Markdown);
+            let reasons: Vec<_> = most.iter().map(|i| why.reason(&elf, *i)).collect();
+            let _ = render::why(&why, &reasons, Format::Text);
+            for item in &why.items {
+                assert!(item.with_all[0] <= tree.flash && item.with_all[1] <= tree.ram);
+            }
+        }
         let need = mcu::need(&elf);
         for one in mcu::all() {
             let _ = mcu::check(&elf, &need, &one);

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck why` tells why a function or variable is in the firmware: the chain of uses with
+  file and line, and how much would go with each step. Also on the web pages and for AI agents.
 - `stackcheck sizes` shows where all the flash and RAM went: folders, files and names whose
   sum is what the firmware needs. Also as the web page **Size** and for AI agents.
 - Constants that Zephyr marks as writable are no longer counted as RAM.

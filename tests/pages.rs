@@ -177,6 +177,25 @@ fn the_size_page_has_every_name() {
     }
 }
 
+#[test]
+fn the_page_of_a_function_says_why_it_is_there() {
+    let model = firmware("task-stacks", None);
+    let text = page(&model, "/sizes/");
+    assert!(text.contains("What keeps the most in the firmware"));
+    let start = text.find("Own flash</th>").unwrap();
+    let from = &text[start..];
+    let link = from
+        .split("href=\"")
+        .find(|l| l.contains("filter_task"))
+        .unwrap();
+    let text = page(&model, link.split('"').next().unwrap());
+    let part = text.split("Why it is in the firmware").nth(1).unwrap();
+    assert!(
+        part.contains("start of the program") && part.contains("main.c:"),
+        "{part}"
+    );
+}
+
 /// The pages of 0.8.0 stay as they are.
 #[test]
 fn compat_has_none_of_this() {

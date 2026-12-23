@@ -189,12 +189,21 @@ fn agents_can_use_the_checks() {
     let found = call(&mut server, "sizes", firmware);
     let (value, failed) = content(&found);
     assert!(!failed && value.line().contains("\"ucHeap\""), "{value}");
+    let name = r#"{"firmware":"examples/build/heap/firmware.elf","name":"ucHeap"}"#;
+    let found = call(&mut server, "why", name);
+    let (value, failed) = content(&found);
+    assert!(!failed && value.line().contains("\"used_by\""), "{value}");
+    assert!(!content(&call(&mut server, "why", firmware)).1);
 
     for (tool, wrong) in [
         ("check", r#"{"path":"no/such/folder"}"#),
         ("check", r#"{"details":"yes"}"#),
         ("check", r#"{"command":"dir"}"#),
         ("function", r#"{"name":"main"}"#),
+        (
+            "why",
+            r#"{"firmware":"examples/build/heap/firmware.elf","name":"nix"}"#,
+        ),
         ("explain", r#"{"code":"SAFE"}"#),
         ("explain", "[]"),
     ] {
@@ -238,7 +247,7 @@ fn the_newer_protocol_works_too() {
     assert_eq!(result.get("resultType"), Some(&"complete".into()));
     let found = ask("tools/list", meta);
     let tools = found.get("result").unwrap().get("tools").unwrap();
-    assert_eq!(tools.as_array().unwrap().len(), 7);
+    assert_eq!(tools.as_array().unwrap().len(), 8);
     let code = |answer: &Value| answer.get("error").unwrap().get("code").cloned();
     assert_eq!(code(&ask("tools/list", "")), Some(Value::Int(-32602)));
     let old = meta.replace("2026-07-28", "1999-01-01");

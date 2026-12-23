@@ -383,6 +383,30 @@ The files come from the debug information. Code that was built without `-g`, suc
 libraries, is under "Source file not known". The web page **Size** shows the same as a
 picture and a tree to open.
 
+## Why is this in my firmware?
+
+```text
+$ stackcheck why firmware.elf _dtoa_r
+Why _dtoa_r is in the firmware
+
+      Flash         RAM
+    31459 B      2139 B  _mainCRTStartup                   start of the program
+    30861 B      2126 B  main                              used at .../arm/crt0.S:545
+    16300 B         0 B  snprintf                          used at a.c:6
+    16164 B         0 B  _svfprintf_r
+     7043 B         0 B  _dtoa_r
+```
+
+The numbers say what would go with each step if nothing used it any more. Here the call in
+`a.c:6` costs 16 KB. Without a name, the command lists what keeps the most.
+
+This needs only the ELF. An address in a table counts like a call. The numbers are a forecast:
+they are right only if the project is linked with `-Wl,--gc-sections` and built with
+`-ffunction-sections -fdata-sections`. What the linker script keeps with `KEEP`, or the option
+`-u`, stays in any case; only `_printf_float` and `_scanf_float` are recognised as such.
+
+On the web pages, each function has this under **Why it is in the firmware**.
+
 ## Use less memory
 
 ```text

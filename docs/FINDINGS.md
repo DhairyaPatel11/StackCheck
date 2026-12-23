@@ -496,6 +496,29 @@ blocks of RAM come from ST's pages for the
 from ST's forum for the STM32L476, and from
 [PJRC](https://www.pjrc.com/store/teensy41.html) for Teensy.
 
+## Why something is in the firmware
+
+`stackcheck why` was compared with the linker in two ways, with GCC 11.3:
+
+- **References.** The linker can leave its own list in the ELF (`--emit-relocs`). For a program
+  with newlib and one with newlib-nano, for Cortex-M4 and M0, 1021 of 1049 references between
+  names were found. Of the other 28, most were assigned to another name of the same place:
+  functions in assembly share their code under several names. Four point into the middle of a
+  variable at a low address, which is not taken for an address; RAM of a real chip is higher.
+- **What goes with it.** Calls to the C library were removed, and the program linked again:
+
+| Removed | Forecast | Really |
+|---|---:|---:|
+| `snprintf`, newlib | 14740 | 14764 |
+| `sin`, newlib | 5402 | 5432 |
+| `mktime`, newlib | 40682 | 40948 |
+| `snprintf`, newlib-nano | 844 | 900 |
+| `mktime`, newlib-nano | 5580 | 5637 |
+
+The first forecast for newlib-nano was far too high when nothing else used the float code: the
+option `-u _printf_float` keeps it. That is recognised now. In the Teensy and Nordic firmware,
+a way from the start of the program was found for everything.
+
 ## Advice
 
 A program with known waste, and the same thing done well next to it, was compiled at
