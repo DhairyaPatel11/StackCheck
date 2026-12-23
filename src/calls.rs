@@ -118,6 +118,8 @@ fn call_cycles(nodes: &HashMap<u32, Node<'_>>) -> HashSet<u32> {
 pub struct CallGraph<'a> {
     nodes: HashMap<u32, Node<'a>>,
     recursive: HashSet<u32>,
+    /// Calls that go through a pointer, from and to.
+    pointed: HashSet<(u32, u32)>,
 }
 
 /// What the static analysis cannot bound below a function.
@@ -197,7 +199,7 @@ impl<'a> CallGraph<'a> {
                 }
                 Some(_) => {}
                 None => {
-                    let (branches, indirect) = scan(elf, function);
+                    let (branches, through_pointer) = scan(elf, function);
                     let readable = function.thumb && elf.code(function).is_some();
                     nodes.insert(
                         function.address,
@@ -205,7 +207,7 @@ impl<'a> CallGraph<'a> {
                             name: &original.name,
                             frame: frame.unwrap_or(0),
                             branches,
-                            indirect,
+                            indirect: !through_pointer.is_empty(),
                             sizes,
                             unbounded: usage.is_unbounded(function),
                             readable: readable && function.size > 0,
@@ -247,7 +249,51 @@ impl<'a> CallGraph<'a> {
             }
         }
         recursive.extend(call_cycles(&nodes));
-        Self { nodes, recursive }
+        Self {
+            nodes,
+            recursive,
+            pointed: HashSet::new(),
+        }
+    }
+
+    /// Adds a call through a pointer. The end of a function may be a jump.
+    pub fn add(&mut self, from: u32, to: u32, jump: bool) {
+        let branch = if jump {
+            Branch::Jump(to)
+        } else {
+            Branch::Call(to)
+        };
+        let known = self.nodes.contains_key(&to);
+        let Some(node) = self.nodes.get_mut(&from) else {
+            return;
+        };
+        if !known {
+            node.unnamed.push(to);
+        } else if to == from {
+            self.recursive.insert(from);
+        } else if !node.branches.contains(&branch) {
+            if !node.targets().any(|direct| direct == to) {
+                self.pointed.insert((from, to));
+            }
+            node.branches.push(branch);
+        }
+    }
+
+    /// All calls through pointers in this function are known.
+    pub fn settle(&mut self, address: u32) {
+        if let Some(node) = self.nodes.get_mut(&address) {
+            node.indirect = false;
+        }
+    }
+
+    /// To be called after the last `add`.
+    pub fn find_recursion(&mut self) {
+        self.recursive.extend(call_cycles(&self.nodes));
+    }
+
+    /// Whether `from` calls `to` only through a pointer.
+    pub fn is_pointed(&self, from: u32, to: u32) -> bool {
+        self.pointed.contains(&(from, to))
     }
 
     /// The functions that `address` calls or jumps to, by address.
@@ -487,17 +533,23 @@ pub(crate) fn long_jump(elf: &Elf, address: u32, first: u16, second: u16) -> Opt
     elf.word(at).map(|word| word & !1)
 }
 
-/// Direct branches in a function, and whether it calls through a pointer.
-fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
+/// Address of every instruction that goes through a pointer, and whether it
+/// leaves the function for good.
+pub fn pointer_sites(elf: &Elf, function: &Function) -> Vec<(u32, bool)> {
+    scan(elf, function).1
+}
+
+/// Direct branches in a function, and its calls through pointers.
+fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, Vec<(u32, bool)>) {
     let Some(code) = elf.code(function).filter(|_| function.thumb) else {
-        return (Vec::new(), false);
+        return (Vec::new(), Vec::new());
     };
     let half = |at: usize| {
         code.get(at..at + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]))
     };
     let mut found = Vec::new();
-    let mut indirect = false;
+    let mut indirect = Vec::new();
     // Low registers whose value was just popped: `pop {r3}; bx r3` returns.
     let mut popped = 0u16;
     let mut at = 0usize;
@@ -511,10 +563,14 @@ fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
         found.extend(branch);
         let register = first >> 3 & 15;
         // blx, blxns, bx and bxns
-        indirect |= first & 0xff83 == 0x4780
-            || first & 0xff83 == 0x4700
-                && register != 14
-                && (register > 7 || popped >> register & 1 == 0);
+        if first & 0xff83 == 0x4780 {
+            indirect.push((address, false));
+        } else if first & 0xff83 == 0x4700
+            && register != 14
+            && (register > 7 || popped >> register & 1 == 0)
+        {
+            indirect.push((address, true));
+        }
         popped = match first {
             0xbc00..=0xbdff => popped | first & 0xff,
             // add sp, #n
@@ -529,11 +585,11 @@ fn scan(elf: &Elf, function: &Function) -> (Vec<Branch>, bool) {
                 // A long jump that the linker inserted
                 15 => match long_jump(elf, address, first, second) {
                     Some(to) => found.push(Branch::Jump(to)),
-                    None => indirect = true,
+                    None => indirect.push((address, true)),
                 },
                 // `[r0, r2, lsl #2]` is a jump table of a switch.
                 _ if first & 0x80 == 0 && second & 0x0fc0 == 0 => {}
-                _ => indirect = true,
+                _ => indirect.push((address, true)),
             }
         }
         at += length as usize;

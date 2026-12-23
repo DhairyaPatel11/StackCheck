@@ -8,6 +8,7 @@
 use crate::calls::{CallGraph, Limits};
 use crate::constants::{self, Facts, Known, Site};
 use crate::elf::{puncover_name, Elf, Function};
+use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::tasks::FloatUse;
 use crate::verify::{Issue, Status};
@@ -122,6 +123,8 @@ pub struct Options {
     pub priorities: Vec<(String, u32)>,
     /// Handlers whose calls were checked by hand.
     pub skipped: Vec<String>,
+    /// Targets of calls through pointers.
+    pub calls: Vec<Given>,
     pub strict: bool,
 }
 
@@ -296,7 +299,7 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
         .map(|(at, f)| (*at, constants::facts(elf, f, &stored, &is_switch)))
         .collect();
     let nothing = StackUsage::default();
-    let firmware = Firmware {
+    let mut firmware = Firmware {
         elf,
         by_address,
         facts,
@@ -305,6 +308,12 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
 
     let table = vector_table(&firmware, options.vectors.as_deref())?;
     let slots = slots(&firmware, table);
+    // The entry that several interrupts share finds each handler in a table,
+    // and each handler is counted on its own.
+    let shared = slots.iter().filter(|s| s.then.is_some()).map(|s| s.entry);
+    let shared: BTreeSet<u32> = shared.collect();
+    let pointers = pointers::find(elf, &options.calls)?;
+    pointers.connect(&mut firmware.graph, &shared);
     let given = options.priorities.iter().map(|(name, _)| name);
     for name in given.chain(&options.skipped) {
         if !slots.iter().any(|s| firmware.name(s.handler()) == name) {
@@ -601,17 +610,6 @@ struct Recipe {
     unit: Unit,
 }
 
-impl std::hash::Hash for Known {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        match self {
-            Known::Const(n) => (0u8, *n).hash(state),
-            Known::Argument(n) => (1u8, u32::from(*n)).hash(state),
-            Known::System => 2u8.hash(state),
-            Known::Unknown => 3u8.hash(state),
-        }
-    }
-}
-
 fn fill(value: Known, site: &Site) -> Known {
     match value {
         Known::Argument(n) => site.arguments[usize::from(n & 3)],
@@ -838,7 +836,7 @@ fn judge_stack(issues: &mut Vec<Issue>, notes: &mut Vec<String>, limits: &Limits
     }
     if !limits.indirect.is_empty() {
         let text = format!(
-            "Calls through function pointers are not counted or checked. Found in {}.",
+            "Function pointers may lead to more than was counted and checked (see stackcheck pointers). Found in {}.",
             list(&limits.indirect)
         );
         note(issues, notes, strict, text);
@@ -922,10 +920,20 @@ fn judge_calls(
             let advice = instead.map_or("Do this in a task instead".to_owned(), |(_, use_this)| {
                 format!("Use {use_this}")
             });
+            let mut steps = path.windows(2);
+            let pointed = steps.any(|two| firmware.graph.is_pointed(two[0], two[1]));
+            let doubt = if pointed {
+                format!(
+                    " This path uses a function pointer. If it never leads there in an interrupt, add --skip {}.",
+                    row.handler
+                )
+            } else {
+                String::new()
+            };
             row.issues.push(Issue {
                 status: Status::NotFromIsr,
                 message: format!(
-                    "{last} may only be called from a task ({}). {advice}.",
+                    "{last} may only be called from a task ({}). {advice}.{doubt}",
                     names.join(" -> ")
                 ),
             });

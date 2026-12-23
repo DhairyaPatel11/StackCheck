@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck pointers` and a **Pointers** page show where calls through function pointers
+  lead. `tasks` and `interrupts` count those targets; `--call` adds others.
+- Values that pass through the stack are followed, so tasks and priorities set through
+  helper functions are also read in builds without optimisation (`-O0`).
 - `stackcheck interrupts` and an **Interrupts** page find FreeRTOS calls that are not
   allowed in interrupts, wrong priorities, and a main stack that is too small.
 - `stackcheck memory` and a **Memory** page show whether the firmware fits on one of 25

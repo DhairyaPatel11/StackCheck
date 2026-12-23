@@ -22,6 +22,9 @@ inputs:
   interrupts:
     description: Set to true to also check interrupt handlers and the main stack
     default: ""
+  calls:
+    description: Targets of function pointers for the tasks and interrupts checks, one per line, as caller->callee
+    default: ""
   mcu:
     description: Also check that the firmware fits on this microcontroller, such as STM32F407VG
     default: ""
@@ -48,6 +51,7 @@ runs:
         STAMP: ${{ inputs.stamp }}
         TASKS: ${{ inputs.tasks }}
         MCU: ${{ inputs.mcu }}
+        CALLS: ${{ inputs.calls }}
         INTERRUPTS: ${{ inputs.interrupts }}
       run: |
         args=()
@@ -56,6 +60,11 @@ runs:
           target="${target%$'\r'}"
           if [ -n "$target" ]; then args+=(--target "$target"); fi
         done <<< "$TARGETS"
+        calls=()
+        while IFS= read -r call; do
+          call="${call%$'\r'}"
+          if [ -n "$call" ]; then calls+=(--call "$call"); fi
+        done <<< "$CALLS"
         if [ -n "$SU_DIR" ]; then shared+=(--su-dir "$SU_DIR"); fi
         if [ -n "$TAG" ]; then shared+=(--tag "$TAG"); fi
         if [ -n "$STAMP" ]; then shared+=(--stamp "$STAMP"); fi
@@ -66,9 +75,9 @@ runs:
           "$tool" "$@" --format github -- "$ELF" "$REPORT" || result=$?
         }
         check verify "${args[@]}" "${shared[@]}"
-        if [ "$TASKS" = true ]; then check tasks "${shared[@]}"; fi
+        if [ "$TASKS" = true ]; then check tasks "${shared[@]}" "${calls[@]}"; fi
         if [ "$INTERRUPTS" = true ]; then
-          options=()
+          options=("${calls[@]}")
           if [ -n "$SU_DIR" ]; then options+=(--su-dir "$SU_DIR"); fi
           "$tool" interrupts "${options[@]}" --format markdown -- "$ELF" >> "$GITHUB_STEP_SUMMARY" || true
           "$tool" interrupts "${options[@]}" --format github -- "$ELF" || result=$?

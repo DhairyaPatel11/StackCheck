@@ -74,9 +74,8 @@ file. One of them passes through two other functions first.
 `examples/task-stacks/tricky.c` creates tasks in `switch` statements, loops and nested
 functions, some with sizes that vary. In 16 builds (Cortex-M0, M4, M4F and M33 at
 `-O0`, `-Os`, `-O2` and `-O3`) no size was wrong, and every varying one was reported
-as not readable. At `-O2` and `-O3` all 12 fixed tasks were found. At `-O0`, tasks
-created through a helper function are not readable, because arguments go through
-memory.
+as not readable. At `-O2` and `-O3` all 12 fixed tasks were found. At `-O0`, 10 were
+found; the other two are reported as not readable.
 
 A separate sensor logger on FreeRTOS V11.1.0 (six tasks, two stacks too small on
 purpose) was built for Cortex-M4F at `-O0`, `-Og`, `-Os`, `-O2` and `-O3`. Both mistakes
@@ -122,11 +121,8 @@ may call only functions made for interrupts, and only at the limit or a larger n
 | `examples/interrupts`, 12 handlers named after their expected result | 25: Cortex-M0, M3, M4F, M7, M33 at `-O0`, `-Og`, `-Os`, `-O2`, `-O3` | Every result as expected |
 | Sensor logger on FreeRTOS V11.1.0 with 3 wrong handlers | 5 levels, with and without `.su` | All 3 found, nothing else |
 | The same with the 3 corrected | 5 levels, with and without `.su` | Passes |
-| Nordic Zephyr LTE modem, 12 handlers | 1 | Main stack 1692 of 2048 B; 2 priorities not readable |
+| Nordic Zephyr LTE modem, 12 handlers | 1 | Main stack 1904 of 2048 B; 2 priorities not readable |
 | Teensy 3.2 core, no RTOS | 1 | Main stack 720 B; 7 priorities not readable |
-
-At `-O0`, a priority that passes through a helper function goes through memory and is not
-readable. If that handler calls FreeRTOS, the result is `UNKNOWN_PRIORITY`.
 
 The main stack is the start code plus the deepest handler of each priority, with what the
 processor saves for each (36 B, or 108 B with floating point). Handlers of equal priority
@@ -134,13 +130,43 @@ cannot interrupt each other; one of unknown priority is counted as if it could.
 
 What this does not cover:
 
-- Handlers called through function pointers, or installed in a vector table in RAM
-  while running. A table filled that way is not found, or its handlers are missing.
+- Function pointers with targets that could not be found; see below.
+- Handlers installed in a vector table in RAM while running. A table filled that way is not found, or its handlers are missing.
 - Fault handlers and the debug monitor.
 - Code that asks whether it runs in an interrupt (it reads `IPSR`), as CMSIS-RTOS does.
   It is taken to be right, and a note says so.
 - Zephyr's own rules for interrupts.
 - The totals were not measured on a board or in a simulator.
+
+## Function pointers
+
+`stackcheck pointers` follows each called address back through registers, the function's
+own stack, structures, constant tables, and the arguments that callers pass.
+
+- `KNOWN` needs data that the program cannot change, or arguments of which every caller is
+  known. If the function's own address is stored anywhere, unknown callers are possible,
+  and the result is at most `PARTLY`.
+- `PARTLY` means a variable in RAM: its start value, and every function that the code was
+  seen storing there.
+- For a table chosen by an index, all functions in the table count. That can be more than
+  the program really uses.
+
+| Firmware | Calls | Known | Partly | Open |
+|---|---:|---:|---:|---:|
+| `examples/pointers` for Cortex-M0, M3, M4F, M7, M33 at `-O0`, `-Og`, `-Os`, `-O2`, `-O3` | 9 or 10 | 5 or 6 | 3 | 1 |
+| Nordic Zephyr LTE modem | 174 | 20 | 24 | 130 |
+| Program with newlib's `printf` and `qsort`, Cortex-M4 | 58 | 25 | 12 | 21 |
+| Teensy 3.2 core | 26 | 0 | 5 | 21 |
+
+In `examples/pointers` the names say what is right. All 25 builds gave exactly the
+expected targets; the one open call is open on purpose. In the Nordic firmware most calls
+stay open, because devices are looked up by name while it runs.
+
+Counting the targets matters: the Nordic main stack needs 1904 of 2048 B, not 1692 B.
+
+Not covered: C++ virtual functions in most cases, pointers that are copied together with a
+whole structure, and code that builds addresses by calculation. An open call never makes
+`tasks` or `interrupts` claim that everything was counted; `--strict` fails on it.
 
 ## Memory
 

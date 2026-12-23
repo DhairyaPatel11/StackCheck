@@ -7,9 +7,10 @@
 use crate::calls::CallGraph;
 use crate::constants::{self, Known, Site};
 use crate::elf::{Elf, Function};
+use crate::pointers::Pointers;
 use crate::report::Report;
 use crate::su::StackUsage;
-use crate::verify::{verify, Finding, Issue, Status, Target};
+use crate::verify::{shorten, verify_with, Finding, Issue, Status, Target, POINTERS};
 use crate::{err, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -317,7 +318,7 @@ fn fill(register: Register, site: &Site) -> Option<Register> {
         Register::Argument(n) => match site.arguments[usize::from(n)] {
             Known::Const(value) => Some(Register::Const(value)),
             Known::Argument(n) => Some(Register::Argument(n)),
-            Known::System | Known::Unknown => None,
+            _ => None,
         },
     }
 }
@@ -422,10 +423,14 @@ pub fn check(
     tasks: &Tasks,
     report: Option<&Report>,
     usage: Option<&StackUsage>,
+    pointers: &Pointers,
     strict: bool,
 ) -> Result<Vec<Row>> {
     let nothing = StackUsage::default();
-    let graph = CallGraph::new(elf, usage.unwrap_or(&nothing));
+    let direct = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
+    let mut graph = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
+    pointers.connect(&mut graph, &BTreeSet::new());
+    let settled = pointers.settled();
     let float = FloatUse::new(elf);
     let mut rows = Vec::new();
     for task in &tasks.found {
@@ -450,8 +455,9 @@ pub fn check(
                 file: task.file.clone(),
                 budget: Some(available),
             };
-            let finding = verify(elf, report, &[target], usage, strict)?.remove(0);
-            judge(&mut row, task, report, finding);
+            let mut finding = verify_with(elf, report, &[target], usage, strict, &settled)?;
+            judge(&mut row, task, report, finding.remove(0));
+            count_pointers(&mut row, task, &direct, &graph, strict);
         }
         rows.push(row);
     }
@@ -473,6 +479,80 @@ pub fn check(
         });
     }
     Ok(rows)
+}
+
+/// Adds what the task calls through pointers, which the report leaves out.
+fn count_pointers(
+    row: &mut Row,
+    task: &Task,
+    direct: &CallGraph<'_>,
+    full: &CallGraph<'_>,
+    strict: bool,
+) {
+    let (Some(before), Some(after)) = (direct.depth(task.address), full.depth(task.address)) else {
+        return;
+    };
+    let deeper = after.bytes > before.bytes && row.calls.is_some_and(|calls| after.bytes > calls);
+    if deeper {
+        let more = after.bytes - row.calls.unwrap_or(0);
+        row.calls = Some(after.bytes);
+        row.notes.push(format!(
+            "The report leaves out {more} B that are reached through a function pointer: {}.",
+            after.path.join(" -> ")
+        ));
+        if let Some(needs) = row.needs().filter(|needs| *needs > task.stack) {
+            row.issues.retain(|i| i.status != Status::StackTooSmall);
+            row.issues.push(Issue {
+                status: Status::StackTooSmall,
+                message: format!("The stack is {} B too small.", needs - task.stack),
+            });
+        }
+    }
+    // Functions that only a pointer leads to may have limits of their own.
+    let (old, new) = (direct.limits(task.address), full.limits(task.address));
+    let added = |new: &BTreeSet<String>, old: &BTreeSet<String>| -> BTreeSet<String> {
+        new.difference(old).cloned().collect()
+    };
+    for (names, status, what) in [
+        (
+            &added(&new.unknown, &old.unknown) | &added(&new.unread, &old.unread),
+            Status::UnknownFrame,
+            "Stack use is not known for functions reached through a pointer:",
+        ),
+        (
+            added(&new.unbounded, &old.unbounded),
+            Status::UnboundedFrame,
+            "Stack use has no fixed limit in functions reached through a pointer:",
+        ),
+        (
+            added(&new.indirect, &old.indirect),
+            Status::Unbounded,
+            POINTERS,
+        ),
+        (
+            added(&new.recursive, &old.recursive),
+            Status::Unbounded,
+            "Recursion is counted only once; found in",
+        ),
+    ] {
+        if names.is_empty() {
+            continue;
+        }
+        let message = format!("{what} {}.", shorten(&names));
+        if status == Status::Unbounded && !strict {
+            row.notes.push(message);
+        } else {
+            row.issues.push(Issue { status, message });
+        }
+    }
+    let texts = row.issues.iter_mut().map(|i| &mut i.message);
+    for text in texts.chain(&mut row.notes) {
+        *text = text.replace(
+            POINTERS,
+            "Function pointers may lead to more than was counted (see stackcheck pointers); found in",
+        );
+    }
+    row.issues.sort_by_key(|issue| issue.status);
 }
 
 fn judge(row: &mut Row, task: &Task, report: &Report, finding: Finding) {

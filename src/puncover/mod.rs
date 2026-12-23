@@ -16,6 +16,7 @@ pub mod html;
 mod interrupts;
 pub mod lines;
 pub mod memory;
+mod pointers;
 pub mod server;
 pub mod stack;
 pub mod tools;

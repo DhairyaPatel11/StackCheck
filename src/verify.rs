@@ -144,6 +144,18 @@ pub fn verify(
     usage: Option<&StackUsage>,
     strict: bool,
 ) -> Result<Vec<Finding>> {
+    verify_with(elf, report, targets, usage, strict, &BTreeSet::new())
+}
+
+/// `settled`: functions whose calls through pointers the caller counts itself.
+pub(crate) fn verify_with(
+    elf: &Elf,
+    report: &Report,
+    targets: &[Target],
+    usage: Option<&StackUsage>,
+    strict: bool,
+    settled: &BTreeSet<String>,
+) -> Result<Vec<Finding>> {
     let every: Vec<Target>;
     let targets = if targets.is_empty() {
         every = report
@@ -170,7 +182,7 @@ pub fn verify(
     let graph = CallGraph::new(elf, usage.unwrap_or(&nothing));
     Ok(targets
         .iter()
-        .map(|target| check(elf, report, target, usage, &graph, strict))
+        .map(|target| check(elf, report, target, usage, &graph, strict, settled))
         .collect())
 }
 
@@ -181,6 +193,7 @@ fn check(
     usage: Option<&StackUsage>,
     graph: &CallGraph<'_>,
     strict: bool,
+    settled: &BTreeSet<String>,
 ) -> Finding {
     let named = elf.candidates(&target.name);
     let candidates = match &target.file {
@@ -423,11 +436,9 @@ fn check(
                 }
             }
         }
+        limits.indirect.retain(|name| !settled.contains(name));
         for (names, what) in [
-            (
-                limits.indirect,
-                "Calls through function pointers are not counted; found in",
-            ),
+            (limits.indirect, POINTERS),
             (limits.recursive, "Recursion is counted only once; found in"),
             (
                 limits.unread,
@@ -464,7 +475,10 @@ fn check(
     }
 }
 
-fn shorten(names: &BTreeSet<String>) -> String {
+/// Start of the message about calls that nobody counted.
+pub(crate) const POINTERS: &str = "Calls through function pointers are not counted; found in";
+
+pub(crate) fn shorten(names: &BTreeSet<String>) -> String {
     const SHOWN: usize = 5;
     let mut text: Vec<&str> = names.iter().take(SHOWN).map(String::as_str).collect();
     let more = format!("{} more", names.len().saturating_sub(SHOWN));

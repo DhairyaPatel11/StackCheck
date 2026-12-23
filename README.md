@@ -73,6 +73,39 @@ comes from the linker script, or is all RAM above the variables.
 The two FreeRTOS checks do not cover Zephyr's own rules.
 [How it works and what was tested](docs/FINDINGS.md#interrupts).
 
+## Follow function pointers
+
+```text
+stackcheck pointers firmware.elf --su-dir build
+```
+
+shows where each call through a function pointer can lead:
+
+```text
+[KNOWN] all_table_search  0x800034E
+  Pointer from the constant commands
+  Leads to yes_table_b (240 B), yes_table_c (80 B), yes_table_a (40 B)
+[PARTLY] some_registered  0x80003E8
+  Pointer from the variable on_receive
+  Leads to yes_registered (120 B)
+```
+
+`KNOWN` lists every possible target: the pointer comes from a `const` table, or from
+arguments that all callers pass. `PARTLY` lists the functions that the code stores in
+that variable, but there may be others. `OPEN` calls could not be followed.
+
+`tasks` and `interrupts` count all these targets by themselves, so a stack that is too
+small only because of a callback is found. For the rest, look in the source and add what
+you find, which also works for `tasks` and `interrupts`:
+
+```text
+stackcheck tasks firmware.elf report.json --su-dir build --call "uart_task->on_packet"
+```
+
+The caller then counts as fully known, so give all of its targets.
+`verify` does not count pointer calls.
+[How it works and what was tested](docs/FINDINGS.md#function-pointers).
+
 ## Does it fit on this microcontroller?
 
 ```text
@@ -149,6 +182,7 @@ stackcheck verify examples/build/name-collision/normal.elf examples/build/name-c
 stackcheck verify examples/build/name-collision/normal.elf examples/build/name-collision/normal.json --target process
 stackcheck tasks examples/build/task-stacks/firmware.elf examples/build/task-stacks/firmware.json --su-dir examples/build/task-stacks
 stackcheck interrupts examples/build/interrupts/firmware.elf
+stackcheck pointers examples/build/pointers/firmware.elf
 stackcheck compare examples/build/name-collision/normal.json examples/build/name-collision/reversed.json --elf examples/build/name-collision/reversed.elf
 ```
 
@@ -188,7 +222,8 @@ If the report describes the other one, you get `WRONG_FUNCTION`.
 
 ### What the report cannot see
 
-Function-pointer calls and recursion below a target are printed as notes. Add
+Function-pointer calls and recursion below a target are printed as notes. `tasks` and
+`interrupts` count the [pointer targets](#follow-function-pointers) that they find. Add
 `--strict` to fail on them instead. ARM-mode code, which StackCheck does not
 decode, is treated the same way.
 
@@ -244,6 +279,7 @@ Use `--json` in scripts, `--format markdown` for summaries.
 
 `tasks: true` also checks every task; make the report with `--report-tasks`.
 `interrupts: true` also checks interrupt handlers and the main stack.
+`calls` lists targets of function pointers for both, one `caller->callee` per line.
 `mcu: STM32F407VG` also checks that the firmware fits.
 
 Failures appear as annotations and in the job summary.
@@ -257,8 +293,9 @@ Puncover, then verify with `--stamp report.stamp`.
 A pass is not a safe stack size. Function pointers, interrupts, recursion and
 assembly can all use more stack than any of these files show. `tasks` counts what
 an interrupt saves on the task's stack; `interrupts` counts the separate stack that
-Cortex-M interrupt handlers run on. That check does not see handlers called through
-function pointers, or a vector table that is filled in while the firmware runs. If the compiler copied `xTaskCreate` into its caller, as
+Cortex-M interrupt handlers run on. That check does not see a
+vector table that is filled in while the firmware runs. Both count only the targets of
+function pointers that they find. If the compiler copied `xTaskCreate` into its caller, as
 happens at `-O3`, you get `UNRESOLVED_TASK`. Tasks created by renamed kernel functions
 are not found, so compare the list with your source once.
 

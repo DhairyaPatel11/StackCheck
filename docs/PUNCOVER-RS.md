@@ -98,9 +98,9 @@ and 13 did not.
 `--report-tasks` adds the entry function of every FreeRTOS and Zephyr task to the
 report, for `stackcheck tasks`. See [the README](../README.md#check-every-task).
 
-## Memory, interrupts and advice
+## Memory, interrupts, pointers and advice
 
-The pages **Memory**, **Interrupts** and **Advice** do not exist in Puncover, and `--compat` hides them.
+The pages **Memory**, **Interrupts**, **Pointers** and **Advice** do not exist in Puncover, and `--compat` hides them.
 `--mcu NAME` chooses the microcontroller to start with. `--advise` prints the advice
 instead of starting the web pages, and `--advise=json` prints it for programs.
 

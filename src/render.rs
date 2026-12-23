@@ -5,6 +5,7 @@ use crate::elf::{Elf, Function};
 use crate::interrupts::{self, Interrupts, Priority};
 use crate::json::{object, Value};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
+use crate::pointers;
 use crate::tasks;
 use crate::verify::{Finding, Issue, Status};
 use std::collections::BTreeMap;
@@ -631,6 +632,118 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
         }
     }
     out
+}
+
+/// Calls through function pointers, and where they lead.
+pub fn pointers(found: &pointers::List, format: Format) -> String {
+    const SHOWN: usize = 8;
+    let target = |t: &pointers::Target| {
+        object([
+            ("function", t.name.clone().into()),
+            ("address", format!("0x{:X}", t.address).into()),
+            ("stack_bytes", t.bytes.into()),
+        ])
+    };
+    let places = |r: &pointers::Row| -> Vec<String> {
+        r.addresses.iter().map(|a| format!("0x{a:X}")).collect()
+    };
+    let names = |all: &[pointers::Target], most: usize| {
+        let shown = all.iter().take(most);
+        let mut text: Vec<String> = shown
+            .map(|t| format!("{} ({} B)", clean(&t.name), t.bytes))
+            .collect();
+        if all.len() > most {
+            text.push(format!("{} more", all.len() - most));
+        }
+        text.join(", ")
+    };
+    let mut out = String::new();
+    if format == Format::Json {
+        let calls = found.calls.iter().map(|r| {
+            object([
+                ("caller", r.caller.clone().into()),
+                ("result", r.code().into()),
+                ("addresses", places(r).into()),
+                ("from", r.origin.clone().into()),
+                (
+                    "targets",
+                    r.targets.iter().map(target).collect::<Vec<_>>().into(),
+                ),
+            ])
+        });
+        let candidates = found.candidates.iter().map(target);
+        let value = object([
+            ("calls", calls.collect::<Vec<_>>().into()),
+            ("candidates", candidates.collect::<Vec<_>>().into()),
+        ]);
+        return format!("{value}\n");
+    }
+    if format == Format::Markdown {
+        out += "### StackCheck pointers\n\n| Caller | Calls | Result | Pointer from | Leads to |\n|---|---:|---|---|---|\n";
+        for r in &found.calls {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} |",
+                cell(&r.caller),
+                r.addresses.len(),
+                r.code(),
+                cell(&r.origin),
+                cell(&names(&r.targets, SHOWN))
+            );
+        }
+        return out;
+    }
+    for r in &found.calls {
+        let _ = writeln!(
+            out,
+            "[{}] {}  {}\n  Pointer from {}",
+            r.code(),
+            clean(&r.caller),
+            shorten(&places(r), 4),
+            clean(&r.origin)
+        );
+        if !r.targets.is_empty() {
+            let _ = writeln!(out, "  Leads to {}", names(&r.targets, usize::MAX));
+        }
+    }
+    let count = |code: &str| {
+        let rows = found.calls.iter().filter(|r| r.code() == code);
+        rows.map(|r| r.addresses.len()).sum::<usize>()
+    };
+    if !found.calls.is_empty() {
+        out.push('\n');
+    }
+    let _ = writeln!(
+        out,
+        "{} calls through pointers: {} known, {} partly known, {} open.",
+        found.calls.iter().map(|r| r.addresses.len()).sum::<usize>(),
+        count("KNOWN"),
+        count("PARTLY"),
+        count("OPEN")
+    );
+    if count("PARTLY") > 0 {
+        out += "PARTLY: these are stored there, but other code may store more.\n";
+    }
+    if !found.candidates.is_empty() {
+        let _ = writeln!(
+            out,
+            "The firmware uses the address of these functions, so pointers may lead to them: {}.\nAfter checking the source, add --call \"CALLER->CALLEE\".",
+            names(&found.candidates, SHOWN)
+        );
+    }
+    if format == Format::Github {
+        out = without_commands(&out);
+    }
+    out
+}
+
+fn shorten(all: &[String], most: usize) -> String {
+    let more = all.len().saturating_sub(most);
+    let shown = all[..all.len() - more].join(", ");
+    match more {
+        0 => shown,
+        _ => format!("{shown} and {more} more"),
+    }
 }
 
 fn issue_json(issue: &Issue) -> Value {

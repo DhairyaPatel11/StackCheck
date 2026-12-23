@@ -13,6 +13,7 @@
 | v0.6 | Tasks and their stacks, found in the firmware | done for FreeRTOS and Zephyr on Cortex-M |
 | v0.7 | Microcontroller check, memory advice and an AI skill | done |
 | v0.8 | Interrupt handlers, their priorities, and the main stack | done for Cortex-M; not run on a board |
+| v0.9 | Targets of function pointers, counted for tasks and interrupts | done; many stay open in large firmware |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 

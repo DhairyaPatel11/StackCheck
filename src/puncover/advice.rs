@@ -7,6 +7,7 @@ use super::collector::{Collector, Symbol};
 use super::export;
 use crate::elf::Elf;
 use crate::json::{object, Value};
+use crate::pointers;
 use crate::render::clean;
 use crate::report::Report;
 use crate::verify::Status;
@@ -163,7 +164,8 @@ impl Search<'_> {
         )]);
         let report = Report::parse(report.to_string().as_bytes(), None)?;
         // Strict, so that a task with unknown calls is never called too large.
-        let rows = tasks::check(self.elf, &found, Some(&report), None, true)?;
+        let pointers = pointers::find(self.elf, &[])?;
+        let rows = tasks::check(self.elf, &found, Some(&report), None, &pointers, true)?;
         Ok(rows.into_iter().zip(found.found).collect())
     }
 

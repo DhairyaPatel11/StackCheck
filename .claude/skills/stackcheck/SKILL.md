@@ -23,6 +23,9 @@ Check the firmware named in: $ARGUMENTS
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. The README lists every result.
+   If function pointers may lead to more than was counted, run `stackcheck pointers
+   ELF --su-dir DIR`. Find the targets of `PARTLY` and `OPEN` calls in the source, show
+   the user where, and run the check again with `--call "CALLER->CALLEE"`.
 5. Pass on any `Note:` lines: they name calls the report could not count.
-6. Never call a pass a safe stack size. Function pointers are not
-   covered, and nothing here ran on a board.
+6. Never call a pass a safe stack size. Function pointers are
+   covered only as far as their targets were found, and nothing here ran on a board.

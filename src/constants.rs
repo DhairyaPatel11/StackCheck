@@ -11,16 +11,35 @@ use crate::calls::{decode, long_jump, wide_immediate, Branch};
 use crate::elf::{Elf, Function};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Known {
     Const(u32),
     /// The function's own argument, 0 to 3, unchanged.
     Argument(u8),
     /// Some address among the processor's own registers.
     System,
+    /// A constant address plus an unknown amount, as in `table[i]`.
+    Near(u32),
+    /// Read from memory that can change, or from an unknown place (`whole`)
+    /// in the variable at this address.
+    Memory {
+        at: u32,
+        whole: bool,
+    },
+    /// An address on the function's own stack, from where it started.
+    Frame(u32),
+    /// `argument->first`, or `argument->first->then`, by offset.
+    Field {
+        argument: u8,
+        first: u16,
+        then: Option<u16>,
+    },
     Unknown,
 }
-use Known::{Argument, Const, System, Unknown};
+use Known::{Argument, Const, Field, Frame, Memory, Near, System, Unknown};
+
+/// Smaller constants are offsets, not addresses of variables.
+const FIRST_VARIABLE: u32 = 0x1000;
 
 /// The registers that control interrupts, among others.
 const SYSTEM: std::ops::Range<u32> = 0xe000_e000..0xe000_f000;
@@ -31,11 +50,66 @@ impl Known {
     }
 
     /// The sum of two values. An index into the processor's registers stays there.
-    fn plus(self, other: Known) -> Known {
+    pub fn plus(self, other: Known) -> Known {
         match (self, other) {
             (Const(a), Const(b)) => Const(a.wrapping_add(b)),
             _ if self.is_system() || other.is_system() => System,
+            (Frame(a), Const(b)) | (Const(b), Frame(a)) => Frame(a.wrapping_add(b)),
+            // Somewhere on the stack; `State::watch` notices it.
+            (Frame(a), _) | (_, Frame(a)) => Frame(a),
+            (Near(_), Near(_)) => Unknown,
+            (Near(a), Const(b)) | (Const(b), Near(a)) => Near(a.wrapping_add(b)),
+            (Near(a), _) | (_, Near(a)) => Near(a),
+            (Const(a), _) | (_, Const(a)) if a >= FIRST_VARIABLE => Near(a),
             _ => Unknown,
+        }
+    }
+
+    /// The word that is stored `offset` bytes after this address.
+    pub fn load(self, elf: &Elf, offset: u32) -> Known {
+        match (self, u16::try_from(offset)) {
+            (Argument(argument), Ok(first)) => Field {
+                argument,
+                first,
+                then: None,
+            },
+            (
+                Field {
+                    argument,
+                    first,
+                    then: None,
+                },
+                Ok(then),
+            ) => Field {
+                argument,
+                first,
+                then: Some(then),
+            },
+            (Const(base), _) => {
+                let at = base.wrapping_add(offset);
+                elf.constant(at).map_or(Memory { at, whole: false }, Const)
+            }
+            (Near(base), _) => Memory {
+                at: base.wrapping_add(offset),
+                whole: true,
+            },
+            _ => Unknown,
+        }
+    }
+
+    /// The same value as the caller sees it, which passed `arguments`.
+    pub fn in_caller(self, elf: &Elf, arguments: &[Known; 4]) -> Known {
+        match self {
+            Argument(n) => arguments[usize::from(n & 3)],
+            Field {
+                argument,
+                first,
+                then,
+            } => {
+                let value = arguments[usize::from(argument & 3)].load(elf, u32::from(first));
+                then.map_or(value, |then| value.load(elf, u32::from(then)))
+            }
+            other => other,
         }
     }
 }
@@ -49,10 +123,24 @@ pub struct Write {
     pub value: Known,
 }
 
+/// A word stored at `base` plus `offset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Store {
+    pub base: Known,
+    pub offset: u32,
+    pub value: Known,
+}
+
 /// What a function does that matters for interrupts, and its calls.
 #[derive(Debug, Default)]
 pub struct Facts {
     pub sites: Vec<Site>,
+    /// Where calls and jumps through a register go, by address.
+    pub pointers: BTreeMap<u32, Known>,
+    /// Stores of whole words to memory, except on the stack.
+    pub stores: Vec<Store>,
+    /// Constants built by `movt`, which are mostly addresses.
+    pub built: BTreeSet<u32>,
     pub writes: Vec<Write>,
     /// Values given to `basepri`, which holds back less urgent interrupts.
     pub masks: Vec<Known>,
@@ -71,6 +159,107 @@ pub struct Site {
 }
 
 type Registers = [Known; 16];
+
+/// Everything known at one instruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct State {
+    r: Registers,
+    /// Words that the function saved on its own stack. Without optimisation,
+    /// all values go through there.
+    slots: BTreeMap<u32, Known>,
+    /// The address of something on the stack is used in a way that could
+    /// change a slot unnoticed, so slots mean nothing in this function.
+    exposed: bool,
+}
+
+/// Registers that may point to the function's stack: r7 and sp.
+const FRAME_REGISTERS: [usize; 2] = [7, 13];
+
+impl State {
+    fn load(&self, elf: &Elf, base: Known, offset: u32) -> Known {
+        match base {
+            Frame(at) => {
+                let slot = self.slots.get(&at.wrapping_add(offset));
+                slot.copied().unwrap_or(Unknown)
+            }
+            _ => base.load(elf, offset),
+        }
+    }
+
+    fn store(&mut self, base: Known, offset: u32, value: Known, bytes: u32) {
+        self.exposed |= matches!(value, Frame(_));
+        let Frame(at) = base else { return };
+        let at = at.wrapping_add(offset);
+        // Anything that overlaps is gone.
+        for near in 0..4 {
+            self.slots.remove(&at.wrapping_sub(near));
+        }
+        for near in 1..bytes {
+            self.slots.remove(&at.wrapping_add(near));
+        }
+        if bytes == 4 && at % 4 == 0 {
+            self.slots.insert(at, value);
+        }
+    }
+
+    /// `push`, or `stmdb sp!`
+    fn push(&mut self, list: u16) {
+        self.r[13] = self.r[13].plus(Const((4 * list.count_ones()).wrapping_neg()));
+        let listed = (0..16usize).filter(|n| list >> n & 1 == 1);
+        for (place, n) in listed.enumerate() {
+            // The caller's r7 is only kept for later.
+            let value = if n == 13 { Unknown } else { self.r[n] };
+            let exposed = self.exposed;
+            self.store(self.r[13], 4 * place as u32, value, 4);
+            self.exposed = exposed;
+        }
+    }
+
+    /// Looks for stack addresses that got into other registers.
+    fn watch(&mut self, one: &Instruction, before: &Registers) {
+        let stack = |n: u16| matches!(before[usize::from(n & 15)], Frame(_));
+        let (op, second) = (one.first, one.second);
+        self.exposed |= if one.length == 2 {
+            match op {
+                0x0040..=0x17ff => stack(op >> 3 & 7),
+                0x1800..=0x1bff => stack(op >> 3 & 7) || stack(op >> 6 & 7),
+                0x4000..=0x43ff => stack(op & 7) || stack(op >> 3 & 7),
+                // A store with an unknown index
+                0x5000..=0x55ff => stack(op >> 3 & 7) || stack(op >> 6 & 7),
+                0xc000..=0xcfff => stack(op >> 8 & 7),
+                _ => false,
+            }
+        } else {
+            let add = second & 0x8000 == 0 && matches!(op & 0xfbe0, 0xf100 | 0xf1a0);
+            match op >> 8 {
+                0xf0..=0xf7 if second & 0x8000 == 0 => stack(op) && !add,
+                0xea | 0xeb | 0xfa | 0xfb => stack(op) || stack(second),
+                // Several words, and anything exclusive
+                0xe8 | 0xe9 => {
+                    let known = matches!(op, 0xe92d | 0xe8bd) || op & 0xff60 == 0xe940;
+                    stack(op) && !known
+                }
+                0xf8 => {
+                    let simple = op & 0x80 != 0 || second & 0x0800 != 0;
+                    stack(op) && !simple && op & 0xff10 != 0xf810
+                }
+                // Floating-point stores go to words that hold no pointers,
+                // but may replace one.
+                0xed if op & 0x20 == 0 => false,
+                0xec | 0xed => stack(op) && op & 0x10 == 0 && op & 0xffbf != 0xed2d,
+                _ => false,
+            }
+        };
+        let frame = |(n, value): (usize, &Known)| {
+            matches!(value, Frame(_)) && !FRAME_REGISTERS.contains(&n)
+        };
+        self.exposed |= self.r.iter().enumerate().any(frame);
+    }
+}
+
+/// Address of an instruction, and a register that holds several places in one
+/// variable there.
+type Walking = BTreeSet<(u32, usize)>;
 
 struct Instruction {
     first: u16,
@@ -95,12 +284,20 @@ struct Flow {
     lost: bool,
 }
 
-fn start() -> Registers {
+/// `slots`: whether to follow values on the stack.
+fn start(slots: bool) -> State {
     let mut registers = [Unknown; 16];
     for (n, register) in registers.iter_mut().take(4).enumerate() {
         *register = Argument(n as u8);
     }
-    registers
+    if slots {
+        registers[13] = Frame(0);
+    }
+    State {
+        r: registers,
+        slots: BTreeMap::new(),
+        exposed: false,
+    }
 }
 
 /// Every direct call in `function`. `stored` holds all code addresses found in
@@ -124,51 +321,107 @@ pub fn facts(
 ) -> Facts {
     let end = function.address.saturating_add(function.size);
     let code = sweep(elf, function);
-    let mut states: BTreeMap<u32, Registers> = BTreeMap::from([(function.address, start())]);
-    let mut queue = vec![function.address];
+    // A loop that walks through a table is first seen at the first entry, so
+    // values read from there would look constant. Such registers are noted, and
+    // the function is read again.
+    let mut walking = Walking::new();
+    let mut states = BTreeMap::new();
     let mut lost = false;
-    while let Some(at) = queue.pop() {
-        let (Some(one), Some(before)) = (code.get(&at), states.get(&at).copied()) else {
-            continue;
-        };
-        let mut after = before;
-        let mut flow = step(elf, at, one, &mut after);
-        if flow.stored {
-            flow.jumps.extend(stored.range(function.address..end));
-        }
-        flow.jumps.extend(flow.far);
-        lost |= flow.lost || flow.call.is_some_and(|(to, _)| is_switch(to));
-        if lost {
-            break;
-        }
-        if one.conditional {
-            after = join(before, after);
-        }
-        let next = (flow.falls || one.conditional).then_some(at.wrapping_add(one.length));
-        for to in flow.jumps.into_iter().chain(next) {
-            if !code.contains_key(&to) {
+    let mut slots = true;
+    let mut rounds = 0;
+    while rounds < 12 && !lost {
+        rounds += 1;
+        let mut exposed = false;
+        let known = walking.len();
+        states = BTreeMap::from([(function.address, start(slots))]);
+        let mut queue = vec![function.address];
+        while let Some(at) = queue.pop() {
+            let (Some(one), Some(before)) = (code.get(&at), states.get(&at).cloned()) else {
                 continue;
+            };
+            let mut after = before.clone();
+            let mut flow = step(elf, at, one, &mut after);
+            exposed |= after.exposed;
+            if exposed {
+                break;
             }
-            let merged = states.get(&to).map_or(after, |old| join(*old, after));
-            if states.get(&to) != Some(&merged) {
-                states.insert(to, merged);
-                queue.push(to);
+            if flow.stored {
+                flow.jumps.extend(stored.range(function.address..end));
             }
+            flow.jumps.extend(flow.far);
+            lost |= flow.lost || flow.call.is_some_and(|(to, _)| is_switch(to));
+            if lost {
+                break;
+            }
+            if one.conditional {
+                after = join(elf, before, &after);
+            }
+            let next = (flow.falls || one.conditional).then_some(at.wrapping_add(one.length));
+            for to in flow.jumps.into_iter().chain(next) {
+                if !code.contains_key(&to) {
+                    continue;
+                }
+                let mut after = after.clone();
+                for (_, n) in walking.range((to, 0)..=(to, 15)) {
+                    if let Some((start, _)) = place(elf, after.r[*n]) {
+                        after.r[*n] = Near(start);
+                    }
+                }
+                let merged = match states.get(&to) {
+                    None => after,
+                    Some(old) => {
+                        let merged = join(elf, old.clone(), &after);
+                        for n in 0..16 {
+                            if matches!((old.r[n], merged.r[n]), (Const(_), Near(_))) {
+                                walking.insert((to, n));
+                            }
+                        }
+                        merged
+                    }
+                };
+                if states.get(&to) != Some(&merged) {
+                    states.insert(to, merged);
+                    queue.push(to);
+                }
+            }
+        }
+        if exposed {
+            // Without slots this cannot happen again.
+            slots = false;
+            rounds = 1;
+            walking.clear();
+        } else if walking.len() == known {
+            break;
         }
     }
     let mut found = Facts::default();
     for (at, one) in &code {
         // Code that no path reached may still run, so nothing is known there.
         let state = states.get(at).filter(|_| !lost);
-        let before = state.copied().unwrap_or([Unknown; 16]);
+        let state = state.cloned().unwrap_or(State {
+            r: [Unknown; 16],
+            slots: BTreeMap::new(),
+            exposed: false,
+        });
+        let before = state.r;
         found.writes.extend(write(one, &before));
+        found.stores.extend(stores(one, &before));
+        if let Some(value) = pointer(elf, one, &before) {
+            found.pointers.insert(*at, value);
+        }
         if one.length == 4 && one.first & 0xfff0 == 0xf380 && matches!(one.second, 0x8811 | 0x8812)
         {
             found.masks.push(before[usize::from(one.first & 15)]);
         }
         // mrs rN, ipsr
         found.asks_for_interrupt |= one.first == 0xf3ef && one.second & 0xf0ff == 0x8005;
-        let flow = step(elf, *at, one, &mut before.clone());
+        let mut after = state;
+        let flow = step(elf, *at, one, &mut after);
+        if one.length == 4 && one.first & 0xfbf0 == 0xf2c0 && one.second & 0x8000 == 0 {
+            if let Const(value) = after.r[usize::from(one.second >> 8 & 15)] {
+                found.built.insert(value);
+            }
+        }
         let outside = |to: &u32| !(function.address..end).contains(to);
         let jumps = flow.jumps.into_iter().filter(outside).map(|to| (to, false));
         let far = flow.far.filter(outside).map(|to| (to, true));
@@ -289,30 +542,68 @@ fn sweep(elf: &Elf, function: &Function) -> BTreeMap<u32, Instruction> {
     code
 }
 
-fn join(mut a: Registers, b: Registers) -> Registers {
+/// The variable that an address points into.
+fn place(elf: &Elf, known: Known) -> Option<(u32, u32)> {
+    match known {
+        Const(at) | Near(at) if at >= FIRST_VARIABLE => elf.variable_at(at),
+        _ => None,
+    }
+}
+
+fn join(elf: &Elf, mut a: State, b: &State) -> State {
+    a.exposed |= b.exposed;
+    a.slots.retain(|at, value| b.slots.get(at) == Some(value));
+    a.r = join_registers(elf, a.r, b.r);
+    a
+}
+
+fn join_registers(elf: &Elf, mut a: Registers, b: Registers) -> Registers {
     for (a, b) in a.iter_mut().zip(b) {
         if *a != b {
             let system = a.is_system() || b.is_system();
-            *a = if system { System } else { Unknown };
+            // Two places in one variable, as when a loop walks through a table
+            if let (Memory { at, whole: true }, Memory { at: b, whole: true }) = (*a, b) {
+                let variable = elf.variable_at(at);
+                *a = match variable.filter(|_| variable == elf.variable_at(b)) {
+                    Some((at, _)) => Memory { at, whole: true },
+                    None => Unknown,
+                };
+                continue;
+            }
+            *a = match (place(elf, *a), place(elf, b)) {
+                _ if system => System,
+                (Some(one), Some(other)) if one == other => Near(one.0),
+                _ => Unknown,
+            };
         }
     }
     a
 }
 
-fn step(elf: &Elf, at: u32, one: &Instruction, r: &mut Registers) -> Flow {
+fn step(elf: &Elf, at: u32, one: &Instruction, state: &mut State) -> Flow {
     let mut flow = Flow {
         falls: true,
         ..Flow::default()
     };
     // The program counter is never a useful value.
-    r[15] = Unknown;
+    state.r[15] = Unknown;
+    let before = state.r;
     if one.length == 2 {
-        narrow(elf, at, one.first, r, &mut flow);
+        narrow(elf, at, one.first, state, &mut flow);
     } else {
-        wide(elf, at, one.first, one.second, r, &mut flow);
+        wide(elf, at, one.first, one.second, state, &mut flow);
     }
     if flow.call.is_some() {
-        after_call(r);
+        after_call(&mut state.r);
+    }
+    state.watch(one, &before);
+    // An index can lead anywhere in a variable, but not out of it.
+    for (value, old) in state.r.iter_mut().zip(before) {
+        if let (Near(_), Some((start, _))) = (*value, place(elf, *value)) {
+            if *value != old {
+                *value = Near(start);
+            }
+        }
     }
     flow
 }
@@ -366,10 +657,134 @@ fn write(one: &Instruction, r: &Registers) -> Option<Write> {
     })
 }
 
+/// Where an instruction goes that calls or jumps through a register.
+fn pointer(elf: &Elf, one: &Instruction, r: &Registers) -> Option<Known> {
+    let base = usize::from(one.first & 15);
+    match one.length {
+        2 if one.first & 0xff00 == 0x4700 => Some(r[usize::from(one.first >> 3 & 15)]),
+        4 if one.first & 0xff70 == 0xf850 && one.second >> 12 == 15 && base < 13 => {
+            Some(word_load(elf, one.first, one.second, r).0)
+        }
+        _ => None,
+    }
+}
+
+/// Value and new base address of `ldr.w` with a base register.
+fn word_load(elf: &Elf, first: u16, second: u16, r: &Registers) -> (Known, Known) {
+    let base = r[usize::from(first & 15)];
+    let byte = u32::from(second & 0xff);
+    if first & 0x80 != 0 {
+        return (base.load(elf, u32::from(second & 0xfff)), base);
+    }
+    if second & 0x0800 == 0 {
+        let index = match r[usize::from(second & 15)] {
+            Const(index) => Const(index << (second >> 4 & 3)),
+            _ => Unknown,
+        };
+        return (base.plus(index).load(elf, 0), base);
+    }
+    let change = if second & 0x0200 != 0 {
+        byte
+    } else {
+        byte.wrapping_neg()
+    };
+    let moved = base.plus(Const(change));
+    let value = match second & 0x0400 != 0 {
+        true if second & 0x0200 != 0 => base.load(elf, byte),
+        true => moved.load(elf, 0),
+        false => base.load(elf, 0),
+    };
+    (value, if second & 0x0100 != 0 { moved } else { base })
+}
+
+/// The words that an instruction stores through a register other than `sp`.
+fn stores(one: &Instruction, r: &Registers) -> Vec<Store> {
+    let (op, second) = (one.first, one.second);
+    let low = |shift: u16| r[usize::from(op >> shift & 7)];
+    let base = r[usize::from(op & 15)];
+    let several = |base: Known, list: u16| {
+        let listed = (0..16usize).filter(|n| list >> n & 1 == 1);
+        let store = |(place, n): (usize, usize)| Store {
+            base,
+            offset: 4 * place as u32,
+            value: r[n],
+        };
+        listed.enumerate().map(store).collect()
+    };
+    let (base, offset, value) = match one.length {
+        2 => match op {
+            0x5000..=0x51ff => (low(3).plus(low(6)), 0, low(0)),
+            0x6000..=0x67ff => (low(3), u32::from(op >> 6 & 31) * 4, low(0)),
+            0xc000..=0xc7ff => return several(low(8), op & 0xff),
+            _ => return Vec::new(),
+        },
+        _ if op & 15 == 13 => return Vec::new(),
+        _ => match op & 0xfff0 {
+            0xf8c0 => (
+                base,
+                u32::from(second & 0xfff),
+                r[usize::from(second >> 12)],
+            ),
+            0xf840 if second & 0x0fc0 == 0 => {
+                let index = r[usize::from(second & 15)];
+                let value = r[usize::from(second >> 12)];
+                (
+                    base.plus(if second & 0x30 == 0 { index } else { Unknown }),
+                    0,
+                    value,
+                )
+            }
+            0xf840 if second & 0x0e00 == 0x0e00 => {
+                (base, u32::from(second & 0xff), r[usize::from(second >> 12)])
+            }
+            0xf840 if second & 0x0c00 == 0x0800 => (base, 0, r[usize::from(second >> 12)]),
+            // strd
+            0xe9c0 | 0xe9e0 => {
+                let offset = u32::from(second & 0xff) * 4;
+                let store = |offset, n: u16| Store {
+                    base,
+                    offset,
+                    value: r[usize::from(n & 15)],
+                };
+                return vec![store(offset, second >> 12), store(offset + 4, second >> 8)];
+            }
+            0xe880 | 0xe8a0 => return several(base, second),
+            _ => return Vec::new(),
+        },
+    };
+    vec![Store {
+        base,
+        offset,
+        value,
+    }]
+}
+
 /// Registers that a called function may change.
 fn after_call(r: &mut Registers) {
     for n in [0, 1, 2, 3, 12, 14] {
         r[n] = Unknown;
+    }
+}
+
+/// `ldmia`: fills the listed registers from one address on.
+fn load_several(elf: &Elf, r: &mut Registers, base: usize, list: u16, moves: bool) {
+    let from = r[base];
+    if moves {
+        r[base] = from.plus(Const(4 * list.count_ones()));
+    }
+    let listed = (0..16usize).filter(|n| list >> n & 1 == 1);
+    for (place, n) in listed.enumerate() {
+        r[n] = from.load(elf, 4 * place as u32);
+    }
+}
+
+/// `pop`, or `ldmia sp!`
+fn pop(elf: &Elf, state: &mut State, list: u16) {
+    let from = state.r[13];
+    state.r[13] = from.plus(Const(4 * list.count_ones()));
+    let listed = (0..15usize).filter(|n| list >> n & 1 == 1);
+    for (place, n) in listed.enumerate() {
+        state.r[n] = state.load(elf, from, 4 * place as u32);
     }
 }
 
@@ -381,7 +796,8 @@ fn forget(r: &mut Registers, list: u16) {
     }
 }
 
-fn narrow(elf: &Elf, at: u32, op: u16, r: &mut Registers, flow: &mut Flow) {
+fn narrow(elf: &Elf, at: u32, op: u16, state: &mut State, flow: &mut Flow) {
+    let r = &mut state.r;
     let low = usize::from(op & 7);
     let high = usize::from(op >> 8 & 7);
     let source = usize::from(op >> 3 & 15);
@@ -413,6 +829,8 @@ fn narrow(elf: &Elf, at: u32, op: u16, r: &mut Registers, flow: &mut Flow) {
             };
             r[high] = r[high].plus(Const(change));
         }
+        // tst, cmp and cmn only compare
+        0x4200..=0x423f | 0x4280..=0x42ff => {}
         0x4000..=0x43ff => r[low] = Unknown,
         // add, cmp and mov with any register
         0x4400..=0x46ff => {
@@ -446,29 +864,54 @@ fn narrow(elf: &Elf, at: u32, op: u16, r: &mut Registers, flow: &mut Flow) {
             let place = (pc & !3).wrapping_add(value * 4);
             r[high] = elf.word(place).map_or(Unknown, Const);
         }
-        // str, strh, strb with a register offset
+        // str, strh, strb with a register offset; `watch` sees the stack
         0x5000..=0x55ff => {}
+        0x5800..=0x59ff => {
+            let from = r[usize::from(op >> 3 & 7)].plus(r[usize::from(op >> 6 & 7)]);
+            r[low] = from.load(elf, 0);
+        }
         0x5600..=0x5fff => r[low] = Unknown,
-        0x6000..=0x8fff if op & 0x0800 == 0 => {}
+        0x6000..=0x8fff if op & 0x0800 == 0 => {
+            let bytes = [4, 1, 2][usize::from(op >> 12) - 6];
+            let base = r[usize::from(op >> 3 & 7)];
+            let value = r[low];
+            state.store(base, u32::from(op >> 6 & 31) * bytes, value, bytes);
+        }
+        0x6800..=0x6fff => {
+            let offset = u32::from(op >> 6 & 31) * 4;
+            state.r[low] = state.load(elf, state.r[usize::from(op >> 3 & 7)], offset);
+        }
         0x6000..=0x8fff => r[low] = Unknown,
-        0x9000..=0x97ff => {}
-        0x9800..=0xafff => r[high] = Unknown,
-        0xb000..=0xb0ff => {}
+        0x9000..=0x97ff => {
+            let (base, stored) = (r[13], r[high]);
+            state.store(base, value * 4, stored, 4);
+        }
+        0x9800..=0x9fff => state.r[high] = state.load(elf, state.r[13], value * 4),
+        0xa000..=0xa7ff => r[high] = Unknown,
+        // add rd, sp, #n
+        0xa800..=0xafff => r[high] = r[13].plus(Const(value * 4)),
+        0xb000..=0xb0ff => {
+            let change = u32::from(op & 0x7f) * 4;
+            let less = op & 0x80 != 0;
+            let change = if less { change.wrapping_neg() } else { change };
+            r[13] = r[13].plus(Const(change));
+        }
         // cbz and cbnz
         _ if op & 0xf500 == 0xb100 => {
             let offset = u32::from(op >> 9 & 1) << 6 | u32::from(op >> 3 & 31) << 1;
             flow.jumps.push(pc.wrapping_add(offset));
         }
         // push
-        0xb400..=0xb5ff => {}
+        0xb400..=0xb5ff => state.push(op & 0xff | (op & 0x100) << 6),
         0xbc00..=0xbdff => {
-            forget(r, op & 0xff);
+            pop(elf, state, op & 0xff | (op & 0x100) << 7);
             flow.falls = op & 0x100 == 0;
         }
         0xbf00..=0xbfff => {}
         0xb100..=0xbfff => r[low] = Unknown,
         // stm and ldm
-        0xc000..=0xcfff => forget(r, 1 << high | if op < 0xc800 { 0 } else { op & 0xff }),
+        0xc000..=0xc7ff => r[high] = r[high].plus(Const(4 * (op & 0xff).count_ones())),
+        0xc800..=0xcfff => load_several(elf, r, high, op & 0xff, true),
         0xde00..=0xdeff => flow.falls = false,
         // svc
         0xdf00..=0xdfff => after_call(r),
@@ -485,7 +928,8 @@ fn narrow(elf: &Elf, at: u32, op: u16, r: &mut Registers, flow: &mut Flow) {
     }
 }
 
-fn wide(elf: &Elf, at: u32, first: u16, second: u16, r: &mut Registers, flow: &mut Flow) {
+fn wide(elf: &Elf, at: u32, first: u16, second: u16, state: &mut State, flow: &mut Flow) {
+    let r = &mut state.r;
     match decode(at, first, Some(second)).1 {
         Some(Branch::Call(to)) => {
             flow.call = Some((to, false));
@@ -531,6 +975,9 @@ fn wide(elf: &Elf, at: u32, first: u16, second: u16, r: &mut Registers, flow: &m
             Const(sum) if SYSTEM.contains(&sum) => System,
             System => System,
             _ if r[base].is_system() => System,
+            sum @ Near(_) => sum,
+            // The shifted index is another number.
+            Const(_) => r[base].plus(Unknown),
             _ => Unknown,
         };
     } else if first & 0xf800 == 0xf000 && !plain && second & 0x4000 != 0 {
@@ -538,13 +985,31 @@ fn wide(elf: &Elf, at: u32, first: u16, second: u16, r: &mut Registers, flow: &m
         flow.lost = true;
     } else if first & 0xff10 == 0xf800 {
         // str, strh, strb; some forms also change the base register
-        if first & 0x80 == 0 && second & 0x0900 == 0x0900 {
-            r[base] = Unknown;
+        let (address, value) = (r[base], r[top]);
+        let bytes = 1 << (first >> 5 & 3);
+        let byte = u32::from(second & 0xff);
+        if first & 0x80 != 0 {
+            state.store(address, u32::from(second & 0xfff), value, bytes);
+        } else if second & 0x0800 != 0 {
+            let less = second & 0x0200 == 0;
+            let change = if less { byte.wrapping_neg() } else { byte };
+            let offset = if second & 0x0400 != 0 { change } else { 0 };
+            state.store(address, offset, value, bytes);
+            if second & 0x0100 != 0 {
+                state.r[base] = address.plus(Const(change));
+            }
         }
     } else if first & 0xfe50 == 0xe840 && first & 0x0120 != 0 {
         // strd
+        let (address, one, two) = (r[base], r[top], r[middle]);
+        let byte = u32::from(second & 0xff) * 4;
+        let less = first & 0x80 == 0;
+        let change = if less { byte.wrapping_neg() } else { byte };
+        let offset = if first & 0x100 != 0 { change } else { 0 };
+        state.store(address, offset, one, 4);
+        state.store(address, offset.wrapping_add(4), two, 4);
         if first & 0x20 != 0 {
-            r[base] = Unknown;
+            state.r[base] = address.plus(Const(change));
         }
     } else if first & 0xff70 == 0xf850 && top == 15 {
         match base {
@@ -573,11 +1038,33 @@ fn wide(elf: &Elf, at: u32, first: u16, second: u16, r: &mut Registers, flow: &m
         }
     } else if first & 0xfe40 == 0xe800 {
         // ldm, stm, and exception returns
-        forget(r, second | 1 << base);
+        if first == 0xe92d {
+            state.push(second);
+        } else if first == 0xe8bd {
+            pop(elf, state, second);
+        } else if matches!(first & 0xffd0, 0xe890) && base != 13 {
+            load_several(elf, r, base, second & 0x7fff, first & 0x20 != 0);
+        } else {
+            forget(r, second | 1 << base);
+        }
         flow.falls = first & 0x10 == 0 || second & 0x8000 == 0;
     } else if first & 0xf800 == 0xf000 && plain || first & 0xfe00 == 0xea00 {
         // Arithmetic writes one register.
         r[middle] = Unknown;
+    } else if first & 0xff70 == 0xf850 {
+        let (mut value, moved) = word_load(elf, first, second, r);
+        if let Frame(_) = r[base] {
+            let byte = u32::from(second & 0xff);
+            value = match (first & 0x80 != 0, second & 0x0f00) {
+                (true, _) => state.load(elf, state.r[base], u32::from(second & 0xfff)),
+                (_, 0x0c00) => state.load(elf, state.r[base], byte.wrapping_neg()),
+                (_, 0x0b00) => state.load(elf, state.r[base], 0),
+                _ => Unknown,
+            };
+        }
+        let r = &mut state.r;
+        r[base] = moved;
+        r[top] = value;
     } else if first & 0xfe10 == 0xf810 {
         // Loads; the same forms as for str change the base register.
         r[top] = Unknown;
@@ -586,10 +1073,32 @@ fn wide(elf: &Elf, at: u32, first: u16, second: u16, r: &mut Registers, flow: &m
         }
     } else if first & 0xfe50 == 0xe850 && first & 0x0120 != 0 {
         // ldrd
-        (r[top], r[middle]) = (Unknown, Unknown);
+        let from = r[base];
+        let offset = u32::from(second & 0xff) * 4;
         if first & 0x20 != 0 {
             r[base] = Unknown;
         }
+        let pair = match first & 0x01a0 {
+            0x0180 => (
+                state.load(elf, from, offset),
+                state.load(elf, from, offset + 4),
+            ),
+            _ => (Unknown, Unknown),
+        };
+        (state.r[top], state.r[middle]) = pair;
+    } else if first & 0xff20 == 0xed00 {
+        // vldr and vstr
+        if first & 0x10 == 0 {
+            let byte = u32::from(second & 0xff) * 4;
+            let less = first & 0x80 == 0;
+            let offset = if less { byte.wrapping_neg() } else { byte };
+            let address = r[base];
+            state.store(address, offset, Unknown, 8);
+        }
+    } else if first & 0xfff0 == 0xfb00 && second & 0xe0 == 0 {
+        // mul, mla and mls
+        let added = if top == 15 { Unknown } else { r[top] };
+        r[middle] = added.plus(Unknown);
     } else {
         // Every other instruction names the registers it writes in one of
         // these four places.

@@ -70,20 +70,23 @@ pub fn generate(output: &Path) -> Result<(), String> {
             .iter()
             .map(|scenario| scope.spawn(move || build(scenario, output)))
             .collect();
-        interrupts(
-            &output.join("interrupts/firmware.elf"),
-            &["-mcpu=cortex-m4", "-Os"],
-        )?;
+        for (name, level) in [("interrupts", "-Os"), ("pointers", "-O2")] {
+            let elf = output.join(name).join("firmware.elf");
+            single(name, &elf, &["-mcpu=cortex-m4", level])?;
+        }
         jobs.into_iter()
             .try_for_each(|job| job.join().unwrap_or_else(|_| Err("build panicked".into())))
     })
 }
 
-/// `examples/interrupts`. It needs no report, and so no Puncover.
-pub fn interrupts(output: &Path, options: &[&str]) -> Result<(), String> {
+/// `examples/interrupts` or `examples/pointers`. They need no report, and so
+/// no Puncover.
+pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String> {
     let prefix = env::var("STACKCHECK_GCC_PREFIX").ok();
     let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/interrupts");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join(name);
     let folder = output.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let output = std::path::absolute(output).map_err(|e| e.to_string())?;
@@ -92,7 +95,7 @@ pub fn interrupts(output: &Path, options: &[&str]) -> Result<(), String> {
         .args(["-mthumb", "-ffreestanding", "-nostdlib", "-fno-lto"])
         .arg("-Wl,-z,max-page-size=4096")
         .args(options)
-        .args(["-T", "link.ld", "firmware.c", "-o"])
+        .args(["-T", "../interrupts/link.ld", "firmware.c", "-o"])
         .arg(output))
 }
 

@@ -10,7 +10,7 @@ use stackcheck::puncover::{
 };
 use stackcheck::tasks::find;
 use stackcheck::verify::{verify, Status};
-use stackcheck::{digest::sha256, elf::Elf, interrupts, report::Report, su::StackUsage};
+use stackcheck::{digest::sha256, elf::Elf, interrupts, pointers, report::Report, su::StackUsage};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -72,7 +72,7 @@ fn interrupts_are_right_or_reported() {
         let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
         let mut options: Vec<&str> = processor.split(' ').collect();
         options.push(level);
-        generate::interrupts(&path, &options).unwrap();
+        generate::single("interrupts", &path, &options).unwrap();
         let elf = Elf::read(path.to_str().unwrap()).unwrap();
         // With and without the number of priority bits.
         let bits = processor.contains("m33").then_some(4);
@@ -90,18 +90,76 @@ fn interrupts_are_right_or_reported() {
                 "unknown" if !small => Status::UnknownPriority,
                 _ => Status::Ok,
             };
-            // Without optimisation, a helper keeps its arguments in memory.
-            // Then its priorities cannot be read, and that must be reported.
-            let through_helper = ["ok_configured", "urgent_not_set"];
-            let expected = match through_helper.contains(&row.handler.as_str()) {
-                true if level == "-O0" && !small => Status::UnknownPriority,
-                _ => expected,
-            };
             assert_eq!(row.status(), expected, "{processor} {level}: {row:?}");
         }
         assert_eq!(found.stack.size, Some(4092), "one variable is below it");
         let status = found.stack.issues.first().map(|i| i.status);
         assert_eq!(status, None, "{processor} {level}: {:?}", found.stack);
+    };
+    let processors = [
+        "-mcpu=cortex-m0",
+        "-mcpu=cortex-m3",
+        "-mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16",
+        "-mcpu=cortex-m7",
+        "-mcpu=cortex-m33",
+    ];
+    for level in ["-O0", "-Og", "-Os", "-O2", "-O3"] {
+        std::thread::scope(|scope| {
+            for (index, processor) in processors.iter().enumerate() {
+                scope.spawn(move || check(processor, level, index));
+            }
+        });
+    }
+}
+
+/// Callers and targets in `examples/pointers` say in their name what must be
+/// found.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn pointers_are_right_or_open() {
+    let check = |processor: &str, level: &str, suffix: usize| {
+        let place = format!("{processor} {level}");
+        let folder = format!("pointers{suffix}{level}/firmware.elf");
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
+        let mut options: Vec<&str> = processor.split(' ').collect();
+        options.push(level);
+        generate::single("pointers", &path, &options).unwrap();
+        let elf = Elf::read(path.to_str().unwrap()).unwrap();
+        let found = pointers::list(&elf, None, &[]).unwrap();
+        let mut seen = std::collections::BTreeMap::new();
+        for call in &found.calls {
+            let expected = match call.caller.split('_').next().unwrap() {
+                "all" => "KNOWN",
+                "some" => "PARTLY",
+                "open" => "OPEN",
+                // The compiler moved the call into its caller.
+                _ => continue,
+            };
+            assert_eq!(call.code(), expected, "{place}: {call:?}");
+            let wrong = call.targets.iter().find(|t| !t.name.starts_with("yes_"));
+            assert_eq!(wrong, None, "{place}: {call:?}");
+            let names: Vec<&str> = call.targets.iter().map(|t| t.name.as_str()).collect();
+            seen.insert(call.caller.clone(), names.len());
+        }
+        for (caller, targets) in [
+            ("all_table_index", 3),
+            ("all_driver", 2),
+            ("all_device", 1),
+            ("all_given", 2),
+            ("some_registered", 1),
+            ("some_initial", 1),
+            ("some_handle", 1),
+            ("open_hidden", 0),
+            ("all_events_handler", 2),
+        ] {
+            assert_eq!(seen.get(caller), Some(&targets), "{place}: {caller}");
+        }
+        // -O3 turns the search into three direct calls.
+        let search = seen.get("all_table_search").copied();
+        assert!(
+            search == Some(3) || level == "-O3" && search.is_none(),
+            "{place}"
+        );
     };
     let processors = [
         "-mcpu=cortex-m0",

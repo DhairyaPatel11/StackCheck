@@ -273,6 +273,7 @@ impl Pages<'_> {
                 <ul class="nav navbar-nav">
                   <li><a href="/memory/">Memory</a></li>
                   <li><a href="/interrupts/">Interrupts</a></li>
+                  <li><a href="/pointers/">Pointers</a></li>
                   <li><a href="/advice/">Advice</a></li>
                 </ul>"#
             }

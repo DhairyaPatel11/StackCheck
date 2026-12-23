@@ -5,7 +5,7 @@ use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
-use crate::{compare, digest, err, interrupts, mcu, tasks, verify, Error, Result};
+use crate::{compare, digest, err, interrupts, mcu, pointers, tasks, verify, Error, Result};
 
 const HELP: &str = "\
 StackCheck - can you trust this stack report?
@@ -51,6 +51,15 @@ USAGE
       --strict                 also fail on function-pointer calls, recursion
                                and vector tables in RAM
 
+  stackcheck pointers FIRMWARE.elf [options]
+      Show which functions each call through a function pointer can reach.
+      The checks of tasks and interrupts count these calls by themselves.
+      --su-dir DIR             use GCC .su files for the stack sizes
+      --call \"CALLER->CALLEE\" a target that you found in the source;
+                               repeatable. Also for tasks and interrupts,
+                               where CALLER then counts as fully known
+      --strict                 exit with 1 if any target is not certain
+
   stackcheck memory FIRMWARE.elf [options]
       Show how much flash and RAM the firmware needs, and which
       microcontrollers have that much.
@@ -69,7 +78,7 @@ USAGE
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
       Record which ELF and report belong together. Run it right after Puncover.
 
-OUTPUT (verify, tasks, interrupts, memory and compare)
+OUTPUT (verify, tasks, interrupts, pointers, memory and compare)
   --format text|json|markdown|github    (--json is short for --format json)
 
 EXIT CODES
@@ -111,7 +120,7 @@ impl Args {
                 let Some(value) = inline.or_else(|| rest.next().cloned()) else {
                     return err(format!("{name} needs a value"));
                 };
-                if !["--target", "--skip", "--priority"].contains(&name)
+                if !["--target", "--skip", "--priority", "--call"].contains(&name)
                     && parsed.option(name).is_some()
                 {
                     return err(format!("{name} was given twice"));
@@ -136,6 +145,11 @@ impl Args {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
+    }
+
+    fn calls(&self) -> Result<Vec<pointers::Given>> {
+        let given = self.options.iter().filter(|(name, _)| name == "--call");
+        given.map(|(_, value)| pointers::parse(value)).collect()
     }
 
     fn format(&self) -> Result<Format> {
@@ -177,6 +191,7 @@ pub fn run(args: &[String]) -> Result<Outcome> {
         "verify" => run_verify(rest),
         "tasks" => run_tasks(rest),
         "interrupts" => run_interrupts(rest),
+        "pointers" => run_pointers(rest),
         "compare" => run_compare(rest),
         "stamp" => {
             let names = ["FIRMWARE.elf", "REPORT.json"];
@@ -246,14 +261,16 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     let args = Args::parse(
         rest,
         &["FIRMWARE.elf", "[REPORT.json]"],
-        &["--skip", "--tag", "--su-dir", "--stamp", "--format"],
+        &[
+            "--skip", "--call", "--tag", "--su-dir", "--stamp", "--format",
+        ],
         &["--json", "--strict"],
     )?;
     let format = args.format()?;
     let elf_path = &args.positional[0];
     let report_path = args.positional.get(1);
     if report_path.is_none() {
-        for name in ["--tag", "--su-dir", "--stamp", "--strict"] {
+        for name in ["--call", "--tag", "--su-dir", "--stamp", "--strict"] {
             if args.option(name).is_some() {
                 return err(format!("{name} needs a report"));
             }
@@ -272,7 +289,9 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
         _ => Vec::new(),
     };
     let strict = args.option("--strict").is_some();
-    let rows = tasks::check(&elf, &found, report.as_ref(), usage.as_ref(), strict)?;
+    let pointers = pointers::find(&elf, &args.calls()?)?;
+    let (report_, usage) = (report.as_ref(), usage.as_ref());
+    let rows = tasks::check(&elf, &found, report_, usage, &pointers, strict)?;
     let passed = notes.is_empty() && rows.iter().all(|r| r.status() == Status::Ok);
     Ok(Outcome {
         stdout: render::tasks(&rows, &notes, report.is_some(), format),
@@ -290,6 +309,7 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
             "--priority-bits",
             "--priority",
             "--skip",
+            "--call",
             "--vectors",
             "--format",
         ],
@@ -318,6 +338,7 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
         priority_bits: bits.map_err(|_| Error("--priority-bits needs a number".into()))?,
         priorities,
         skipped: all("--skip").map(str::to_owned).collect(),
+        calls: args.calls()?,
         strict: args.option("--strict").is_some(),
     };
     let elf = Elf::read(&args.positional[0])?;
@@ -325,6 +346,25 @@ fn run_interrupts(rest: &[String]) -> Result<Outcome> {
     Ok(Outcome {
         stdout: render::interrupts(&found, format),
         code: u8::from(!found.passed()),
+    })
+}
+
+fn run_pointers(rest: &[String]) -> Result<Outcome> {
+    let args = Args::parse(
+        rest,
+        &["FIRMWARE.elf"],
+        &["--su-dir", "--call", "--format"],
+        &["--json", "--strict"],
+    )?;
+    let format = args.format()?;
+    let elf = Elf::read(&args.positional[0])?;
+    let usage = args.usage()?;
+    let found = pointers::list(&elf, usage.as_ref(), &args.calls()?)?;
+    let strict = args.option("--strict").is_some();
+    let open = found.calls.iter().any(|call| !call.complete);
+    Ok(Outcome {
+        stdout: render::pointers(&found, format),
+        code: u8::from(strict && open),
     })
 }
 

@@ -15,6 +15,7 @@ pub mod interrupts;
 pub mod json;
 pub mod mcu;
 mod names;
+pub mod pointers;
 pub mod puncover;
 pub mod render;
 pub mod report;

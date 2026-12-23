@@ -7,6 +7,7 @@ use common::{elf, func};
 use stackcheck::elf::Elf;
 use stackcheck::interrupts;
 use stackcheck::mcu;
+use stackcheck::pointers;
 use stackcheck::puncover::{advice, collector::Collector, server, Mode};
 use stackcheck::render::{self, Format};
 use stackcheck::report::Report;
@@ -121,9 +122,11 @@ fn damaged_files_never_crash_the_checks() {
         for one in mcu::all() {
             let _ = mcu::check(&elf, &need, &one);
         }
+        let pointers = pointers::find(&elf, &[]).unwrap();
+        let _ = pointers::list(&elf, None, &[]).map(|l| render::pointers(&l, Format::Text));
         let found = tasks::find(&elf, &[]);
         if let Ok(found) = &found {
-            let _ = tasks::check(&elf, found, None, None, false);
+            let _ = tasks::check(&elf, found, None, None, &pointers, false);
         }
         let (Ok(report), Ok(())) = (report, read) else {
             return;
@@ -135,7 +138,7 @@ fn damaged_files_never_crash_the_checks() {
                 }
             }
             if let Ok(found) = &found {
-                let _ = tasks::check(&elf, found, Some(&report), Some(&usage), strict);
+                let _ = tasks::check(&elf, found, Some(&report), Some(&usage), &pointers, strict);
             }
         }
     });
@@ -143,19 +146,20 @@ fn damaged_files_never_crash_the_checks() {
 
 #[test]
 fn damaged_firmware_never_crashes_the_interrupt_check() {
-    let example = load("interrupts/firmware.elf");
+    let examples = ["interrupts", "pointers"].map(|name| load(&format!("{name}/firmware.elf")));
     let options = |strict| interrupts::Options {
         strict,
         ..Default::default()
     };
     many(|random| {
+        let example = &examples[random.below(2)];
         // Damage everywhere mostly breaks the headers, so aim at the code too.
         let data = if random.below(2) == 0 {
-            random.damage(&example)
+            random.damage(example)
         } else {
             let mut data = example.clone();
             for _ in 0..=random.below(20) {
-                let at = 0x1000 + random.below(632);
+                let at = 0x1000 + random.below(1100);
                 if let Some(byte) = data.get_mut(at) {
                     *byte = random.below(256) as u8;
                 }
@@ -164,6 +168,11 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
         };
         let Ok(elf) = Elf::parse(data) else { return };
         for strict in [false, true] {
+            if let Ok(list) = pointers::list(&elf, None, &[]) {
+                for format in [Format::Json, Format::Markdown, Format::Github] {
+                    let _ = render::pointers(&list, format);
+                }
+            }
             if let Ok(found) = interrupts::check(&elf, None, &options(strict)) {
                 for format in [Format::Text, Format::Json, Format::Markdown, Format::Github] {
                     let _ = render::interrupts(&found, format);
@@ -198,6 +207,7 @@ fn damaged_tool_output_never_crashes_puncover_rs() {
                 let _ = server::respond(&collector, "GET", "/advice/", "");
                 let _ = server::respond(&collector, "GET", "/memory/", "");
                 let _ = server::respond(&collector, "GET", "/interrupts/", "");
+                let _ = server::respond(&collector, "GET", "/pointers/", "");
             }
         }
     });

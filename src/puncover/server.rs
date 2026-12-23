@@ -109,6 +109,7 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
         "/" => return Response::html(pages.overview()),
         "/all/" => return Response::html(pages.all()),
         "/advice/" if collector.mode == Mode::Fixed => return Response::html(pages.advice()),
+        "/pointers/" if collector.mode == Mode::Fixed => return Response::html(pages.pointers()),
         "/interrupts/" if collector.mode == Mode::Fixed => {
             return Response::html(pages.interrupts(field(query, "bits").as_deref()));
         }

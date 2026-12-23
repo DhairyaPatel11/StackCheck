@@ -7,6 +7,9 @@ use crate::{err, Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SHT_SYMTAB: u32 = 2;
+/// Followed by `SHT_FINI_ARRAY` and `SHT_PREINIT_ARRAY`.
+const SHT_INIT_ARRAY: u32 = 14;
+const SHT_PREINIT_ARRAY: u32 = 16;
 const SHT_NOBITS: u32 = 8;
 const SHT_ARM_ATTRIBUTES: u32 = 0x7000_0003;
 const SHF_WRITE: u32 = 1;
@@ -84,6 +87,8 @@ pub struct Elf {
     pub places: BTreeMap<String, u32>,
     /// Address and size of every variable.
     pub objects: Vec<(u32, u32)>,
+    /// Size and name of the variable at an address.
+    pub variables: BTreeMap<u32, (u32, String)>,
     pub build: Build,
     /// Address the processor starts at.
     pub entry: u32,
@@ -248,6 +253,7 @@ impl Elf {
         let mut table = (None, None);
         let mut places = BTreeMap::new();
         let mut objects = Vec::new();
+        let mut variables: BTreeMap<u32, (u32, String)> = BTreeMap::new();
         let mut named = 0usize;
         for symbol in symbols.chunks_exact(16) {
             let value = u32_at(symbol, 4).ok_or_else(truncated)?;
@@ -269,6 +275,12 @@ impl Elf {
                 }
                 if kind == STT_OBJECT && size > 0 {
                     objects.push((value, size));
+                }
+                // GCC gives some static variables no type.
+                let variable = kind == STT_OBJECT || kind == STT_NOTYPE && !name.starts_with('$');
+                let larger = variables.get(&value).map_or(true, |(old, _)| *old < size);
+                if variable && size > 0 && larger {
+                    variables.insert(value, (size, name.clone()));
                 }
                 let plain = name.trim_start_matches('_');
                 if let Some(thread) = name.strip_prefix(STATIC_THREAD) {
@@ -319,6 +331,7 @@ impl Elf {
             },
             places,
             objects,
+            variables,
             build,
             entry,
         };
@@ -468,6 +481,58 @@ impl Elf {
             .is_none()
             .then(|| self.word(address))
             .flatten()
+    }
+
+    /// Start and size of the variable that contains `address`. The lists of
+    /// functions that run at the start have no name, only a section.
+    pub fn variable_at(&self, address: u32) -> Option<(u32, u32)> {
+        let named = self.variables.range(..=address).next_back();
+        let named = named.map(|(start, (size, _))| (*start, *size));
+        let inside = |(start, size): &(u32, u32)| address - start < *size;
+        named.filter(inside).or_else(|| {
+            let lists = self.sections.iter().filter(|s| {
+                matches!(s.kind, SHT_INIT_ARRAY..=SHT_PREINIT_ARRAY) && s.address <= address
+            });
+            lists.map(|s| (s.address, s.size)).find(inside)
+        })
+    }
+
+    /// Whether instructions are stored at `address`.
+    pub fn is_code(&self, address: u32) -> bool {
+        let mut sections = self.sections.iter();
+        !self.is_data(address)
+            && sections.any(|s| {
+                s.flags & SHF_EXECINSTR != 0 && s.address <= address && address - s.address < s.size
+            })
+    }
+
+    /// Words outside the instructions that hold the address of a Thumb
+    /// function, with the place of each.
+    pub fn stored_functions(&self) -> Vec<(u32, u32)> {
+        let known: BTreeSet<u32> = self.functions.iter().map(|f| f.address).collect();
+        let mut found = Vec::new();
+        for s in &self.sections {
+            if s.kind == SHT_NOBITS || s.flags & SHF_ALLOC == 0 {
+                continue;
+            }
+            let skipped = s.address.wrapping_neg() & 3;
+            let bytes = s
+                .offset
+                .checked_add(skipped)
+                .zip(s.size.checked_sub(skipped))
+                .and_then(|(start, size)| slice(&self.data, start, size));
+            for (n, b) in bytes.unwrap_or_default().chunks_exact(4).enumerate() {
+                let word = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                if word & 1 == 0 || !known.contains(&(word & !1)) {
+                    continue;
+                }
+                let place = s.address.wrapping_add(skipped + 4 * n as u32);
+                if s.flags & SHF_EXECINSTR == 0 || self.is_data(place) {
+                    found.push((place, word & !1));
+                }
+            }
+        }
+        found
     }
 
     fn stored(&self, address: u32, flags: u32) -> Option<u32> {
