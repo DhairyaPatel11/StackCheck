@@ -110,6 +110,51 @@ fn copies_and_pointers_of_the_creator_are_reported() {
     );
 }
 
+/// At `-O3`, GCC copies `xTaskCreate` into `vTaskStartScheduler`. Then no call of
+/// it is left, and the idle task must not disappear without a word.
+#[test]
+fn copied_creators_are_reported() {
+    let code = with_call(&[0x2280]);
+    for name in [
+        "pxPortInitialiseStack",
+        "prvInitialiseNewTask.constprop.0",
+        "arch_new_thread",
+    ] {
+        let copied = tasks(&code, name);
+        assert_eq!(
+            (copied.found.len(), copied.unresolved.len()),
+            (0, 1),
+            "{name}"
+        );
+        assert_eq!(copied.unresolved[0].created_by, "make");
+    }
+    // The kernel's own calls are not a problem.
+    let kernel = |maker, extra| {
+        let mut all = with_call(&[0x2280]);
+        all.resize(32, 0xbf00);
+        all.extend([0x4770, 0xbf00, 0x4770, 0xbf00]);
+        let symbols = [
+            func(maker, 0, 64),
+            func("f", 64, 2),
+            func("pxPortInitialiseStack", 68, 2),
+            func(extra, 70, 2),
+        ];
+        let image = with_processor(elf(&halves(&all), &symbols), 13, b'M');
+        find(&Elf::parse(image).unwrap(), &[])
+    };
+    assert!(
+        kernel("prvInitialiseNewTask", "vTaskSwitchContext").is_err(),
+        "no tasks"
+    );
+    assert_eq!(
+        kernel("vTaskStartScheduler", "g").unwrap().unresolved.len(),
+        1
+    );
+    // The last function that every task needs was copied as well.
+    let gone = tasks(&code, "vTaskSwitchContext");
+    assert_eq!((gone.found.len(), gone.unresolved.len()), (0, 1));
+}
+
 #[test]
 fn static_zephyr_threads_come_from_their_table() {
     let record = |stack: u32, entry: u32| -> Vec<u8> {

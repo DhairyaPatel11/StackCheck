@@ -4,7 +4,7 @@
 
 - `stackcheck tasks` finds every FreeRTOS and Zephyr task in the firmware and checks
   its stack, including what an interrupt saves there. `puncover-rs --report-tasks`
-  makes the report for it.
+  makes the report for it. Tasks whose creating function was inlined are reported.
 - Security: puncover-rs answers only requests for this computer, limits connections,
   and refuses a found `puncover_config.yaml` that sets `gcc-tools-base` or `host`.
   Crafted names can no longer add GitHub commands or terminal codes, and a small

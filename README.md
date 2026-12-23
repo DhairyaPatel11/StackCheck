@@ -182,8 +182,9 @@ Puncover, then verify with `--stamp report.stamp`.
 A pass is not a safe stack size. Function pointers, interrupts, recursion and
 assembly can all use more stack than any of these files show. `tasks` counts what
 an interrupt saves on the task's stack, but not the separate stack that Cortex-M
-interrupt handlers run on. Tasks created from inlined or renamed kernel
-functions are not found, so compare the list with your source once.
+interrupt handlers run on. If the compiler copied `xTaskCreate` into its caller, as
+happens at `-O3`, you get `UNRESOLVED_TASK`. Tasks created by renamed kernel functions
+are not found, so compare the list with your source once.
 
 Supported: linked, unstripped, 32-bit little-endian ARM ELF files and C code.
 Call decoding covers Thumb code, which is all Cortex-M runs. C++ functions

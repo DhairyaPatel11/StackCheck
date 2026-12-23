@@ -78,6 +78,12 @@ as not readable. At `-O2` and `-O3` all 12 fixed tasks were found. At `-O0`, tas
 created through a helper function are not readable, because arguments go through
 memory.
 
+A separate sensor logger on FreeRTOS V11.1.0 (six tasks, two stacks too small on
+purpose) was built for Cortex-M4F at `-O0`, `-Og`, `-Os`, `-O2` and `-O3`. Both mistakes
+were found every time, and no correct stack was called too small. It also showed a
+mistake in StackCheck: at `-O3`, GCC copies `xTaskCreate` into `vTaskStartScheduler`, and
+the idle task was left out silently. It is now reported as not readable.
+
 What an interrupt saves on the stack of a task, at most:
 
 | | Without floating point | With |

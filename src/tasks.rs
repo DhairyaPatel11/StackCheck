@@ -75,6 +75,20 @@ const CREATORS: [(&str, Rtos, Option<Recipe>); 12] = [
     ("z_setup_new_thread", Rtos::Zephyr, Some(ZEPHYR)),
 ];
 
+/// Kernel functions behind the ones above. If anything else calls them, the
+/// compiler has copied a creating function into its caller.
+const INTERNAL: [&str; 9] = [
+    "pxPortInitialiseStack",
+    "prvInitialiseNewTask",
+    "prvCreateTask",
+    "prvCreateStaticTask",
+    "prvCreateRestrictedTask",
+    "prvCreateRestrictedStaticTask",
+    "arch_new_thread",
+    "z_arch_new_thread",
+    "z_new_thread",
+];
+
 /// Creates the threads of the table that `static_threads` reads.
 const TABLE_READERS: [&str; 2] = ["z_init_static_threads", "_init_static_threads"];
 
@@ -240,6 +254,32 @@ pub fn find(elf: &Elf, skipped: &[String]) -> Result<Tasks> {
                 queue.push((*caller, rtos, next));
             }
         }
+    }
+    let plain = |address: u32| crate::elf::puncover_name(named(address));
+    for (to, calls) in &callers {
+        if !INTERNAL.contains(&plain(*to)) {
+            continue;
+        }
+        for (caller, _) in calls {
+            if !INTERNAL.contains(&plain(*caller)) {
+                problems.insert(Unresolved {
+                    created_by: named(*caller).to_owned(),
+                    reason: "the compiler copied the function that creates tasks into it".into(),
+                });
+            }
+        }
+    }
+    let exists = |name: &str| {
+        let mut all = elf.functions.iter();
+        all.any(|f| crate::elf::puncover_name(&f.name) == name)
+    };
+    // Every way to create a FreeRTOS task ends in this function.
+    let scheduler = "vTaskSwitchContext";
+    if exists(scheduler) && !exists(INTERNAL[0]) && !skipped.iter().any(|s| s == scheduler) {
+        problems.insert(Unresolved {
+            created_by: scheduler.into(),
+            reason: format!("{} was inlined, so tasks may be missing", INTERNAL[0]),
+        });
     }
     static_threads(elf, &by_address, &mut tasks, &mut problems);
     tasks.unresolved = problems.into_iter().collect();
