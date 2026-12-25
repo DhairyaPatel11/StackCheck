@@ -4,9 +4,11 @@
 
 use crate::calls::CallGraph;
 use crate::constants;
+use crate::constants::growth;
+pub use crate::constants::growth::{Growth, Limit};
 use crate::elf::{puncover_name, Elf, Function};
 use crate::places::along;
-use crate::tasks::{Row, Tasks};
+use crate::tasks::{Row, Rtos, Tasks};
 use crate::verify::{Issue, Status};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -54,20 +56,55 @@ fn is_empty(elf: &Elf, function: &Function) -> bool {
     code.get(..2) == Some(&NOTHING.to_le_bytes())
 }
 
+/// How `_sbrk` limits the heap. `None` without one, or if that is not clear.
+pub fn growth(elf: &Elf) -> Option<Growth> {
+    let function = elf.functions.iter().find(|f| f.name == "_sbrk")?;
+    growth::growth(elf, function, &elf.stored_code_addresses())
+}
+
+/// In a task, the stack pointer is that of the task. Many versions of `_sbrk`
+/// compare with it, and the stacks of tasks lie before the heap.
+fn stuck(elf: &Elf, users: &[(usize, Use)], rows: &mut [Row], names: &str) {
+    let Some((first, how)) = users.first() else {
+        return;
+    };
+    let Some(growth) = growth(elf).filter(|g| g.limit == Limit::StackPointer) else {
+        return;
+    };
+    let ram = 0x1000_0000..0x4000_0000;
+    let mut variables = elf.objects.iter().filter(|(at, _)| ram.contains(at));
+    let before = growth
+        .start
+        .is_some_and(|start| variables.all(|(at, size)| at.saturating_add(*size) <= start));
+    // heap_5.c gets its memory as an address.
+    let named = |name: &str| elf.functions.iter().any(|f| f.name == name);
+    let verb = if users.len() > 1 { "use" } else { "uses" };
+    if before && !named("vPortDefineHeapRegions") {
+        let path = along(elf, &how.path);
+        rows[*first].issues.push(
+            Issue::new(
+                Status::HeapStuck,
+                format!(
+                    "{names} {verb} malloc, but in a task it cannot get new memory and returns \
+                     NULL. _sbrk only gives memory below the stack pointer, and the stack of a \
+                     task lies before the heap. Compare with the end of the heap in _sbrk instead, \
+                     or use pvPortMalloc."
+                ),
+            )
+            .after(path),
+        );
+    } else {
+        rows[*first].notes.push(format!(
+            "{names} {verb} malloc, and _sbrk compares with the stack pointer. In a task that is \
+             the wrong stack, so malloc may fail, or not notice that the memory is full."
+        ));
+    }
+}
+
 /// Adds a result to `rows`, which belong to `tasks.found` in the same order.
 pub fn check(elf: &Elf, tasks: &Tasks, graph: &CallGraph<'_>, rows: &mut [Row]) {
     let functions: BTreeMap<u32, &Function> =
         elf.functions.iter().map(|f| (f.address, f)).collect();
-    let mut locks = functions.values().filter(|f| f.name == "__malloc_lock");
-    let Some(lock) = locks.next() else { return };
-    let unlocked = is_empty(elf, lock)
-        || match graph.callees(lock.address)[..] {
-            [only] => functions.get(&only).is_some_and(|f| is_empty(elf, f)),
-            _ => false,
-        };
-    if !unlocked {
-        return;
-    }
     let name = |address: u32| functions.get(&address).map_or("?", |f| f.name.as_str());
     let locking = |address: u32| {
         let callees = graph.callees(address);
@@ -116,10 +153,27 @@ pub fn check(elf: &Elf, tasks: &Tasks, graph: &CallGraph<'_>, rows: &mut [Row]) 
     let names = |users: &[(usize, Use)]| -> String {
         let mut names: Vec<String> = users.iter().map(|(n, _)| tasks.found[*n].label()).collect();
         let last = names.pop().unwrap_or_default();
-        format!("{} and {last}", names.join(", "))
+        match names.is_empty() {
+            true => last,
+            false => format!("{} and {last}", names.join(", ")),
+        }
     };
 
     let users = all(&|name| USES.contains(&name));
+    let freertos = |n: usize| tasks.found[n].rtos == Rtos::FreeRtos;
+    if users.iter().all(|(n, _)| freertos(*n)) {
+        stuck(elf, &users, rows, &names(&users));
+    }
+    let mut locks = functions.values().filter(|f| f.name == "__malloc_lock");
+    let Some(lock) = locks.next() else { return };
+    let unlocked = is_empty(elf, lock)
+        || match graph.callees(lock.address)[..] {
+            [only] => functions.get(&only).is_some_and(|f| is_empty(elf, f)),
+            _ => false,
+        };
+    if !unlocked {
+        return;
+    }
     if let [_, _, ..] = users[..] {
         let open = users.iter().find(|(_, how)| !how.guarded);
         let Some((first, how)) = open else {

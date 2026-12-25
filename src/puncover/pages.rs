@@ -981,7 +981,7 @@ fn calls_on_stack(chain: &Chain, place: &dyn Fn(&crash::Place) -> String) -> Str
         );
     } else {
         out += "<table class=\"table\">\n<thead><tr><th>#</th><th>Function</th>\
-                <th>Stack</th></tr></thead>\n<tbody>\n";
+                <th class=\"n\">Stack</th></tr></thead>\n<tbody>\n";
         for (start, size, times) in chain.rounds() {
             for (number, step) in chain.steps.iter().enumerate().skip(start).take(size) {
                 let how = match step.interrupted {
@@ -991,7 +991,7 @@ fn calls_on_stack(chain: &Chain, place: &dyn Fn(&crash::Place) -> String) -> Str
                 let bytes = step.bytes.map_or("?".into(), |b| format!("{b} B"));
                 let _ = writeln!(
                     out,
-                    "<tr><td>{number}</td><td>{}{how}</td><td>{bytes}</td></tr>",
+                    "<tr><td>{number}</td><td>{}{how}</td><td class=\"n\">{bytes}</td></tr>",
                     place(&step.place)
                 );
             }

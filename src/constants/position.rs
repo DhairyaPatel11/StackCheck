@@ -92,6 +92,21 @@ pub fn positions(
     function: &Function,
     stored: &BTreeSet<u32>,
 ) -> BTreeMap<u32, Position> {
+    let states = states(elf, function, stored).into_iter();
+    let known = states.filter_map(|(at, (state, back))| {
+        let used = used(&state)?;
+        Some((at, Position { used, back }))
+    });
+    known.collect()
+}
+
+/// What is known before each instruction that can be reached. Empty if the way
+/// through the function is not clear.
+pub(super) fn states(
+    elf: &Elf,
+    function: &Function,
+    stored: &BTreeSet<u32>,
+) -> BTreeMap<u32, (State, Back)> {
     let end = function.address.saturating_add(function.size);
     let code = sweep(elf, function);
     let helpers = elf.functions.iter().filter_map(|f| {
@@ -154,9 +169,5 @@ pub fn positions(
             }
         }
     }
-    let known = states.into_iter().filter_map(|(at, (state, back))| {
-        let used = used(&state)?;
-        Some((at, Position { used, back }))
-    });
-    known.collect()
+    states
 }

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `HEAP_STUCK`: `_sbrk` compares with the stack pointer, so `malloc` returns NULL in FreeRTOS
+  tasks. If `_sbrk` has no limit at all, the main stack has a note about it.
 - `stackcheck crash` reads a dump of the stack and shows the calls that led to the crash, with
   the stack that each one used. `examples/crash/handler.c` is a fault handler that prints it.
 - `TASK_RETURNS`: the function of a FreeRTOS task can return, after which the kernel stops

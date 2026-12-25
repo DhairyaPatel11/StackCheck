@@ -11,6 +11,7 @@ use crate::calls::{decode, long_jump, wide_immediate, Branch};
 use crate::elf::{Elf, Function};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod growth;
 pub mod position;
 pub mod run;
 

@@ -34,6 +34,7 @@
 | v0.27 | Recursion with a limit that you give | done |
 | v0.28 | FreeRTOS tasks that return | done |
 | v0.29 | The calls in a dump of the stack | done |
+| v0.30 | `malloc` without a right limit | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -44,10 +45,9 @@ needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 1 | `malloc` grows into the main stack | `_sbrk` without a limit |
-| 2 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
-| 3 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
-| 4 | The web pages cannot be shared | A folder of HTML files |
+| 1 | `printf` prints nothing for `%f` | The format, and newlib-nano without `_printf_float` |
+| 2 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
+| 3 | The web pages cannot be shared | A folder of HTML files |
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.

@@ -1437,3 +1437,71 @@ fn frames_are_those_of_gcc() {
     }
     assert!(compared > 150, "{compared}");
 }
+
+/// What `tests/data/sbrk.c` compares, and what is said about it.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn a_heap_without_a_right_limit_is_found() {
+    use stackcheck::newlib::{growth, Limit};
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sbrk");
+    std::fs::create_dir_all(&folder).unwrap();
+    let expected = [
+        Some(Limit::Missing),
+        Some(Limit::StackPointer),
+        Some(Limit::Other),
+        Some(Limit::StackPointer),
+        Some(Limit::Other),
+        None,
+        None,
+        Some(Limit::Other),
+        Some(Limit::Missing),
+    ];
+    let build = |processor: &str, level: &str| {
+        for (kind, expected) in expected.iter().enumerate() {
+            let path = folder.join(format!("{processor}{level}{kind}.elf"));
+            let output = Command::new(format!("{prefix}gcc"))
+                .args([&format!("-mcpu={processor}"), "-mthumb", level])
+                .args(["-ffreestanding", "-nostdlib", "tests/data/sbrk.c"])
+                .args([&format!("-DKIND={kind}"), "-Wl,--defsym=end=0x20000400"])
+                .args(["-T", "examples/interrupts/link.ld", "-lgcc", "-o"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let elf = Elf::read(path.to_str().unwrap()).unwrap();
+            let what = format!("{processor} {level} {kind}");
+            let found = growth(&elf);
+            assert_eq!(found.map(|g| g.limit), *expected, "{what}");
+            if let (0..=4, Some(found)) = (kind, found) {
+                assert_eq!(found.start, Some(0x2000_0400), "{what}");
+            }
+            let tasks = find(&elf, &[]).unwrap();
+            let pointers = pointers::find(&elf, &[]).unwrap();
+            let rows = stackcheck::tasks::calculate(&elf, &tasks, None, &pointers, false);
+            let stuck = rows[0].issues.iter().any(|i| i.status == Status::HeapStuck);
+            assert_eq!(
+                stuck,
+                *expected == Some(Limit::StackPointer),
+                "{what}: {rows:?}"
+            );
+            let found = interrupts::check(&elf, None, &Default::default());
+            let notes = found.unwrap().stack.notes.join("\n");
+            let limitless = notes.contains("_sbrk has no limit");
+            assert_eq!(
+                limitless,
+                *expected == Some(Limit::Missing),
+                "{what}: {notes}"
+            );
+            assert_eq!(notes.contains("share 3072 B"), kind == 0, "{what}: {notes}");
+        }
+    };
+    let build = &build;
+    std::thread::scope(|scope| {
+        for processor in ["cortex-m0", "cortex-m4"] {
+            for levels in [["-O0", "-Og", "-O1"], ["-Os", "-O2", "-O3"]] {
+                scope.spawn(move || levels.iter().for_each(|level| build(processor, level)));
+            }
+        }
+    });
+}

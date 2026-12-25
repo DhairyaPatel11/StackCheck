@@ -402,9 +402,8 @@ the stack pointer and where its return address is. The next step counts only if 
 behind a call that leads to this function.
 
 - Compared with the tables that GCC writes for debuggers (`.debug_frame`), in 90 firmware files:
-  231,895 instructions are the same and 166 differ. All 166 are on Cortex-M0+, where a function
-  ends with two `pop`; GCC leaves the first one out of its table. None of them is a call. This
-  was measured before a last correction, which makes `add sp, rN` with an unknown value unknown;
+  231,982 instructions are the same and 166 differ. All 166 are on Cortex-M0+, where a function
+  ends with two `pop`; GCC leaves the first one out of its table. None of them is a call.
   `tests/external.rs` repeats the comparison at the calls of nine builds.
 - A small interpreter of Cortex-M0 instructions ran `tests/data/frames.c` in six builds (`-O0` to
   `-O3`, `-Og`, `-Os`) and was stopped at 1,800 random instructions. No chain had a wrong call,
@@ -485,6 +484,30 @@ Not covered: map files of LLVM's lld, Arm Compiler and IAR, which give an error.
 `free`, `new` and `delete` are found, `assert` and `memset` are not reported. The Nordic,
 Teensy and sensor logger firmware has no such call in a handler. Library functions are
 recognised by name, so a renamed or inlined one is not found.
+
+## The limit of the heap
+
+`malloc` gets its memory from `_sbrk`, which the project or a library supplies. Two versions are
+common and wrong:
+
+- `libnosys` of GCC 11.3 compares nothing. `malloc` then never returns NULL, and the heap grows
+  over the main stack. Whether it gets that far is not visible in the firmware, so this is a note.
+- `librdimon`, and the files that STM32CubeMX generated earlier, compare with the stack pointer.
+  In a FreeRTOS task that is the stack of the task, which lies before the heap: every request for
+  more memory fails, as [people report](https://community.st.com/t5/stm32cubemx-mcus/malloc-returns-null-pointer-in-freertos-task/m-p/333570).
+  This is `HEAP_STUCK`.
+
+`tests/data/sbrk.c` has nine versions of `_sbrk`. Built for Cortex-M0 and M4 at six levels, all 108
+were judged as expected. In 17 builds with the real FreeRTOS kernel and newlib's `malloc`, the
+result came for the five with the stack pointer and for no other.
+
+Limits:
+
+- If `_sbrk` calls something else first, such as a lock, or reads a special register, nothing is
+  said.
+- `HEAP_STUCK` needs all variables to lie before the heap, and no `heap_5.c`. Otherwise it is a
+  note.
+- Nothing was run on a chip.
 
 ## Tasks that return
 

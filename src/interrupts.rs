@@ -6,6 +6,7 @@
 //! other. Everything is read from the ELF; what cannot be read is reported.
 
 use crate::calls::{CallGraph, Limits};
+use crate::constants::growth::Limit;
 use crate::constants::{self, Facts, Known, Site};
 use crate::elf::{puncover_name, Elf, Function};
 use crate::places::along;
@@ -13,7 +14,7 @@ use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::tasks::FloatUse;
 use crate::verify::{Issue, Status};
-use crate::{err, lines, units, waits, Result};
+use crate::{err, lines, newlib, units, waits, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The kernel functions that only tasks may call. Those that end in `FromISR`
@@ -1711,6 +1712,10 @@ fn main_stack(
         .iter()
         .filter(|r| matches!(r.priority, Priority::Unknown(_)))
         .count();
+    if let Some(note) = unlimited(elf, top) {
+        stack.notes.retain(|n| !n.ends_with(TAKES));
+        stack.notes.push(note);
+    }
     if uncertain > 0 {
         stack.notes.push(format!(
             "Interrupts with unknown priority: {uncertain}. They are counted as if they could all interrupt each other."
@@ -1722,6 +1727,22 @@ fn main_stack(
             .push("Tasks have their own stacks; check those with stackcheck tasks.".into());
     }
     stack
+}
+
+const TAKES: &str = "malloc can take memory from this stack.";
+
+/// What to say if `_sbrk` never stops.
+fn unlimited(elf: &Elf, top: u32) -> Option<String> {
+    let growth = newlib::growth(elf).filter(|g| g.limit == Limit::Missing)?;
+    let room = growth.start.and_then(|start| top.checked_sub(start));
+    let where_to = match room.filter(|room| *room < 0x0100_0000) {
+        Some(room) => format!("into this stack. The two share {room} B"),
+        None => "over the memory behind it".into(),
+    };
+    Some(format!(
+        "malloc never says that the memory is full: _sbrk has no limit, so the heap can grow \
+         {where_to}. Write an _sbrk that compares with the end of the heap."
+    ))
 }
 
 /// The room between the end of the stack and whatever is below it.
@@ -1769,8 +1790,6 @@ fn stack_size(elf: &Elf, top: u32, stack: &mut MainStack) {
     stack.size = Some(u64::from(top) - end);
     stack.origin = "the free RAM above the variables".into();
     if elf.places.contains_key("_sbrk") {
-        stack
-            .notes
-            .push("malloc can take memory from this stack.".into());
+        stack.notes.push(TAKES.into());
     }
 }

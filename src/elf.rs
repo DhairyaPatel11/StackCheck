@@ -46,6 +46,21 @@ const PLACES: [&str; 11] = [
     "__Vectors_End",
 ];
 
+/// Names the linker script gives to the end of the variables, where
+/// the heap begins.
+pub const HEAP_STARTS: [&str; 10] = [
+    "end",
+    "_end",
+    "__end__",
+    "_ebss",
+    "__bss_end__",
+    "__bss_end",
+    "__HeapBase",
+    "__heap_start__",
+    "__heap_start",
+    "_heap_start",
+];
+
 /// Record that Zephyr's `K_THREAD_DEFINE(name, ...)` creates.
 const STATIC_THREAD: &str = "_k_thread_data_";
 
@@ -84,7 +99,7 @@ pub struct Elf {
     pub static_threads: Vec<(String, u32)>,
     /// Size of the table that holds them.
     pub static_thread_bytes: u32,
-    /// Values of the symbols in `PLACES`.
+    /// Values of the symbols in `PLACES` and `HEAP_STARTS`.
     pub places: BTreeMap<String, u32>,
     /// Names without a type, as labels in assembly have.
     pub labels: BTreeMap<u32, String>,
@@ -276,7 +291,7 @@ impl Elf {
                 return err("corrupt ELF: the symbol names are too long");
             }
             if kind != STT_FILE && section != 0 {
-                if PLACES.contains(&name.as_str()) {
+                if PLACES.contains(&name.as_str()) || HEAP_STARTS.contains(&name.as_str()) {
                     places.insert(name.clone(), value);
                 }
                 if kind == STT_NOTYPE && !name.starts_with('$') {
