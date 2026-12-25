@@ -14,6 +14,7 @@ use stackcheck::{
     deepest, digest::sha256, elf::Elf, heap, interrupts, lines, pointers, pointers::Given,
     report::Report, startup, su::StackUsage,
 };
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -1494,6 +1495,62 @@ fn a_heap_without_a_right_limit_is_found() {
                 "{what}: {notes}"
             );
             assert_eq!(notes.contains("share 3072 B"), kind == 0, "{what}: {notes}");
+        }
+    };
+    let build = &build;
+    std::thread::scope(|scope| {
+        for processor in ["cortex-m0", "cortex-m4"] {
+            for levels in [["-O0", "-Og", "-O1"], ["-Os", "-O2", "-O3"]] {
+                scope.spawn(move || levels.iter().for_each(|level| build(processor, level)));
+            }
+        }
+    });
+}
+
+/// The names in `tests/data/formats.c` say which formats newlib-nano lacks.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn formats_that_newlib_nano_lacks_are_found() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("formats");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = std::fs::read_to_string("tests/data/formats.c").unwrap();
+    let nano = "--specs=nano.specs";
+    let libraries: [(&str, &[&str], &[&str]); 3] = [
+        ("nano", &[nano], &["float_", "bad_"]),
+        (
+            "float",
+            &[nano, "-u_printf_float", "-u_scanf_float"],
+            &["bad_"],
+        ),
+        ("full", &[], &[]),
+    ];
+    let build = |processor: &str, level: &str| {
+        for (library, options, starts) in &libraries {
+            let what = format!("{processor}{level}-{library}");
+            let path = folder.join(format!("{what}.elf"));
+            let output = Command::new(format!("{prefix}gcc"))
+                .args([&format!("-mcpu={processor}"), "-mthumb", level, "-w"])
+                .args(["-nostartfiles", "tests/data/formats.c"])
+                .args(["-T", "tests/data/formats.ld", "-o"])
+                .arg(&path)
+                .args(*options)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let expected: BTreeSet<&str> = source
+                .lines()
+                .filter_map(|line| line.strip_prefix("ALONE void "))
+                .filter_map(|line| line.split('(').next())
+                .filter(|name| starts.iter().any(|start| name.starts_with(start)))
+                .collect();
+            let elf = Elf::read(path.to_str().unwrap()).unwrap();
+            let pointers = pointers::find(&elf, &[]).unwrap();
+            let found = stackcheck::startup::check(&elf, &pointers, &[]).unwrap();
+            let wrong = |i: &stackcheck::verify::Issue| i.status == Status::FormatNotSupported;
+            let rows = found.rows.iter().filter(|r| r.issues.iter().any(wrong));
+            let found: BTreeSet<&str> = rows.map(|r| r.function.as_str()).collect();
+            assert_eq!(found, expected, "{what}");
         }
     };
     let build = &build;

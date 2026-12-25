@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `FORMAT_NOT_SUPPORTED`: a format that newlib-nano leaves out. `%f` prints nothing without
+  `-u _printf_float`; `%zu`, `%lld` and `%hhd` print letters and shift the values after them.
+  Also found through log functions that pass a format on.
 - `HEAP_STUCK`: `_sbrk` compares with the stack pointer, so `malloc` returns NULL in FreeRTOS
   tasks. If `_sbrk` has no limit at all, the main stack has a note about it.
 - `stackcheck crash` reads a dump of the stack and shows the calls that led to the crash, with

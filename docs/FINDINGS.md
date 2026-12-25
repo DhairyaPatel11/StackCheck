@@ -509,6 +509,42 @@ Limits:
   note.
 - Nothing was run on a chip.
 
+## Formats that newlib-nano leaves out
+
+`--specs=nano.specs` links a small `printf` that lacks some formats and reports no error. An
+interpreter of Cortex-M0 instructions ran the library of GCC 11.3 for each format. Each line
+printed `[`, the format, `|7]`:
+
+| Format | newlib-nano | With `-u _printf_float` | Full newlib |
+|---|---|---|---|
+| `%.2f` of 1.5 | `[|7]` | `[1.50|7]` | `[1.50|7]` |
+| `%lld` of 5000000000 | `[ld|7]` | `[ld|7]` | `[5000000000|7]` |
+| `%zu` of 42 | `[zu|42]` | `[zu|42]` | `[42|7]` |
+| `%hhd` of 300 | `[hd|300]` | `[hd|300]` | `[44|7]` |
+
+`%jd` and `%td` act like `%zu`, and `%a` prints `a`. The letters come without their value, so the
+next format shows it instead. With `%zu%s`, `%s` then uses the number as an address.
+
+For `sscanf`, `%f` reads nothing without `-u _scanf_float`. `%hhd` writes 2 bytes, so it destroys
+the variable behind a `char`, and `%lld` writes 4 of 8 bytes. `%zu` is right, because `size_t` has
+4 bytes, and is not reported.
+
+People report [`%lld`](https://community.st.com/stm32-mcus-embedded-software-32/priu64-not-wotking-using-libnano-164312)
+and [`%f`](https://community.st.com/stm32cubeide-for-visual-studio-code-mcus-133/printf-float-problem-stm32cubeide-vscode-clang-compiler-162139).
+
+`tests/data/formats.c` has 14 wrong and 6 other uses. Built for Cortex-M0 and M4 at six levels with
+three libraries, all 36 were judged as expected. In 210 random programs, some with link-time
+optimisation, all 1,624 wrong formats were found and nothing else, directly and through six
+functions that pass a format on. GCC had merged two functions with the same code, which are
+reported once.
+
+Limits:
+
+- The format must be a fixed text in the flash, in r0 to r3, and `printf` must be newlib-nano's.
+  Other small versions of `printf` are not checked.
+- GCC warns about none of this, because the formats are right in C.
+- Whether the line ever runs is not checked.
+
 ## Tasks that return
 
 FreeRTOS's ports for Cortex-M send a task that returns to `prvTaskExitError`, which

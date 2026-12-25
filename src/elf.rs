@@ -563,6 +563,15 @@ impl Elf {
         stored || low.contains(&(wanted as u16)) && high.contains(&((wanted >> 16) as u16))
     }
 
+    /// Whether these bytes are stored anywhere in the program.
+    pub fn has_bytes(&self, wanted: &[u8]) -> bool {
+        let loaded = |s: &&Section| s.flags & SHF_ALLOC != 0 && s.kind != SHT_NOBITS;
+        self.sections.iter().filter(loaded).any(|s| {
+            let bytes = slice(&self.data, s.offset, s.size).unwrap_or_default();
+            bytes.windows(wanted.len().max(1)).any(|w| w == wanted)
+        })
+    }
+
     /// Whether instructions are stored at `address`.
     pub fn is_code(&self, address: u32) -> bool {
         let mut sections = self.sections.iter();

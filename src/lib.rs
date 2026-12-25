@@ -18,6 +18,7 @@ pub mod elf;
 mod ends;
 pub mod explain;
 pub mod folder;
+mod formats;
 pub mod graph;
 pub mod heap;
 pub mod interrupts;

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod growth;
 pub mod position;
 pub mod run;
+pub mod variadic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Known {
@@ -988,14 +989,14 @@ fn after_call(r: &mut Registers) {
 }
 
 /// `ldmia`: fills the listed registers from one address on.
-fn load_several(elf: &Elf, r: &mut Registers, base: usize, list: u16, moves: bool) {
-    let from = r[base];
+fn load_several(elf: &Elf, state: &mut State, base: usize, list: u16, moves: bool) {
+    let from = state.r[base];
     if moves {
-        r[base] = from.plus(Const(4 * list.count_ones()));
+        state.r[base] = from.plus(Const(4 * list.count_ones()));
     }
     let listed = (0..16usize).filter(|n| list >> n & 1 == 1);
     for (place, n) in listed.enumerate() {
-        r[n] = from.load(elf, 4 * place as u32);
+        state.r[n] = state.load(elf, from, 4 * place as u32);
     }
 }
 
@@ -1139,7 +1140,7 @@ fn narrow(elf: &Elf, at: u32, op: u16, state: &mut State, flow: &mut Flow) {
         0xb100..=0xbfff => r[low] = Unknown,
         // stm and ldm
         0xc000..=0xc7ff => r[high] = r[high].plus(Const(4 * (op & 0xff).count_ones())),
-        0xc800..=0xcfff => load_several(elf, r, high, op & 0xff, true),
+        0xc800..=0xcfff => load_several(elf, state, high, op & 0xff, true),
         0xde00..=0xdeff => flow.falls = false,
         // svc
         0xdf00..=0xdfff => after_call(r),
@@ -1271,7 +1272,7 @@ fn wide(elf: &Elf, at: u32, first: u16, second: u16, state: &mut State, flow: &m
         } else if first == 0xe8bd {
             pop(elf, state, second);
         } else if matches!(first & 0xffd0, 0xe890) && base != 13 {
-            load_several(elf, r, base, second & 0x7fff, first & 0x20 != 0);
+            load_several(elf, state, base, second & 0x7fff, first & 0x20 != 0);
         } else {
             forget(r, second | 1 << base);
         }

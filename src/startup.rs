@@ -7,6 +7,7 @@ pub use vectors::outside;
 use crate::calls::CallGraph;
 use crate::constants;
 use crate::elf::{puncover_name, Elf, Function};
+use crate::formats;
 use crate::interrupts::FAILURE;
 use crate::mcu::{show, Part};
 use crate::places::along;
@@ -70,9 +71,11 @@ pub fn check(elf: &Elf, pointers: &Pointers, skipped: &[String]) -> Result<Start
         return err("startup needs firmware for a Cortex-M processor");
     }
     let mut found = Startup::default();
-    semihosting(elf, &all_functions(elf), pointers, skipped, &mut found)?;
+    let functions = all_functions(elf);
+    semihosting(elf, &functions, pointers, skipped, &mut found)?;
     stored(elf, &mut found);
     vectors::check(elf, pointers, &mut found);
+    found.rows.extend(formats::check(elf, &functions));
     Ok(found)
 }
 
