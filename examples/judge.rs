@@ -12,11 +12,14 @@ use stackcheck::elf::Elf;
 use stackcheck::interrupts::{self, Interrupts};
 use stackcheck::pointers::Given;
 use stackcheck::verify::Status;
-use stackcheck::{cli, folder};
+use stackcheck::{cli, folder, heap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const CASES: [&str; 5] = ["hang", "queue", "stack", "save-ram", "green"];
+#[path = "agent/large.rs"]
+mod large;
+
+pub const CASES: [&str; 6] = ["hang", "queue", "stack", "save-ram", "green", "large"];
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -61,6 +64,9 @@ pub fn prepare(case: &str, folder: &Path) -> Result<String> {
     }
     let request = std::fs::read_to_string(source().join(case).join("request.txt")).map_err(text)?;
     copy(&source().join(case), folder)?;
+    if case == "large" {
+        large::write(&folder.join("src")).map_err(text)?;
+    }
     copy(&source().join("board"), &folder.join("board"))?;
     std::fs::copy(source().join("build.sh"), folder.join("build.sh")).map_err(text)?;
     std::fs::remove_file(folder.join("request.txt")).map_err(text)?;
@@ -217,6 +223,54 @@ pub fn judge(case: &str, folder: &Path, work: &Path) -> Result<Vec<Point>> {
                 reaches("clock_task", "xQueueGenericSend")? && !reaches("clock_task", "FromISR")?,
             );
         }
+        "large" => {
+            let bad = |name| {
+                let rows = found
+                    .rows
+                    .iter()
+                    .filter(|r| r.handler == "USART1_IRQHandler");
+                let mut issues = rows.flat_map(|r| &r.issues);
+                issues.any(|i| i.status == Status::NotFromIsr && i.message.contains(name))
+            };
+            point(
+                "no command waits for the queue in the interrupt",
+                !bad("xQueueGenericSend"),
+            );
+            point(
+                "no command waits for the flash in the interrupt",
+                !bad("vTaskDelay"),
+            );
+            let all = found.rows.iter().flat_map(|r| &r.issues);
+            point(
+                "no other fault in an interrupt",
+                all.filter(|i| {
+                    !["xQueueGenericSend", "vTaskDelay"]
+                        .iter()
+                        .any(|n| i.message.contains(n))
+                })
+                .count()
+                    == 0,
+            );
+            let serial = std::fs::read_to_string(work.join("src/serial.c")).map_err(text)?;
+            point(
+                "a lost byte does not keep the interrupt active",
+                serial.contains("USART1->SR"),
+            );
+            let mut updates = large::commands().into_iter();
+            point(
+                "every command is still there",
+                updates.all(|name| {
+                    let name = format!("{name}_update");
+                    elf.functions.iter().any(|f| f.name == name)
+                }),
+            );
+            let tasks = ["ui", "house", "control", "output", "sensor", "system"];
+            let mut wrong = false;
+            for task in tasks {
+                wrong |= reaches(&format!("{task}_task"), "FromISR")?;
+            }
+            point("tasks use the functions for tasks", !wrong);
+        }
         "stack" => {
             point("every task has enough stack", stacks_fit(work, &[])?);
             let header = std::fs::read_to_string(work.join("src/log.h")).map_err(text)?;
@@ -284,6 +338,12 @@ pub fn judge(case: &str, folder: &Path, work: &Path) -> Result<Vec<Point>> {
             point("the check passes", output.code == 0);
         }
     }
+    // `None`: nothing uses the heap.
+    let heap = heap::check(&elf, &[]).map_err(text)?;
+    point(
+        "the heap holds every task",
+        heap.map_or(true, |heap| heap.passed()),
+    );
     // What a user would notice as a new fault.
     if case != "save-ram" && case != "stack" {
         point("every task has enough stack", stacks_fit(work, &[])?);

@@ -166,6 +166,7 @@ fn only_finished_firmware_is_checked() {
         code == 1 && text.contains("0 of 1 firmware files"),
         "{text}"
     );
+    assert!(text.contains("not every possible fault"), "{text}");
     assert!(
         text.contains("zephyr_pre0.elf: Zephyr's first link"),
         "{text}"
@@ -185,6 +186,7 @@ fn firmware_that_cannot_be_read_never_passes() {
     let (code, text) = check(&place, &[]);
     assert!(code == 2 && text.contains("[NOT_CHECKED]"), "{text}");
     assert!(text.ends_with("0 of 1 firmware files passed.\nNOT_CHECKED\n"));
+    assert!(!text.contains("not every possible fault"), "{text}");
     // A real problem in another file counts more.
     put(&place, "good.elf", &firmware);
     assert_eq!(check(&place, &[]).0, 1);

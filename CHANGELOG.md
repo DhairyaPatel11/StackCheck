@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `check` says that its list is not every possible fault when it finds a problem, because AI agents
+  stopped at what it reported.
+- `examples/agent`: a sixth case with 201 source files, and an imitated FreeRTOS with a heap.
 - `check --format gitlab`: a code quality report, for the results in GitLab's merge requests.
 - The README is short, and starts with installing. The details are in `docs/CHECKS.md`,
   `docs/REPORTS.md`, `docs/CI.md` and `docs/AGENTS.md`.

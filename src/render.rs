@@ -677,6 +677,11 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
     out
 }
 
+/// In a trial, agents that got these results stopped there and overlooked
+/// another fault in the same function.
+const NOT_ALL: &str = "This is not every possible fault. Read the code around each result too: \
+                       the same function can have others that no check looks for.\n";
+
 /// All results for a folder. Without `details`, only what needs attention.
 pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
     let passed = checks
@@ -790,6 +795,9 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
             out,
             "Notes about the checks: {hidden}. Add --details to see them."
         );
+    }
+    if checks.exit_code() == 1 {
+        out += NOT_ALL;
     }
     let _ = writeln!(out, "{passed} of {total} firmware files passed.\n{verdict}");
     if format == Format::Github {

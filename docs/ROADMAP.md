@@ -45,6 +45,7 @@
 | v0.38 | A tree of the calls on the page of each function | done |
 | v0.39 | A list of what scripts can rely on, compared with the program | done |
 | v0.40 | Results in GitLab's merge requests, and a short README | done |
+| v0.41 | A larger case for AI agents, tried twelve times | done, no advantage shown |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -52,7 +53,8 @@
 
 The list of problems that people report and that firmware shows is done; ideas are welcome.
 
-For the agent: cases with larger projects, where reading everything is no longer possible.
+An idea from the trials with agents: UART interrupts that read the data but never the status, so an
+overrun keeps them active. That needs the registers of each family.
 
 Needs a board, a simulator or a download, so it is not on the list: comparing calculated with
 measured stacks, and trying the MCP server with real AI clients.

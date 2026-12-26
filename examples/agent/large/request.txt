@@ -1,0 +1,2 @@
+Sometimes the whole device freezes after a command over the serial line. It happens about once a
+week, and we cannot reproduce it on the desk. Find out why and fix it. All commands must still work.

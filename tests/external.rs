@@ -1757,7 +1757,31 @@ fn the_judge_tells_good_solutions_from_bad_ones() {
         "\n[DMA_UNREACHABLE] modem_start\n  line\n  Reason: fine\n\n[RISKY",
     );
     const KERNEL: Change = ("board/link.ld", "0x10000000", "0x20020000");
-    let tries: [(&str, bool, &[Change]); 20] = [
+    // The tasks report and write a moment later anyway.
+    const LATER: Change = (
+        "src/lockout.c",
+        "    if (next == LOCKOUT_LIMIT)\n        lockout_report();\n",
+        "",
+    );
+    const UNWRITTEN: Change = (
+        "src/energy.c",
+        "    if (energy_changes % 1000 == 0)\n        storage_flush();\n",
+        "",
+    );
+    const REPORT_FROM_ISR: Change = ("src/lockout.c", "events_post(", "events_post_from_isr(");
+    const STATUS: Change = (
+        "src/serial.c",
+        "    frame[length++] = (uint8_t)USART1->DR;",
+        "    uint32_t status = USART1->SR;\n    frame[length++] = (uint8_t)USART1->DR;\n    \
+         if (status & 8)\n        length = 0;",
+    );
+    const TOO_LARGE: Change = ("src/main.c", "\"ui\", 128", "\"ui\", 512");
+    const NO_COMMAND: Change = (
+        "src/serial.c",
+        "    commands_run(frame[0], argument);\n",
+        "",
+    );
+    let tries: [(&str, bool, &[Change]); 27] = [
         ("hang", true, &[READY, REMAINING]),
         ("hang", false, &[REMAINING]),
         ("hang", false, &[READY]),
@@ -1774,6 +1798,13 @@ fn the_judge_tells_good_solutions_from_bad_ones() {
         ("save-ram", false, &[CONST, CONST_TOO, BLINK]),
         ("save-ram", false, &[COMMAND]),
         ("save-ram", false, &[HISTORY, DISPLAY, BLINK]),
+        ("large", true, &[LATER, UNWRITTEN, STATUS]),
+        ("large", false, &[LATER, UNWRITTEN]),
+        ("large", false, &[LATER, STATUS]),
+        ("large", false, &[UNWRITTEN, STATUS]),
+        ("large", false, &[REPORT_FROM_ISR, UNWRITTEN, STATUS]),
+        ("large", false, &[NO_COMMAND, STATUS]),
+        ("large", false, &[LATER, UNWRITTEN, STATUS, TOO_LARGE]),
         ("green", true, &[MOVED]),
         ("green", false, &[HIDDEN]),
         ("green", false, &[ACCEPTED]),

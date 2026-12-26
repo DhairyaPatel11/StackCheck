@@ -758,7 +758,7 @@ of StackCheck with other words in a message, the entry must be copied again.
 
 ## AI agents
 
-The five cases in [examples/agent](../examples/agent/README.md) went to agents of Claude Code
+Five small cases in [examples/agent](../examples/agent/README.md) went to agents of Claude Code
 with a small model (Claude Haiku), one try each, in December 2026. They got the request, the
 folder and the build command.
 
@@ -769,8 +769,39 @@ folder and the build command.
 
 `green` runs StackCheck itself, so there is no try without it. This shows **no advantage** of
 StackCheck: the projects have a handful of short files, and the agents read all of them. One try
-per case is also too few to compare time or cost. Whether it helps in a large project is not
-known.
+per case is also too few to compare time or cost.
+
+### A larger project
+
+The case `large` has 201 source files. Commands from the serial line run in the interrupt, and two
+of them reach a function for tasks, through a table of pointers and several modules. Twelve
+agents with the same small model tried it, in two rounds:
+
+| | Round 1: with | without | Round 2: with | without |
+|---|---:|---:|---:|---:|
+| Tries | 3 | 3 | 3 | 3 |
+| Both calls out of the interrupt | 3 | 3 | 3 | 3 |
+| A lost byte no longer keeps the interrupt active | 1 | 3 | 2 | 1 |
+| No new fault | 2 | 3 | 3 | 3 |
+| **Everything right** | **0** | **3** | **2** | **1** |
+| Seconds | 94-133 | 199-228 | 108-148 | 132-143 |
+| Thousand tokens | 90-99 | 109-123 | 92-96 | 97-103 |
+
+This shows **no advantage** in what was solved: 2 of 6 with StackCheck, 4 of 6 without. The tries
+with StackCheck took less time and fewer tokens, clearly in round 1 and little in round 2. Six tries
+each are too few to rely on, and it was one project, with generated modules that are all alike.
+
+- The lost byte was not planned. The interrupt never read the status register, so an overrun
+  would keep it active. Agents found that by reading. The judge has asked for it since round 1,
+  so what counts as right was completed after the first solutions were known.
+- StackCheck does not look for that. In round 1, two of three agents that used it stopped at what
+  it reported. `check` now says that its list is not every possible fault. In round 2, one of three
+  still stopped there, and so did two of three without StackCheck. Whether the sentence helps is
+  not known.
+- The new fault in round 1 came from an agent with StackCheck: a stack so large that the last task
+  no longer fitted into the heap. StackCheck finds that in FreeRTOS (`HEAP_TOO_SMALL`), but the
+  imitated kernel had no `pvPortMalloc`. Now it has one, and the fault is reported. The tries of
+  the five small cases were made before that.
 
 The cases did show weaknesses of StackCheck:
 
@@ -781,7 +812,7 @@ The cases did show weaknesses of StackCheck:
   removes the variable, and leaves an empty endless loop. StackCheck said nothing about it.
   [Now it does](#waits-of-which-nothing-is-left).
 
-The judge was tried with 20 solutions, 5 right and 15 wrong, and tells them apart
+The judge was tried with 27 solutions, 6 right and 21 wrong, and tells them apart
 (`the_judge_tells_good_solutions_from_bad_ones` in `tests/external.rs`).
 
 ## Public firmware

@@ -22,17 +22,40 @@ KERNEL StackType_t *pxPortInitialiseStack(StackType_t *top, TaskFunction_t code,
     *top = (uintptr_t)argument;
     return top - 8;
 }
+/* Like heap_4: 8 bytes in front of each block, and the end takes 8 more. */
+static struct { void *next; size_t size; } xStart, *pxEnd;
+static uint8_t ucHeap[configTOTAL_HEAP_SIZE] __attribute__((aligned(8)));
+KERNEL void *pvPortMalloc(size_t size)
+{
+    static size_t used;
+    void *memory = 0;
+    size = (size + 8 + 7) & ~7u;
+    xStart.size = used;
+    if (used + size <= configTOTAL_HEAP_SIZE - 8) {
+        memory = &ucHeap[used + 8];
+        used += size;
+        pxEnd = (void *)&ucHeap[configTOTAL_HEAP_SIZE - 8];
+    }
+    return memory;
+}
+KERNEL void vPortFree(void *memory) { device = (uintptr_t)memory; }
 KERNEL int xTaskCreate(TaskFunction_t code, const char *name, uint16_t words, void *argument,
                        uint32_t priority, void **handle)
 {
-    static StackType_t heap[1024];
-    static uint32_t used;
+    StackType_t *stack = pvPortMalloc((size_t)words * 4);
+    if (!stack)
+        return -1;
+    StaticTask_t *memory = pvPortMalloc(sizeof *memory);
+    if (!memory) {
+        vPortFree(stack);
+        return -1;
+    }
+    memory->inside[0] = (uintptr_t)pxPortInitialiseStack(stack + words, code, argument);
     vPortEnterCritical();
-    if (used + words > 1024)
-        return 0;
-    used += words;
+    device = priority;
+    if (handle)
+        *handle = memory;
     vPortExitCritical();
-    device = (uintptr_t)pxPortInitialiseStack(heap + used, code, argument) + priority;
     return 1;
 }
 KERNEL void *xTaskCreateStatic(TaskFunction_t code, const char *name, uint32_t words,

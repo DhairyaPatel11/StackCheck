@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 /* ---- FreeRTOS ---- */
+/* Stacks and data of the tasks that xTaskCreate makes come from here. */
+#define configTOTAL_HEAP_SIZE 5120
 typedef void (*TaskFunction_t)(void *);
 typedef uint32_t StackType_t;
 typedef struct { uint32_t inside[20]; } StaticTask_t;
@@ -16,6 +18,9 @@ typedef Queue_t *QueueHandle_t;
 #define configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY 5
 
 /* `words` is the size of the stack in units of 4 bytes. */
+void *pvPortMalloc(size_t size);
+void vPortFree(void *memory);
+/* Returns 1, or -1 if the heap is too small. */
 int xTaskCreate(TaskFunction_t code, const char *name, uint16_t words, void *argument,
                 uint32_t priority, void **handle);
 void *xTaskCreateStatic(TaskFunction_t code, const char *name, uint32_t words, void *argument,
