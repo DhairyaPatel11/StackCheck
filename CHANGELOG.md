@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `docs/INTERFACE.md`: what scripts can rely on. `explain` also knows `REMOVED`, `FITS`, `KNOWN`,
+  `PARTLY` and `OPEN`.
 - On the web pages, each function has the tree of its calls with the stack at each step. The
   deepest calls are open.
 - `MISSING_VOLATILE` also finds waits that GCC made into an empty endless loop, because it knew

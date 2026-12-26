@@ -688,6 +688,7 @@ Exit codes: **0** passed, **1** validation failed, **2** invalid input.
 Use `--json` in scripts, `--format markdown` for summaries. The JSON starts with
 `"schema_version": 1`. The number goes up when a field is removed, renamed or gets another
 meaning. New fields can come at any time, so ignore those that you do not know.
+[What scripts can rely on](docs/INTERFACE.md) lists all commands, options, results and exit codes.
 
 ## Go straight to the line
 

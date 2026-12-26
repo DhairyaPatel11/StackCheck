@@ -17,5 +17,6 @@ Puncover 0.8.0.
 - Standard library only, and no `unsafe`.
 - A new result needs a test that triggers it and one that does not.
 - When a value is not certain, fail the check or say that it is unknown.
+- [What scripts rely on](docs/INTERFACE.md) stays the same; a test compares it with the program.
 - `--compat` must keep matching Puncover 0.8.0.
 - Numbers in the documentation must be measured; say how.

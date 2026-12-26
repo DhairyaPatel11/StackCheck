@@ -43,14 +43,13 @@
 | v0.36 | Cases with known answers for AI agents, and a judge | done |
 | v0.37 | Waits that GCC made into an empty endless loop | done |
 | v0.38 | A tree of the calls on the page of each function | done |
+| v0.39 | A list of what scripts can rely on, compared with the program | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
 ## Next
 
 The list of problems that people report and that firmware shows is done; ideas are welcome.
-
-Before 1.0: a declared public interface.
 
 For the agent: cases with larger projects, where reading everything is no longer possible.
 

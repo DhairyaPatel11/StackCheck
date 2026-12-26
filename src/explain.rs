@@ -30,7 +30,7 @@ const fn entry(
 const STACK_LIMIT: &str = "The number is what the machine code can reach. Function pointers count only as far as their targets were found.";
 const LEAD: &str = "A lead, not a fault. The size is the most that can be saved; build and measure again after the change.";
 
-pub const ENTRIES: [Entry; 58] = [
+pub const ENTRIES: [Entry; 63] = [
     entry("OK", "The selected checks passed.", "Nothing, but read the notes: they name what was not counted.", "A pass is not a proof that the firmware is safe. Nothing ran on a board."),
     entry("STACK_TOO_SMALL", "A task, or the main stack, can need more stack than it has.", "Give it more stack where it is created, or make the deepest calls use less: `stackcheck deepest` lists them. Large local arrays are the usual cause.", STACK_LIMIT),
     entry("UNKNOWN_STACK", "The size of the main stack could not be found in the firmware.", "Look for the stack size in the linker script or startup file and give it with --stack.", "Without the size, nothing says whether the main stack is large enough."),
@@ -72,6 +72,11 @@ pub const ENTRIES: [Entry; 58] = [
     entry("RAM_SPLIT", "There is enough RAM in total, but not in one piece.", "Move some variables to the other RAM in the linker script. Check that DMA can reach it.", "Whether a variable may move depends on who uses it."),
     entry("WRONG_CORE", "The firmware was compiled for a processor that this chip does not have.", "Compile it for this chip.", "Sizes will change when it is compiled again."),
     entry("GREW", "A size grew by more than was allowed.", "See the list of changes for what caused it, or raise the limit on purpose.", "Growth is not a fault by itself."),
+    entry("REMOVED", "The function is in the old report, but not in the new one.", "Check whether it was renamed, is gone, or was only left out of the report.", "Nothing was compared for this function."),
+    entry("FITS", "The firmware needs no more flash and RAM than the chip has.", "Nothing. See `stackcheck memory` for how much is left.", "Memory that is only used while running, such as malloc, is not part of the number."),
+    entry("KNOWN", "All functions that this call through a pointer can reach were found.", "Nothing. The checks of tasks and interrupts count them.", "Counts for the machine code that was read. A pointer that a debugger or a fault changes is not covered."),
+    entry("PARTLY", "Some functions that this call through a pointer can reach were found, but other code may store more.", "Look in the source for what else is stored there, and give it with --call.", "The checks count what was found, so a stack need can be too low."),
+    entry("OPEN", "Nothing says where this call through a pointer leads.", "Look in the source for what is stored there, and give it with --call.", "The checks count nothing for this call, so a stack need can be too low."),
     entry("SAVED", "The new build needs less memory, nothing is gone, and no check became worse.", "Run the project's own tests before you keep the change.", "Whether the firmware still does the same is not checked."),
     entry("NO_SAVING", "No memory became smaller.", "Undo the change if saving memory was its only purpose.", "Memory that is only used while running is not measured."),
     entry("TRADED", "One memory became smaller and another one larger.", "Decide whether that is worth it.", "Only the project knows which memory is short."),

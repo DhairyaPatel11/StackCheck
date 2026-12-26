@@ -3,6 +3,10 @@
 //! Compares a Puncover JSON stack report with the ARM firmware it describes,
 //! and optionally with the compiler's own `.su` files. The [`puncover`] module
 //! is a Rust port of Puncover itself.
+//!
+//! This library is there for the two programs and the tests. Its functions can
+//! change with every version; scripts should use the programs, whose stable
+//! parts are listed in `docs/INTERFACE.md`.
 
 pub mod accepted;
 pub mod builds;

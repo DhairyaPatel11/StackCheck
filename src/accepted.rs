@@ -14,13 +14,18 @@ const MAX_FILE: u64 = 1024 * 1024;
 
 /// Codes that are explained, but are no problem of a task or function. Firmware
 /// that does not fit, or was not checked, cannot be accepted.
-const OTHERS: [&str; 11] = [
+const OTHERS: [&str; 16] = [
+    "FITS",
     "GREW",
+    "KNOWN",
     "NOT_CHECKED",
     "NOT_COMPARABLE",
     "NO_SAVING",
     "OK",
+    "OPEN",
+    "PARTLY",
     "RAM_SPLIT",
+    "REMOVED",
     "REVIEW",
     "SAVED",
     "TOO_BIG",
