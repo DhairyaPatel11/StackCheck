@@ -68,7 +68,7 @@ impl Pages<'_> {
                     <a href=\"?bits=2\">2 bits</a>, or the \
                     <a href=\"/interrupts/\">register values</a>.</p>\n";
         }
-        out += "<table class=\"table table-bordered table-hover table-condensed\">\n\
+        out += "<table class=\"handlers table table-bordered table-hover table-condensed\">\n\
                 <thead><tr><th>Handler</th> <th>Interrupt</th> <th>Priority</th> \
                 <th class=\"col_size\">Stack</th> <th width=\"100%\">Result</th></tr></thead>\n<tbody>\n";
         // The most urgent first, as the processor sees them.

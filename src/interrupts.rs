@@ -14,7 +14,7 @@ use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::tasks::FloatUse;
 use crate::verify::{Issue, Status};
-use crate::{err, lines, newlib, removed, units, waits, Result};
+use crate::{err, lines, newlib, overrun, removed, units, waits, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The kernel functions that only tasks may call. Those that end in `FromISR`
@@ -485,6 +485,7 @@ pub fn check(elf: &Elf, usage: Option<&StackUsage>, options: &Options) -> Result
         let calls = !options.skipped.contains(&row.handler);
         if calls {
             judge_risks(&mut row, &firmware, handler);
+            judge_overrun(&mut row, &firmware, handler, slot.number);
         }
         if freertos {
             judge_calls(&mut row, &firmware, handler, &limit, calls, bits);
@@ -1545,6 +1546,28 @@ fn judge_risks(row: &mut Row, firmware: &Firmware<'_>, start: u32) {
             "It calls {}, which is slow in an interrupt, and can use the heap in some cases, such as %f.",
             names.join(", ")
         ));
+    }
+}
+
+/// Whether a byte that nobody read in time keeps a serial interrupt active.
+fn judge_overrun(row: &mut Row, firmware: &Firmware<'_>, start: u32, number: u32) {
+    let Some(interrupt) = number.checked_sub(FIRST_IRQ) else {
+        return;
+    };
+    let (below, closed) = firmware.graph.reachable(start);
+    // The Cortex-M3 and M4. All others came with the newer registers.
+    let old = matches!(firmware.elf.build.architecture, 10 | 13);
+    let name = |address| firmware.plain(address).to_owned();
+    for found in overrun::check(interrupt, &firmware.facts, &below, closed, old, &name) {
+        match found.doubt {
+            Some(doubt) => row.notes.push(format!(
+                "{} This was not counted as a problem, because {doubt}.",
+                found.message
+            )),
+            None => row
+                .issues
+                .push(Issue::new(Status::OverrunNotCleared, found.message).after(vec![found.at])),
+        }
     }
 }
 

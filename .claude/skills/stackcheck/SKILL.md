@@ -41,6 +41,8 @@ Check the firmware named in: $ARGUMENTS
    variable `volatile`; if it stops on purpose, such as an assertion, say so instead. Then
    look at every other variable that interrupts share with a waiting loop: a wait in `main`, or
    one that GCC happened to compile right, is not reported.
+   For `OVERRUN_NOT_CLEARED`, open the handler and look up the registers of that family in
+   its reference manual before you change it.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. `stackcheck explain RESULT` has the meaning and the

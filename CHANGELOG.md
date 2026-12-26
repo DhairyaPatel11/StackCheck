@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `OVERRUN_NOT_CLEARED`: a serial interrupt of an STM32 that reads the data, but never clears an
+  overrun. One lost byte then keeps it active for ever.
+- On a phone, the page of the interrupts shows the results without scrolling to the side.
 - `check` says that its list is not every possible fault when it finds a problem, because AI agents
   stopped at what it reported.
 - `examples/agent`: a sixth case with 201 source files, and an imitated FreeRTOS with a heap.

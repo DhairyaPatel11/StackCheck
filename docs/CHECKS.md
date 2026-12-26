@@ -63,7 +63,7 @@ hand, then leave it out with `--skip FUNCTION`.
 stackcheck interrupts firmware.elf --su-dir build
 ```
 
-finds every interrupt handler and looks for five mistakes that the compiler accepts:
+finds every interrupt handler and looks for six mistakes that the compiler accepts:
 
 ```text
 [PRIORITY_TOO_HIGH] ADC_IRQHandler
@@ -95,7 +95,22 @@ After `ready = 0; while (!ready);` GCC can even leave the test out, and the vari
 That is found if the interrupt still sets the variable, or if the function has to return a value
 and never does (`stackcheck startup`, needs `-g`). In other functions it is a note.
 
-The fifth is a main stack that is too small when interrupts interrupt each other. Only
+`OVERRUN_NOT_CLEARED` is for the serial ports of STM32 microcontrollers. If a byte comes before
+the last one was read, a flag keeps the interrupt active until your code clears it. A handler
+that only reads the data then starts again and again, and the device seems frozen:
+
+```text
+[OVERRUN_NOT_CLEARED] USART1_IRQHandler
+  It reads the data of USART1, but never the status. If a byte comes before the last one was
+  read, this interrupt starts again and again, and nothing less urgent runs any more. Read SR
+  and then DR, which clears the overrun.
+```
+
+It covers code that uses the registers directly, with both kinds of registers: status and data
+(F1, F2, F4, L1), and those with `ICR` (F0, F3, F7, G0, G4, H7, L4). If something may clear the
+flag that cannot be seen, it is a note. [Details](FINDINGS.md#overruns-that-stay).
+
+The sixth is a main stack that is too small when interrupts interrupt each other. Only
 the ELF is needed; `--su-dir` makes the stack sizes more exact. The web pages of
 puncover-rs show the same under **Interrupts**.
 
@@ -479,6 +494,7 @@ with `stackcheck ui` too. An entry covers only exactly that result:
 | `MISSING_HANDLER` | An interrupt is used, but has no handler | `interrupts` |
 | `RISKY_IN_ISR` | An interrupt handler can reach the heap, `printf` or a delay | `interrupts` |
 | `MISSING_VOLATILE` | A loop waits for an interrupt, but reads the variable only once or never | `interrupts`, `startup` |
+| `OVERRUN_NOT_CLEARED` | A serial interrupt of an STM32 can stay active for ever after a lost byte | `interrupts` |
 | `PRIORITY_TOO_HIGH` | A handler calls FreeRTOS but is too urgent for it | `interrupts` |
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
 | `DMA_UNREACHABLE` | A DMA buffer is in memory that the DMA cannot reach | `dma` |

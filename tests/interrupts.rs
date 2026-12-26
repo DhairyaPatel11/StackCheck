@@ -4,7 +4,7 @@ mod common;
 use common::{elf, func, halves, with_processor, Symbol, BASE};
 use stackcheck::cli;
 use stackcheck::elf::Elf;
-use stackcheck::interrupts::{check, Interrupts, Options, Priority};
+use stackcheck::interrupts::{check, Interrupts, Options, Priority, Row};
 use stackcheck::puncover::{collector::Collector, server, Mode};
 use stackcheck::verify::Status;
 
@@ -521,4 +521,35 @@ fn a_wait_that_reads_once_never_ends() {
     // Without line numbers, this could also be a stop on purpose.
     assert_eq!(found(word, stop, false), (Status::Ok, true));
     assert_eq!(found(nothing, stop, false), (Status::Ok, false));
+}
+
+/// Real compiler output of `examples/overrun/firmware.c`.
+#[test]
+fn overruns_that_stay_are_found() {
+    let elf = Elf::read("examples/build/overrun/firmware.elf").unwrap();
+    let options = |skipped: &[&str]| Options {
+        skipped: skipped.iter().map(|s| (*s).to_owned()).collect(),
+        ..Default::default()
+    };
+    let bad = |skipped: &[&str]| -> Vec<String> {
+        let found = check(&elf, None, &options(skipped)).unwrap();
+        let is = |r: &&Row| {
+            r.issues
+                .iter()
+                .any(|i| i.status == Status::OverrunNotCleared)
+        };
+        found
+            .rows
+            .iter()
+            .filter(is)
+            .map(|r| r.handler.clone())
+            .collect()
+    };
+    assert_eq!(bad(&[]), ["bad_data_only", "bad_in_a_function"]);
+    assert_eq!(bad(&["bad_data_only"]), ["bad_in_a_function"]);
+    let found = check(&elf, None, &options(&[])).unwrap();
+    for row in &found.rows {
+        let noted = row.notes.iter().any(|n| n.contains("was not counted"));
+        assert_eq!(noted, row.handler.starts_with("note_"), "{row:?}");
+    }
 }

@@ -54,6 +54,7 @@ fn every_problem_is_in_every_output() {
         "dma",
         "crash",
         "waits",
+        "overrun",
     ] {
         let path = format!("examples/build/{example}/firmware.elf");
         let (github, code) = run(&["check", &path, "--format", "github"]);
@@ -153,4 +154,27 @@ fn the_last_known_line_on_the_way_counts() {
     // Inlined code can be from anywhere in the file.
     assert_ne!(later.line, start.line);
     assert_eq!(place("no such function", Vec::new()), None);
+}
+
+/// The stored firmware must not name folders of the computer it was built on.
+#[test]
+fn stored_examples_name_no_folder_of_a_user() {
+    let mut open = vec![std::path::PathBuf::from("examples/build")];
+    let mut files = 0;
+    while let Some(folder) = open.pop() {
+        for item in std::fs::read_dir(folder).unwrap() {
+            let path = item.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+                continue;
+            }
+            let text = std::fs::read(&path).unwrap().to_ascii_lowercase();
+            for bad in ["\\users\\", "/users/", "/home/", "appdata"] {
+                let has = text.windows(bad.len()).any(|w| w == bad.as_bytes());
+                assert!(!has, "{} has {bad}", path.display());
+            }
+            files += 1;
+        }
+    }
+    assert!(files > 10);
 }

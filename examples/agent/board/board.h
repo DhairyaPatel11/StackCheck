@@ -36,7 +36,8 @@ void vPortYieldFromISR(void);
 #define portYIELD_FROM_ISR(woken) do { if (woken) vPortYieldFromISR(); } while (0)
 
 /* ---- The microcontroller ---- */
-typedef struct { volatile uint32_t SR, CR, DR; } Peripheral;
+/* In the order of a USART */
+typedef struct { volatile uint32_t SR, DR, BRR, CR; } Peripheral;
 #define ADC1 ((Peripheral *)0x40012000)
 #define USART1 ((Peripheral *)0x40011000)
 #define GPIOD ((Peripheral *)0x40020C00)

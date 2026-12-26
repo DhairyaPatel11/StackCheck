@@ -176,6 +176,7 @@ fn exit_codes_are_as_on_the_page() {
         "pointers",
         "task-stacks",
         "waits",
+        "overrun",
     ];
     // Each check can fail.
     let report = |name: &str| format!("examples/build/name-collision/{name}");
@@ -189,6 +190,7 @@ fn exit_codes_are_as_on_the_page() {
         &["dma", &elf("dma"), "--mcu", "STM32F407VG"],
         &["heap", &elf("heap")],
         &["startup", &elf("waits")],
+        &["check", &elf("overrun")],
         &["memory", &interrupts, "--flash", "16", "--ram", "16"],
         &["map", "tests/data/too-big.map.txt"],
         &["compare", &elf("heap"), &elf("task-stacks")],

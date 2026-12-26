@@ -214,6 +214,12 @@ select { max-width: 100%; }
 .leaf.head .n { font-family: inherit; font-size: 12px; }
 @media (max-width: 900px) { .boxes { aspect-ratio: 5 / 4; } }
 @media (max-width: 600px) {
+    /* The result gets a line of its own, or it would be outside the screen. */
+    .handlers tr { display: grid; grid-template-columns: minmax(0, 1fr) 56px 88px 52px; border-bottom: 1px solid var(--rule); }
+    .handlers td, .handlers th { border: 0; padding-left: 4px; padding-right: 4px; overflow-wrap: anywhere; }
+    .handlers td:last-child { grid-column: 1 / -1; }
+    .handlers th:last-child { display: none; }
+    .handlers thead, .handlers tbody { display: block; }
     .calls summary, .calls .leaf { grid-template-columns: minmax(120px, 1fr) 38px 44px 58px; gap: 0 6px; padding: 3px 4px; min-width: 300px; }
     .calls .what { --step: 0.5em; }
     .tree:not(.calls) summary, .tree:not(.calls) .leaf { grid-template-columns: minmax(120px, 1fr) 64px 64px; min-width: 300px; }

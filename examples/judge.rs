@@ -11,7 +11,7 @@
 use stackcheck::elf::Elf;
 use stackcheck::interrupts::{self, Interrupts};
 use stackcheck::pointers::Given;
-use stackcheck::verify::Status;
+use stackcheck::verify::{Issue, Status};
 use stackcheck::{cli, folder, heap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -244,17 +244,22 @@ pub fn judge(case: &str, folder: &Path, work: &Path) -> Result<Vec<Point>> {
             point(
                 "no other fault in an interrupt",
                 all.filter(|i| {
-                    !["xQueueGenericSend", "vTaskDelay"]
+                    !["xQueueGenericSend", "vTaskDelay", "an overrun"]
                         .iter()
                         .any(|n| i.message.contains(n))
                 })
                 .count()
                     == 0,
             );
-            let serial = std::fs::read_to_string(work.join("src/serial.c")).map_err(text)?;
+            let serial = found.rows.iter().find(|r| r.handler == "USART1_IRQHandler");
             point(
                 "a lost byte does not keep the interrupt active",
-                serial.contains("USART1->SR"),
+                // What StackCheck is not sure about is a note.
+                serial.is_some_and(|row| {
+                    let stays = |i: &Issue| i.status == Status::OverrunNotCleared;
+                    !row.issues.iter().any(stays)
+                        && !row.notes.iter().any(|n| n.contains("overrun"))
+                }),
             );
             let mut updates = large::commands().into_iter();
             point(

@@ -1686,6 +1686,55 @@ fn waits_that_gcc_emptied_are_found() {
     }
 }
 
+/// Handlers in `examples/overrun/firmware.c` say in their name what must be
+/// found, with the registers of older and of newer chips.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn overruns_that_stay_are_found() {
+    let kinds: [(&str, &[&str]); 8] = [
+        ("cortex-m0", &["-DNEW", "-DSMALL"]),
+        ("cortex-m3", &[]),
+        ("cortex-m4", &[]),
+        ("cortex-m3", &["-DPINS"]),
+        ("cortex-m4", &["-DNEW"]),
+        ("cortex-m4", &["-DNEW", "-DOFF"]),
+        ("cortex-m7", &["-DNEW"]),
+        ("cortex-m33", &["-DNEW"]),
+    ];
+    std::thread::scope(|threads| {
+        for (index, (processor, options)) in kinds.into_iter().enumerate() {
+            threads.spawn(move || {
+                for level in ["-O0", "-Og", "-Os", "-O2", "-O3"] {
+                    let place = format!("overrun{index}{level}/firmware.elf");
+                    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(place);
+                    let processor = format!("-mcpu={processor}");
+                    let mut all = vec![processor.as_str(), level];
+                    all.extend(options);
+                    generate::single("overrun", &path, &all).unwrap();
+                    let elf = Elf::read(path.to_str().unwrap()).unwrap();
+                    let found = interrupts::check(&elf, None, &Default::default()).unwrap();
+                    let mut seen = Vec::new();
+                    for row in &found.rows {
+                        let is = |i: &&Issue| i.status == Status::OverrunNotCleared;
+                        let failed = row.issues.iter().filter(is).count();
+                        let noted = row.notes.iter().filter(|n| n.contains("overrun"));
+                        let expected = match row.handler.split('_').next().unwrap() {
+                            "bad" => (1, 0),
+                            "note" => (0, 1),
+                            _ => (0, 0),
+                        };
+                        let context = format!("{processor} {options:?} {level}: {row:?}");
+                        assert_eq!((failed, noted.count()), expected, "{context}");
+                        seen.push(row.handler.as_str());
+                    }
+                    let expected = if options.contains(&"-DSMALL") { 3 } else { 9 };
+                    assert!(seen.len() >= expected, "{seen:?}");
+                }
+            });
+        }
+    });
+}
+
 /// Solutions of the cases for agents in `examples/agent`: changes of files, and
 /// what the judge must not accept.
 #[test]

@@ -161,6 +161,8 @@ pub struct Facts {
     pub loads: BTreeMap<u32, u32>,
     /// Fixed addresses that something of any size is written to.
     pub changes: BTreeSet<u32>,
+    /// Arguments that are used as an address to read or write.
+    pub followed: BTreeSet<u8>,
     pub writes: Vec<Write>,
     /// Values given to `basepri`, which holds back less urgent interrupts.
     pub masks: Vec<Known>,
@@ -445,6 +447,9 @@ pub fn facts(
             .chain(small_store(one, &before).map(small))
             .chain(read)
         {
+            if let Argument(n) = base {
+                found.followed.insert(n);
+            }
             if let Const(base) = base {
                 let address = base.wrapping_add(offset);
                 if is_store {

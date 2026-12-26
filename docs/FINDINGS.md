@@ -691,6 +691,40 @@ Tried with [examples/waits](../examples/waits/firmware.c) for Cortex-M0 and M4 a
 `-Os`, `-O2` and `-O3`. Not found: such a loop in `main`, and removed variables without `-g` or
 in C++ classes and namespaces.
 
+## Overruns that stay
+
+`OVERRUN_NOT_CLEARED` came from the trials with [AI agents](#ai-agents), where 5 of 12 did not
+notice this fault. ST's users report it often, such as
+[for the STM32H743](https://community.st.com/t5/stm32-mcus-embedded-software/serial-interrupts-call-usart1-irqhandler-continuously-how-do-i/td-p/260894)
+and [the F767](https://community.st.com/stm32-mcus-products-25/nucleo-f767zi-system-freeze-upon-uart-ore-interrupt-65951).
+There it also says that an overrun starts the interrupt that is meant for received bytes. ST's
+reference manuals were not read for this.
+
+How the flag is cleared is from ST's files: by reading `SR` and then `DR`
+([F4](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/master/Inc/stm32f4xx_hal_uart.h)),
+or by writing `ORECF` to `ICR`
+([F7](https://github.com/STMicroelectronics/stm32f7xx-hal-driver/blob/master/Inc/stm32f7xx_hal_uart.h)).
+The interrupt numbers were compared with ST's headers for the F0, F4, F7, L1 and L4. Those of the
+other families are assumed to be the same.
+
+A port is recognised by its address and its interrupt number together. Only the newer registers
+reach further than `0x18`, and that tells the two kinds apart. In the F1, pins have the address
+that USART1 has in the F4, so a handler that uses both is not judged there.
+
+`examples/overrun` has handlers with and without the fault. With GCC 11.3, eight kinds of
+processor and registers, and `-O0`, `-Og`, `-Os`, `-O2` and `-O3`, all 40 builds gave exactly
+the expected results. It was not tried on a board.
+
+It is a note, not a problem, if the handler also writes `CR1`, gives the port to another function, or
+calls something unknown, or if some code may switch overruns off (`OVRDIS`). Not covered:
+
+- a port that is only given as a pointer, as in ST's HAL and LL or in many C++ classes. ST's HAL
+  clears the flag in its own handler
+- a handler for an interrupt that several ports share, if it chooses the port at run time
+- reading in the main loop without an interrupt, which cannot freeze
+- H5, U5, WB and other families with other interrupt numbers, and other makers
+- a handler that reads the status only sometimes. Reading it anywhere counts
+
 ## Why something is in the firmware
 
 `stackcheck why` was compared with the linker in two ways, with GCC 11.3:
@@ -794,7 +828,8 @@ each are too few to rely on, and it was one project, with generated modules that
 - The lost byte was not planned. The interrupt never read the status register, so an overrun
   would keep it active. Agents found that by reading. The judge has asked for it since round 1,
   so what counts as right was completed after the first solutions were known.
-- StackCheck does not look for that. In round 1, two of three agents that used it stopped at what
+- StackCheck did not look for that. [Now it does](#overruns-that-stay), but no agent has tried
+  it since. In round 1, two of three agents that used it stopped at what
   it reported. `check` now says that its list is not every possible fault. In round 2, one of three
   still stopped there, and so did two of three without StackCheck. Whether the sentence helps is
   not known.
