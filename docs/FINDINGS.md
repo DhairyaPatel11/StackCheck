@@ -441,7 +441,32 @@ a board.
 Not covered: other makers' chips, `HAL_I2C_Mem_*_DMA` and others whose buffer is not in a
 register (always `UNKNOWN_BUFFER`, if it matters), registers whose address is only known at
 run time, and the controllers inside Ethernet and USB. For the H7, it is not known which HAL
-calls use the BDMA, and whether the data cache is handled is not checked.
+calls use the BDMA.
+
+### The data cache
+
+The Cortex-M7 in the STM32F7 and H7 can keep RAM in a data cache, which the DMA does not see
+([ST](https://community.st.com/t5/stm32-mcus/dma-is-not-working-on-stm32h7-devices/ta-p/49498)).
+The cache is discarded in lines of 32 bytes, so a neighbour of a buffer
+[can lose its value](https://community.st.com/t5/stm32-mcus-products/maintaining-cpu-data-cache-coherence-for-dma-buffers/td-p/95746).
+
+- The cache counts as on if one function writes both `CCR` and `DCISW`, as
+  `SCB_EnableDCache` does.
+- `CACHE_NOT_HANDLED`: nothing in the firmware writes the cache back or discards it by any of
+  the other registers. If some code does, whether it does so for each buffer is not checked.
+- `CACHE_LINE_SHARED`: another variable lies in the first or last line of a buffer that is
+  received. Whether it is written during a transfer is not checked, and neither is how much of
+  the buffer is used.
+- If any region of the memory protection unit is set, both are only notes. New STM32CubeMX
+  projects for the H7 often set one, so there you get notes.
+- The RAM next to the processor has no cache: 128 KB in the H7, F76 and F77, 64 KB in the other
+  F7. Buffers inside a structure, on the stack of a task or in external memory are not judged.
+
+`tests/data/cache.c` has 12 buffers. Built in five variants at six levels and judged for three
+microcontrollers, all 90 results were as expected. The cache code there imitates
+`core_cm7.h`. With ARM's own file (CMSIS 5.0.5) in its place, all 45 builds were judged right:
+nine variants, with each way to discard or write back the cache, at five levels. A real project
+and a chip were not tried.
 
 ### Mistakes found by trying to fool it
 

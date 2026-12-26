@@ -13,6 +13,9 @@ use crate::{err, mcu, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+mod cache;
+use cache::Cache;
+
 /// Steps through callers. Real firmware needs a few.
 const MAX_STEPS: usize = 200_000;
 
@@ -433,7 +436,8 @@ struct Firmware<'a> {
     callers: HashMap<u32, Vec<(u32, [Known; 4])>>,
     stored: BTreeSet<u32>,
     steps: usize,
-    found: BTreeSet<(u32, String, bool, Place)>,
+    /// Function, user, whether it is the BDMA, whether the DMA writes to it
+    found: BTreeSet<(u32, String, bool, bool, Place)>,
 }
 
 /// A buffer whose address is not known yet.
@@ -443,6 +447,8 @@ struct Open {
     value: Known,
     user: String,
     basic: bool,
+    /// The DMA writes to it, as far as the name of the user says.
+    receives: bool,
     /// Only matters if it turns out to be in the wrong memory.
     optional: bool,
     /// Address of the register that gets it, if that is still open too.
@@ -458,7 +464,12 @@ pub fn check(elf: &Elf, chosen: Option<&str>, skipped: &[String]) -> Result<Dma>
     let mut firmware = Firmware::read(elf);
     let (family, chip) = match chosen {
         Some(name) => {
-            let known = mcu::find(name).map_or(name.to_owned(), |mcu| mcu.name);
+            // `STM32F7` alone could be any of them, not only the one in the list.
+            let whole = |mcu: &mcu::Mcu| {
+                Family::of(name).is_none() || name.to_ascii_uppercase().starts_with(&mcu.name)
+            };
+            let known = mcu::find(name).ok().filter(whole);
+            let known = known.map_or(name.to_owned(), |mcu| mcu.name);
             let Some(family) = Family::of(&known) else {
                 return err(format!(
                     "{known}: which memory its DMA reaches is only known for STM32 F0, F1, F2, F3, F4, F7, G0, G4, H7 and L4"
@@ -474,8 +485,8 @@ pub fn check(elf: &Elf, chosen: Option<&str>, skipped: &[String]) -> Result<Dma>
     firmware.search(family);
 
     let mut rows: Vec<Row> = Vec::new();
-    let judge = Judge::new(&firmware, family);
-    for (function, user, basic, place) in &firmware.found {
+    let judge = Judge::new(&firmware, family, &chip);
+    for (function, user, basic, receives, place) in &firmware.found {
         let function = firmware.functions.get(function);
         let mut row = Row {
             function: function.map_or("?".into(), |f| f.name.clone()),
@@ -486,6 +497,7 @@ pub fn check(elf: &Elf, chosen: Option<&str>, skipped: &[String]) -> Result<Dma>
             notes: Vec::new(),
         };
         judge.judge(&mut row, place, *basic);
+        judge.cache(&mut row, place, *receives);
         if !rows.contains(&row) {
             rows.push(row);
         }
@@ -499,8 +511,11 @@ pub fn check(elf: &Elf, chosen: Option<&str>, skipped: &[String]) -> Result<Dma>
     rows.sort_by(|a, b| (&a.function, &a.user, a.address).cmp(&(&b.function, &b.user, b.address)));
     let mut notes = Vec::new();
     if !rows.is_empty() {
-        if matches!(family, Some(Family::H7 | Family::F7)) {
-            notes.push("This processor has a data cache. Whether it is cleaned before and invalidated after a transfer is not checked.".to_owned());
+        match judge.cache {
+            Some(Cache { regions: true, .. }) => notes.push("The data cache is on, and the memory protection unit is used, which can keep buffers out of the cache. Which ones was not checked.".to_owned()),
+            Some(Cache { care: true, .. }) => notes.push("The data cache is on. Whether it is written back before a transfer and discarded after one was not checked for each buffer.".to_owned()),
+            None if matches!(family, Some(Family::H7 | Family::F7)) => notes.push("This processor has a data cache, but no code that switches it on was found.".to_owned()),
+            _ => {}
         }
         if family == Some(Family::H7) {
             notes.push("LPUART1, SPI6, I2C4 and others can use the BDMA, which only reaches the RAM at 0x38000000. For HAL functions, it is not known which controller they use.".to_owned());
@@ -626,30 +641,36 @@ impl<'a> Firmware<'a> {
             };
             let calls = self.callers.get(address).cloned().unwrap_or_default();
             for (caller, given) in calls {
-                let open = |value| Open {
+                let open = |value, argument| Open {
                     function: caller,
                     value,
                     user: plain.to_owned(),
                     basic: false,
+                    receives: cache::receives(plain, argument),
                     optional: false,
                     register: None,
                 };
                 // A copy that the compiler made may take other arguments.
                 if arguments.is_empty() || function.name != plain {
                     let reason = format!("how {} gets its buffer cannot be read", function.name);
-                    self.found
-                        .insert((caller, plain.to_owned(), false, Place::Unknown(reason)));
+                    self.found.insert((
+                        caller,
+                        plain.to_owned(),
+                        false,
+                        false,
+                        Place::Unknown(reason),
+                    ));
                     continue;
                 }
                 for argument in arguments {
-                    self.follow(open(given[usize::from(argument & 3)]), family);
+                    self.follow(open(given[usize::from(argument & 3)], *argument), family);
                 }
             }
             if self.stored.contains(address) {
                 let reason = "its address is stored, so it may be called through a pointer";
                 let place = Place::Unknown(reason.into());
                 self.found
-                    .insert((*address, plain.to_owned(), false, place));
+                    .insert((*address, plain.to_owned(), false, false, place));
             }
         }
         // Registers that are written without a library.
@@ -664,6 +685,7 @@ impl<'a> Firmware<'a> {
                     value: store.value,
                     user: "DMA register".into(),
                     basic: false,
+                    receives: false,
                     optional: false,
                     register: Some((store.base, store.offset)),
                 };
@@ -680,8 +702,13 @@ impl<'a> Firmware<'a> {
             self.steps += 1;
             if self.steps > MAX_STEPS {
                 let reason = "the firmware has too many calls to follow".to_owned();
-                self.found
-                    .insert((open.function, open.user, false, Place::Unknown(reason)));
+                self.found.insert((
+                    open.function,
+                    open.user,
+                    false,
+                    false,
+                    Place::Unknown(reason),
+                ));
                 return;
             }
             let mut passed_on = false;
@@ -747,7 +774,7 @@ impl<'a> Firmware<'a> {
                     _ => !open.optional,
                 };
                 if counts {
-                    let found = (open.function, open.user, open.basic, place);
+                    let found = (open.function, open.user, open.basic, open.receives, place);
                     self.found.insert(found);
                 }
                 continue;
@@ -759,8 +786,13 @@ impl<'a> Firmware<'a> {
             if hidden && !open.optional && open.register.is_none() {
                 let reason = "its caller gives it the buffer, and not all calls were found";
                 let place = Place::Unknown(reason.into());
-                self.found
-                    .insert((open.function, open.user.clone(), open.basic, place));
+                self.found.insert((
+                    open.function,
+                    open.user.clone(),
+                    open.basic,
+                    open.receives,
+                    place,
+                ));
             }
             for (caller, given) in calls {
                 let see = |value: Known| value.in_caller(self.elf, &given);
@@ -801,10 +833,13 @@ struct Judge<'a> {
     other_stacks: bool,
     /// Memory that the DMA cannot reach holds something of this firmware.
     in_use: Option<String>,
+    chip: String,
+    /// `None`: no data cache that is on
+    cache: Option<Cache>,
 }
 
 impl<'a> Judge<'a> {
-    fn new(firmware: &Firmware<'a>, family: Option<Family>) -> Self {
+    fn new(firmware: &Firmware<'a>, family: Option<Family>, chip: &str) -> Self {
         let elf = firmware.elf;
         let used = firmware.addresses();
         let parts = elf.memory_parts();
@@ -846,6 +881,61 @@ impl<'a> Judge<'a> {
             stack,
             other_stacks: has_rtos(elf) || firmware.sets_task_stack(),
             in_use,
+            chip: chip.to_owned(),
+            cache: cache::find(firmware.facts.values()),
+        }
+    }
+
+    /// Whether the DMA and the program can see different contents.
+    fn cache(&self, row: &mut Row, place: &Place, receives: bool) {
+        let (Some(family), Some(cache)) = (self.family, self.cache) else {
+            return;
+        };
+        let at = match place {
+            Place::At(at) => *at,
+            Place::Stack => match self.stack.filter(|_| !self.other_stacks) {
+                Some(stack) => stack - 1,
+                None => return,
+            },
+            Place::Unknown(_) => return,
+        };
+        let cached = cache::is_cached(family, &self.chip, at);
+        if cached == Some(false) || !row.issues.is_empty() {
+            return;
+        }
+        // Then it is only a possibility.
+        let open = match (cached, cache.regions) {
+            (_, true) => Some("unless the memory protection unit keeps it out of the cache"),
+            (None, _) => Some("if the microcontroller is not an STM32F76 or F77; --mcu settles it"),
+            _ => None,
+        };
+        let (status, message) = if !cache.care {
+            (
+                Status::CacheNotHandled,
+                format!("{} goes through the data cache, which is on, but no code writes the cache back or discards it. The DMA and the program then see different contents. Call SCB_CleanDCache_by_Addr before sending and SCB_InvalidateDCache_by_Addr before reading what was received, or keep the buffer out of the cache with the memory protection unit.", row.buffer),
+            )
+        } else if let (true, Place::At(_)) = (receives, place) {
+            let Some(near) = cache::neighbours(self.elf, at) else {
+                return;
+            };
+            let Some(first) = near.first() else { return };
+            let more = match near.len() {
+                1 => String::new(),
+                n => format!(" and {} more", n - 1),
+            };
+            (
+                Status::CacheLineShared,
+                format!("{} shares a cache line of 32 bytes with {first}{more}. If the program writes there during a transfer, that value or the received data is lost. Put __attribute__((aligned(32))) before the buffer, and make its size a multiple of 32.", row.buffer),
+            )
+        } else {
+            return;
+        };
+        match open {
+            Some(open) => {
+                let what = message.split(". ").next().unwrap_or_default();
+                row.notes.push(format!("{what}, {open}."));
+            }
+            None => row.issues.push(Issue::new(status, message)),
         }
     }
 

@@ -2,7 +2,7 @@
 
 mod common;
 use common::{elf, func, halves, with_processor, Symbol, BASE};
-use stackcheck::dma::{check, Dma, Family};
+use stackcheck::dma::{check, Dma, Family, Row};
 use stackcheck::elf::Elf;
 use stackcheck::verify::Status;
 use stackcheck::{cli, json};
@@ -239,4 +239,107 @@ fn the_folder_check_includes_it() {
     assert!(text.contains("--skip bad_uart leaves out"), "{text}");
     let (code, text) = run(&["check", EXAMPLE, "--skip=ok_stop"]);
     assert!(code != 0 && text.contains("--skip ok_stop"), "{text}");
+}
+
+const CONTROL: u32 = 0xe000_ed14;
+const DISCARD: u32 = 0xe000_ef60;
+const BY_ADDRESS: u32 = 0xe000_ef5c;
+const REGION: u32 = 0xe000_eda0;
+const NOTHING: u32 = 0x4001_1000;
+
+/// `start` gives `buffer` to the HAL, and then writes to three registers.
+/// `variables` have an address and a size.
+fn cached(
+    chip: &str,
+    buffer: u32,
+    registers: [u32; 3],
+    variables: &[(&'static str, u32, u32)],
+) -> Row {
+    let mut code = vec![
+        0x4904, // ldr r1, =buffer
+        0xf000, 0xf80f, // bl HAL_UART_Receive_DMA
+        0x4a04, 0x4b04, 0x4805, // ldr r2, r3 and r0
+        0x6011, 0x6019, 0x6001, // str r1, [r2], [r3] and [r0]
+        0x4770,
+    ];
+    for word in [buffer, registers[0], registers[1], registers[2]] {
+        code.extend([word as u16, (word >> 16) as u16]);
+    }
+    code.extend([0x4770, 0xbf00]);
+    let mut symbols = vec![func("start", 0, 36), func("HAL_UART_Receive_DMA", 36, 4)];
+    symbols.extend(variables.iter().map(|(name, value, size)| Symbol {
+        name,
+        value: *value,
+        size: *size,
+        info: 1 << 4 | 1,
+        section: 1,
+    }));
+    let elf = Elf::parse(with_processor(elf(&halves(&code), &symbols), 13, b'M')).unwrap();
+    let mut found = check(&elf, Some(chip), &[]).unwrap();
+    assert_eq!(found.rows.len(), 1, "{found:?}");
+    found.rows.remove(0)
+}
+
+#[test]
+fn the_data_cache_counts_if_it_is_on() {
+    let at = 0x2400_0040;
+    let one = [("rx", at, 64)];
+    let judge = |buffer, registers| cached("STM32H743ZI", buffer, registers, &one).status();
+    let on = [CONTROL, DISCARD, NOTHING];
+    assert_eq!(judge(at, on), Status::CacheNotHandled);
+    // The instruction cache, or nothing
+    let instructions = [CONTROL, 0xe000_ef50, NOTHING];
+    assert_eq!(judge(at, instructions), Status::Ok);
+    assert_eq!(judge(at, [NOTHING; 3]), Status::Ok);
+    // Something takes care of it, also by discarding everything
+    assert_eq!(judge(at, [CONTROL, DISCARD, BY_ADDRESS]), Status::Ok);
+    assert_eq!(judge(at, [CONTROL, DISCARD, DISCARD]), Status::Ok);
+    // The memory protection unit may keep it out.
+    let row = cached("STM32H743ZI", at, [CONTROL, DISCARD, REGION], &one);
+    assert_eq!(row.status(), Status::Ok);
+    assert!(row.notes[0].contains("unless the memory protection unit"));
+    // No RAM, so nothing changes there
+    assert_eq!(judge(0x0800_0000, on), Status::Ok);
+}
+
+#[test]
+fn the_ram_next_to_the_processor_has_no_cache() {
+    let on = [CONTROL, DISCARD, NOTHING];
+    let judge = |chip, at| cached(chip, at, on, &[("rx", at, 64)]);
+    let bad = Status::CacheNotHandled;
+    assert_eq!(judge("STM32F746ZG", 0x2000_0100).status(), Status::Ok);
+    assert_eq!(judge("STM32F746ZG", 0x2001_0100).status(), bad);
+    assert_eq!(judge("STM32F767ZI", 0x2001_0100).status(), Status::Ok);
+    assert_eq!(judge("STM32F767ZI", 0x2002_0100).status(), bad);
+    // Not known which one
+    let row = judge("STM32F7", 0x2001_0100);
+    assert_eq!(row.status(), Status::Ok);
+    assert!(row.notes[0].contains("--mcu"), "{row:?}");
+}
+
+#[test]
+fn a_shared_cache_line_is_found() {
+    let at = 0x2400_0040;
+    let judge = |buffer, variables: &[_]| {
+        let registers = [CONTROL, DISCARD, BY_ADDRESS];
+        cached("STM32H743ZI", buffer, registers, variables)
+    };
+    let bad = Status::CacheLineShared;
+    let row = judge(at, &[("rx", at, 40), ("next", at + 40, 4)]);
+    assert_eq!(row.status(), bad);
+    assert!(row.issues[0].message.contains("32 bytes with next."));
+    // The one before, which begins earlier than the line
+    let row = judge(at + 8, &[("before", at - 64, 68), ("rx", at + 8, 56)]);
+    assert_eq!(row.status(), bad, "{row:?}");
+    // Both ends are free
+    let near = [("before", at - 4, 4), ("rx", at, 40), ("next", at + 64, 4)];
+    assert_eq!(judge(at, &near).status(), Status::Ok);
+    let exact = [("rx", at, 64), ("next", at + 64, 4)];
+    assert_eq!(judge(at, &exact).status(), Status::Ok);
+    // A part of a structure, and nothing with a name
+    assert_eq!(
+        judge(at + 4, &[("rx", at, 40), ("next", at + 40, 4)]).status(),
+        Status::Ok
+    );
+    assert_eq!(judge(at, &[]).status(), Status::Ok);
 }

@@ -743,22 +743,32 @@ impl Pages<'_> {
             return String::new();
         };
         let mut out = format!(
-            "<h2>Buffers for DMA</h2>\n<p>{}</p>\n<table>\n<thead><tr><th>Buffer</th> \
-             <th class=\"n\">Address</th> <th>Given to</th> <th>In</th> <th width=\"40%\">Result</th></tr></thead>\n<tbody>\n",
+            "<h2>Buffers for DMA</h2>\n<p>{}</p>\n<table>\n<thead><tr><th>Buffer</th> <th>Result</th> \
+             <th class=\"n\">Address</th> <th>Given to</th> <th>In</th></tr></thead>\n<tbody>\n",
             text(&found.chip)
         );
         let row = |row: &dma::Row| {
             let lines = row.issues.iter().map(|i| &i.message).chain(&row.notes);
             let lines: String = lines
-                .map(|l| format!("<div class=\"muted\">{}</div>", text(l)))
+                .map(|l| {
+                    format!(
+                        "<div class=\"muted\" style=\"max-width: min(46rem, 80vw)\">{}</div>",
+                        text(l)
+                    )
+                })
                 .collect();
+            // Below the row, because the columns leave too little room.
+            let lines = match lines.is_empty() {
+                true => lines,
+                false => format!("<tr><td colspan=\"5\">{lines}</td></tr>\n"),
+            };
             format!(
-                "<tr><td class=\"name\">{}</td> <td class=\"n\">{}</td> <td>{}</td> <td>{}</td> <td>{}{lines}</td></tr>\n",
+                "<tr><td style=\"overflow-wrap: break-word\">{}</td> <td><nobr>{}</nobr></td> <td class=\"n\">{}</td> <td>{}</td> <td>{}</td></tr>\n{lines}",
                 text(&row.buffer),
+                mark(row.status()),
                 row.address.map_or("?".into(), |a| format!("0x{a:08x}")),
                 text(&row.user),
-                self.link(&row.function),
-                mark(row.status())
+                self.link(&row.function)
             )
         };
         out.extend(found.rows.iter().map(row));

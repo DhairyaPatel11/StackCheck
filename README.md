@@ -127,6 +127,17 @@ recognised by itself; name others with `--mcu`. If a buffer's place cannot be re
 matters, you get `UNKNOWN_BUFFER`; check it by hand and add `--skip FUNCTION`.
 `stackcheck check` includes all of this. [What is not covered](docs/FINDINGS.md#dma-buffers).
 
+The STM32F7 and H7 have a data cache, which the DMA does not see. If the firmware switches it
+on, you also get `CACHE_NOT_HANDLED` when nothing writes it back or discards it, and
+`CACHE_LINE_SHARED` when a received buffer shares 32 bytes with another variable:
+
+```text
+[CACHE_LINE_SHARED] start_receiving
+  rx_buffer shares a cache line of 32 bytes with counter. If the program writes there during a transfer, that value or the received data is lost. Put __attribute__((aligned(32))) before the buffer, and make its size a multiple of 32.
+```
+
+If the memory protection unit is used, these are only notes: it can keep buffers out of the cache.
+
 ## Is FreeRTOS's heap large enough?
 
 If FreeRTOS's heap is too small, `xTaskCreate` fails, and often nobody notices: the task
@@ -605,6 +616,8 @@ always fails the check, even when the reported path does not go through it.
 | `UNKNOWN_PRIORITY` | A handler calls FreeRTOS and its priority could not be read | `interrupts` |
 | `DMA_UNREACHABLE` | A DMA buffer is in memory that the DMA cannot reach | `dma` |
 | `UNKNOWN_BUFFER` | A DMA buffer's place is not known, and some memory in use would be wrong | `dma` |
+| `CACHE_NOT_HANDLED` | A DMA buffer goes through the Cortex-M7's data cache, and nothing writes the cache back or discards it | `dma` |
+| `CACHE_LINE_SHARED` | A received buffer shares 32 bytes of the data cache with another variable | `dma` |
 | `HEAP_TOO_SMALL` | FreeRTOS's heap cannot hold what is created | `heap` |
 | `HEAP_NOT_LOCKED` | Several tasks use `malloc`, and nothing locks its heap | `tasks`, `check` |
 | `HEAP_STUCK` | In a FreeRTOS task, `malloc` cannot get new memory and returns NULL | `tasks`, `check` |

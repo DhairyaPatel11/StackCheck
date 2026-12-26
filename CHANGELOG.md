@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `CACHE_NOT_HANDLED` and `CACHE_LINE_SHARED`: DMA buffers and the data cache of the STM32F7 and
+  H7. `dma --mcu STM32F7` no longer takes the one F7 in the list.
 - `FORMAT_NOT_SUPPORTED`: a format that newlib-nano leaves out. `%f` prints nothing without
   `-u _printf_float`; `%zu`, `%lld` and `%hhd` print letters and shift the values after them.
   Also found through log functions that pass a format on.

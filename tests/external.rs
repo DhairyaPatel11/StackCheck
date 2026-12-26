@@ -1562,3 +1562,62 @@ fn formats_that_newlib_nano_lacks_are_found() {
         }
     });
 }
+
+/// The names in `tests/data/cache.c` say what must be found if the data cache
+/// is on and taken care of.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn buffers_in_the_data_cache_are_judged() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cache");
+    std::fs::create_dir_all(&folder).unwrap();
+    let modes: [&[&str]; 5] = [
+        &[],
+        &["-DON"],
+        &["-DON", "-DCARE"],
+        &["-DON", "-DREGION"],
+        &["-DON", "-DCARE", "-DREGION"],
+    ];
+    let build = |level: &str| {
+        for (mode, options) in modes.iter().enumerate() {
+            let what = format!("{level} {options:?}");
+            let path = folder.join(format!("{level}{mode}.elf"));
+            let output = Command::new(format!("{prefix}gcc"))
+                .args(["-mcpu=cortex-m7", "-mthumb", level, "-ffreestanding"])
+                .args(["-nostdlib", "tests/data/cache.c", "-T"])
+                .args(["tests/data/cache.ld", "-lgcc", "-o"])
+                .arg(&path)
+                .args(*options)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let elf = Elf::read(path.to_str().unwrap()).unwrap();
+            for chip in [None, Some("STM32F746ZG"), Some("STM32F767ZI")] {
+                let found = stackcheck::dma::check(&elf, chip, &[]).unwrap();
+                assert_eq!(found.rows.len(), 12, "{what}: {found:?}");
+                for row in &found.rows {
+                    let shared = row.function.starts_with("shared_") && row.buffer != "tx";
+                    let expected = match mode {
+                        1 if row.function != "ok_not_cached" => Status::CacheNotHandled,
+                        2 if shared => Status::CacheLineShared,
+                        _ => Status::Ok,
+                    };
+                    assert_eq!(row.status(), expected, "{what}: {row:?}");
+                    let noted = row.notes.iter().any(|n| n.contains("memory protection"));
+                    let open = match mode {
+                        3 => row.function != "ok_not_cached",
+                        4 => shared,
+                        _ => false,
+                    };
+                    assert_eq!(noted, open, "{what}: {row:?}");
+                }
+            }
+        }
+    };
+    let build = &build;
+    std::thread::scope(|scope| {
+        for level in ["-O0", "-Og", "-O1", "-Os", "-O2", "-O3"] {
+            scope.spawn(move || build(level));
+        }
+    });
+}

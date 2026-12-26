@@ -36,6 +36,7 @@
 | v0.29 | The calls in a dump of the stack | done |
 | v0.30 | `malloc` without a right limit | done |
 | v0.31 | Formats of `printf` and `scanf` that newlib-nano leaves out | done |
+| v0.32 | DMA buffers and the data cache (STM32F7 and H7) | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -46,8 +47,7 @@ needs only ARM GCC to test.
 
 | | Problem | Seen in the firmware as |
 |---|---|---|
-| 1 | Two DMA buffers share a cache line (Cortex-M7) | Their addresses |
-| 2 | The web pages cannot be shared | A folder of HTML files |
+| 1 | The web pages cannot be shared | A folder of HTML files |
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.
