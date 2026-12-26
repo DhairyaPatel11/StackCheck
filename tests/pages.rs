@@ -1,5 +1,7 @@
 //! The web pages that show what `stackcheck check` finds.
 
+mod common;
+
 use stackcheck::elf::Elf;
 use stackcheck::folder::{self, Options};
 use stackcheck::mcu;
@@ -128,6 +130,117 @@ fn a_function_shows_its_stack_before_its_code() {
     let address = address.replace('<', "%3C").replace('>', "%3E");
     let text = page(&model, &address);
     assert!(text.contains("Stack with calls") && text.contains("<h2>Instructions"));
+}
+
+fn function(model: &Collector, name: &str) -> String {
+    let id = model.named(name).unwrap();
+    let address = format!("/path/{}/", model.symbols[id].qualified_name());
+    page(model, &address.replace('<', "%3C").replace('>', "%3E"))
+}
+
+/// Text of the rows of the call tree, without tags.
+fn calls(page: &str) -> Vec<String> {
+    let Some((_, tree)) = page.split_once("<div class=\"tree calls\">") else {
+        return Vec::new();
+    };
+    let end = tree.find("<h2>").unwrap();
+    let rows = tree[..end].lines().filter(|l| l.contains("class=\"what\""));
+    rows.map(|line| {
+        let parts = line.split('<').filter_map(|p| p.split_once('>'));
+        let text: String = parts.map(|(_, t)| t).collect();
+        text.trim().to_owned()
+    })
+    .collect()
+}
+
+/// Functions with their own stack and what they call.
+fn model_of(functions: &[(&str, u64, &[usize])]) -> Collector {
+    let symbols: Vec<_> = functions
+        .iter()
+        .enumerate()
+        .map(|(at, (name, _, _))| common::func(Box::leak((*name).into()), 4 * at as u32, 4))
+        .collect();
+    let file = common::with_processor(common::elf(&[0; 4096], &symbols), 13, b'M');
+    let mut model = Collector::from_elf(Elf::parse(file).unwrap(), None).unwrap();
+    let ids: Vec<usize> = functions
+        .iter()
+        .map(|(name, _, _)| model.named(name).unwrap())
+        .collect();
+    for id in &ids {
+        model.symbols[*id].callees.clear();
+        model.symbols[*id].callers.clear();
+    }
+    for (id, (_, stack, callees)) in ids.iter().zip(functions) {
+        model.symbols[*id].stack_size = Some(*stack);
+        model.symbols[*id].stack_qualifiers = "static".into();
+        for to in *callees {
+            model.symbols[*id].callees.push(ids[*to]);
+            model.symbols[ids[*to]].callers.push(*id);
+        }
+    }
+    model.build_call_trees();
+    model
+}
+
+#[test]
+fn the_calls_below_are_a_tree() {
+    let model = model_of(&[
+        ("top", 8, &[1, 2]),
+        ("small", 16, &[3]),
+        ("big", 100, &[3]),
+        ("shared", 24, &[4]),
+        ("end", 0, &[]),
+    ]);
+    let text = function(&model, "top");
+    let rows = calls(&text);
+    let expected = [
+        "Function Own So far With calls",
+        "top 8 8 132",
+        "big 100 108 124",
+        "shared 24 132 24",
+        "end 0 132 0",
+        "small 16 24 40",
+        "shared its calls are shown above 24 48 24",
+    ];
+    assert_eq!(rows, expected);
+    // Only the deepest calls are open.
+    assert_eq!(
+        text.matches("<details open><summary><span class=\"what\"")
+            .count(),
+        3
+    );
+    assert_eq!(
+        text.matches("<details").count(),
+        text.matches("</details>").count()
+    );
+    assert!(calls(&function(&model, "end")).is_empty());
+}
+
+#[test]
+fn the_call_tree_ends() {
+    // Recursion
+    let model = model_of(&[("a", 8, &[1]), ("b", 16, &[0, 2]), ("c", 4, &[])]);
+    let rows = calls(&function(&model, "a"));
+    let expected = [
+        "a recursion, counted once 8 8 &ge; 28",
+        "b recursion, counted once 16 24 &ge; 28",
+        "a recursion, counted once its calls are shown above 8 32 &ge; 28",
+        "c 4 28 4",
+    ];
+    assert_eq!(rows[1..], expected);
+
+    // Each function calls all later ones: far too many paths.
+    let later: Vec<Vec<usize>> = (0..90).map(|n| (n + 1..90).collect()).collect();
+    let names: Vec<String> = (0..90).map(|n| format!("f{n}")).collect();
+    let all: Vec<(&str, u64, &[usize])> = names
+        .iter()
+        .zip(&later)
+        .map(|(name, to)| (name.as_str(), 8, to.as_slice()))
+        .collect();
+    let rows = calls(&function(&model_of(&all), "f0"));
+    assert!(rows.len() < 400, "{}", rows.len());
+    assert!(rows[61].starts_with("f60 open it to see its calls 8 488 "));
+    assert!(rows.last().unwrap().ends_with("more, not shown here"));
 }
 
 #[test]

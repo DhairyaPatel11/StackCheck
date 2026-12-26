@@ -8,6 +8,7 @@
 //! Every difference between the two is a branch on [`Mode`].
 
 pub mod advice;
+mod calls;
 pub mod cli;
 pub mod collector;
 pub mod estimate;

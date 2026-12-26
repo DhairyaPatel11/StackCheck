@@ -42,6 +42,7 @@
 | v0.35 | A version number for the JSON output, and its format in the tests | done |
 | v0.36 | Cases with known answers for AI agents, and a judge | done |
 | v0.37 | Waits that GCC made into an empty endless loop | done |
+| v0.38 | A tree of the calls on the page of each function | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -61,7 +62,8 @@ measured stacks, and trying the MCP server with real AI clients.
 Meant to look like a datasheet, not a dashboard: exact numbers aligned to the right, thin
 rules, no score and no gauge. Taken from tools that embedded developers know:
 
-- [Ozone](https://www.segger.com/downloads/jlink/UM08025): totals marked as a lower bound
+- [Ozone](https://www.segger.com/downloads/jlink/UM08025): totals marked as a lower bound, and
+  a call graph that shows recursion and function pointers
 - [idf.py size](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/idf-size.html):
   used, free and total for each memory
 - [elfvis](https://merck.substack.com/p/elfvis-binary-size-treemap-viewer): sections at their true address

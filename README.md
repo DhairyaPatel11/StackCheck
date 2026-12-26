@@ -394,7 +394,8 @@ stackcheck deepest firmware.elf --top 10
 ```
 
 "At least" means that something below could not be counted, and the next line says what.
-On the web pages, the column **With calls** shows the same.
+On the web pages, the column **With calls** shows the same, and the page of a function has
+the tree of all its calls, with the stack at each step.
 
 ## Follow function pointers
 

@@ -205,11 +205,17 @@ select { max-width: 100%; }
 @media (prefers-color-scheme: dark) { :root { --box: #234258; } }
 .tree { background: var(--panel); border-top: 2px solid var(--strong-rule); border-bottom: 1px solid var(--strong-rule); margin: 0 0 16px; overflow-x: auto; }
 .tree summary, .leaf { display: grid; grid-template-columns: minmax(180px, 1fr) 80px 80px 140px 140px; gap: 0 12px; padding: 3px 10px; border-bottom: 1px solid var(--rule); color: var(--text); min-width: 660px; }
+.calls summary, .calls .leaf { grid-template-columns: minmax(200px, 1fr) 60px 70px 90px; min-width: 460px; }
 .tree summary:hover, .leaf:hover { background: var(--hover); }
-.tree .what { padding-left: calc(var(--in, 0) * 1.2em); overflow-wrap: anywhere; }
-.tree summary .what::before { content: "\25B8"; display: inline-block; width: 1.2em; color: var(--muted); }
+.tree .what { --step: 1.2em; position: relative; padding-left: calc(var(--in, 0) * var(--step) + 1.2em); overflow-wrap: anywhere; }
+.tree summary .what::before { content: "\25B8"; position: absolute; margin-left: -1.2em; color: var(--muted); }
 .tree details[open] > summary .what::before { content: "\25BE"; }
-.leaf .what::before { content: ""; display: inline-block; width: 1.2em; }
 .leaf.head { font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--strong-rule); }
 .leaf.head .n { font-family: inherit; font-size: 12px; }
 @media (max-width: 900px) { .boxes { aspect-ratio: 5 / 4; } }
+@media (max-width: 600px) {
+    .calls summary, .calls .leaf { grid-template-columns: minmax(120px, 1fr) 38px 44px 58px; gap: 0 6px; padding: 3px 4px; min-width: 300px; }
+    .calls .what { --step: 0.5em; }
+    .tree:not(.calls) summary, .tree:not(.calls) .leaf { grid-template-columns: minmax(120px, 1fr) 64px 64px; min-width: 300px; }
+    .tree:not(.calls) .what ~ .n ~ .n ~ span { display: none; }
+}

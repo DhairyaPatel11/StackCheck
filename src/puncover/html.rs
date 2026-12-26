@@ -771,6 +771,7 @@ impl Pages<'_> {
         let fixed = self.collector.mode == Mode::Fixed;
         if fixed {
             out += &worst;
+            out += &self.call_tree(id);
             out += &self.why_part(id);
             out += "<h2>Instructions</h2>\n";
         }
