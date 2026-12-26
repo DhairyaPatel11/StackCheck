@@ -469,7 +469,11 @@ pub fn show(
     save: Option<&str>,
 ) -> Result<String> {
     let model = |path: &str| -> Result<(PathBuf, Collector)> {
-        let mut found = folder::check(path, options)?.firmware;
+        let checks = folder::check(path, options)?;
+        for entry in &checks.not_accepted {
+            eprintln!("WARNING: {}", clean(entry));
+        }
+        let mut found = checks.firmware;
         if found.len() > 1 {
             let names: Vec<String> = found.iter().map(|f| format!("\n  {}", f.path)).collect();
             return err(format!(

@@ -1,5 +1,6 @@
 //! Command-line interface. Arguments in, text and exit code out.
 
+use crate::accepted::Accepted;
 use crate::elf::Elf;
 use crate::places::Places;
 use crate::puncover::{self, advice, collector::Collector};
@@ -24,6 +25,8 @@ USAGE
       --mcu NAME               also check that it fits on this chip or board
       --details                show the full results, not only the problems
       --su-dir DIR             use these .su files for all firmware
+      --accept FILE            results that you accept, as printed here, each with a
+                               line \"Reason: ...\"; they are listed, but do not fail
       --strict, --skip, --call, --recursion, --stack, --priority,
       --priority-bits          as for the single checks below
 
@@ -446,6 +449,7 @@ fn run_ui(rest: &[String]) -> Result<Outcome> {
             "--skip",
             "--call",
             "--recursion",
+            "--accept",
             "--port",
             "--save-pages",
             "--gcc-tools-base",
@@ -458,6 +462,7 @@ fn run_ui(rest: &[String]) -> Result<Outcome> {
         interrupts: args.interrupts()?,
         mcu: args.option("--mcu").map(mcu::find).transpose()?,
         su_dir: args.option("--su-dir").map(str::to_owned),
+        accepted: args.option("--accept").map(Accepted::read).transpose()?,
     };
     let path = args.positional.first().map_or(".", String::as_str);
     let open = args.option("--no-open-browser").is_none();
@@ -480,6 +485,7 @@ fn run_check(rest: &[String]) -> Result<Outcome> {
             "--skip",
             "--call",
             "--recursion",
+            "--accept",
             "--format",
         ],
         &["--json", "--strict", "--details"],
@@ -497,6 +503,7 @@ fn run_check(rest: &[String]) -> Result<Outcome> {
         interrupts: args.interrupts()?,
         mcu: args.option("--mcu").map(mcu::find).transpose()?,
         su_dir: args.option("--su-dir").map(str::to_owned),
+        accepted: args.option("--accept").map(Accepted::read).transpose()?,
     };
     let path = args.positional.first().map_or(".", String::as_str);
     let checks = folder::check(path, &options)?;
@@ -920,6 +927,7 @@ fn run_compare(rest: &[String]) -> Result<Outcome> {
             interrupts: args.interrupts()?,
             mcu: args.option("--mcu").map(mcu::find).transpose()?,
             su_dir: None,
+            ..folder::Options::default()
         };
         let before = folder::check(old, &options)?;
         let after = folder::check(new, &options)?;

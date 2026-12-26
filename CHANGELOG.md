@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `check --accept FILE` and `ui --accept FILE`: results that you accept, each with its reason.
+  They are listed, but do not fail. An entry covers exactly one result as it was printed.
 - `stackcheck ui --save-pages DIR` writes the web pages to a folder that opens without
   StackCheck, to send to someone or to keep with a build. Also in `puncover-rs`.
 - `CACHE_NOT_HANDLED` and `CACHE_LINE_SHARED`: DMA buffers and the data cache of the STM32F7 and

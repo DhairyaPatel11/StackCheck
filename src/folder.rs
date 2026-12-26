@@ -1,6 +1,7 @@
 //! `stackcheck check`: finds the firmware in a build folder and runs every
 //! check on it.
 
+use crate::accepted::{Accepted, Covered};
 use crate::elf::Elf;
 use crate::interrupts::{self, Interrupts};
 use crate::mcu::{self, Mcu, Need, Verdict};
@@ -34,6 +35,8 @@ pub struct Options {
     pub mcu: Option<Mcu>,
     /// Used for all firmware instead of the `.su` files that are found.
     pub su_dir: Option<String>,
+    /// Results that do not count as problems.
+    pub accepted: Option<Accepted>,
 }
 
 /// Files in build folders that are never linked firmware.
@@ -81,7 +84,12 @@ pub struct Checked {
     pub notes: Vec<String>,
     /// Checks that could not run, and why.
     pub failed: Vec<String>,
+    /// Problems that the user accepts. They are not in the lists above.
+    pub accepted: Vec<Covered>,
 }
+
+/// The name of what has the problems, the problems and the notes.
+type IssueList<'a> = (String, &'a mut Vec<Issue>, Option<&'a mut Vec<String>>);
 
 impl Checked {
     /// Every problem, with the name of what has it.
@@ -110,6 +118,35 @@ impl Checked {
         all
     }
 
+    /// The lists behind [`Checked::issues`].
+    pub(crate) fn issue_lists(&mut self) -> Vec<IssueList<'_>> {
+        let mut all: Vec<IssueList<'_>> = Vec::new();
+        for row in self.tasks.iter_mut().flatten() {
+            all.push((row.name(), &mut row.issues, Some(&mut row.notes)));
+        }
+        if let Some(found) = &mut self.interrupts {
+            for row in &mut found.rows {
+                let name = row.handler.clone();
+                all.push((name, &mut row.issues, Some(&mut row.notes)));
+            }
+            let main = &mut found.stack;
+            let name = "Main stack".to_owned();
+            all.push((name, &mut main.issues, Some(&mut main.notes)));
+        }
+        if let Some(found) = &mut self.heap {
+            let name = "FreeRTOS heap".to_owned();
+            all.push((name, &mut found.issues, Some(&mut found.notes)));
+        }
+        for row in self.startup.iter_mut().flat_map(|found| &mut found.rows) {
+            all.push((row.function.clone(), &mut row.issues, None));
+        }
+        for row in self.dma.iter_mut().flat_map(|found| &mut found.rows) {
+            let name = row.function.clone();
+            all.push((name, &mut row.issues, Some(&mut row.notes)));
+        }
+        all
+    }
+
     pub fn fits(&self) -> bool {
         self.fits.as_ref().map_or(true, |f| f.1 == Verdict::Fits)
     }
@@ -132,6 +169,8 @@ pub struct Checks {
     pub firmware: Vec<Checked>,
     /// Files that were not checked on purpose.
     pub left_out: Vec<String>,
+    /// Entries in the user's list that no result is like.
+    pub not_accepted: Vec<String>,
 }
 
 impl Checks {
@@ -222,6 +261,9 @@ pub fn check(path: &str, options: &Options) -> Result<Checks> {
             text += &format!("\nLeft out {reason}");
         }
         return err(text);
+    }
+    if let Some(accepted) = &options.accepted {
+        accepted.apply(&mut checks);
     }
     Ok(checks)
 }
@@ -414,6 +456,7 @@ fn firmware(paths: &[PathBuf], elf: Result<Elf>, found: &Found, options: &Option
         pointers: [0; 3],
         notes: Vec::new(),
         failed: Vec::new(),
+        accepted: Vec::new(),
     };
     let elf = match elf {
         Ok(elf) => elf,

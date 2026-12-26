@@ -8,6 +8,7 @@ pub use formats::{gcc, sarif};
 pub use sizes::{large, sizes};
 pub use why::{keepers, short_path, why, why_json, MEANING, NOTHING};
 
+use crate::accepted::Covered;
 use crate::builds::{self, Change, Pair, Problem};
 use crate::calls::Limits;
 use crate::compare::Row;
@@ -713,6 +714,7 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
                 ("passed", (checks.exit_code() == 0).into()),
                 ("firmware", firmware.into()),
                 ("left_out", checks.left_out.clone().into()),
+                ("not_accepted", checks.not_accepted.clone().into()),
             ]);
             return format!("{value}\n");
         }
@@ -731,6 +733,11 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
                 for note in f.failed.iter().chain(&f.notes) {
                     let _ = writeln!(out, "\n{}", cell(note));
                 }
+                for a in &f.accepted {
+                    let code = a.issue.status.code();
+                    let (name, reason) = (cell(&a.name), cell(&a.reason));
+                    let _ = writeln!(out, "\nAccepted {code} in {name}: {reason}");
+                }
                 for part in parts(f, format) {
                     out += "\n";
                     out += &part.replace("### StackCheck", "#### StackCheck");
@@ -738,6 +745,9 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
             }
             for left in &checks.left_out {
                 let _ = writeln!(out, "\nLeft out {}", cell(left));
+            }
+            for entry in &checks.not_accepted {
+                let _ = writeln!(out, "\n{}", cell(entry));
             }
             return out;
         }
@@ -756,6 +766,11 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
         }
         for note in &f.notes {
             let _ = writeln!(out, "  Note: {}", clean(note));
+        }
+        for a in &f.accepted {
+            let code = a.issue.status.code();
+            let (name, reason) = (clean(&a.name), clean(&a.reason));
+            let _ = writeln!(out, "  Accepted [{code}] {name}: {reason}");
         }
         if details {
             for part in parts(f, Format::Text) {
@@ -781,6 +796,9 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
     }
     for left in &checks.left_out {
         let _ = writeln!(out, "Left out {}", clean(left));
+    }
+    for entry in &checks.not_accepted {
+        let _ = writeln!(out, "{}", clean(entry));
     }
     let hidden: usize = checks.firmware.iter().map(hidden_notes).sum();
     if hidden > 0 && !details {
@@ -834,6 +852,7 @@ fn hidden_notes(f: &Checked) -> usize {
 /// One line for each check.
 fn summary(f: &Checked) -> Vec<(&'static str, String)> {
     let count = |all: usize, bad: usize| match bad {
+        0 if !f.accepted.is_empty() => format!("{all} checked, no new problems"),
         0 => format!("{all} checked, all right"),
         _ => format!("{all} checked, {bad} with problems"),
     };
@@ -957,6 +976,7 @@ pub fn brief(checks: &Checks) -> Value {
                 "not_checked",
                 f.failed.iter().map(|w| clean(w)).collect::<Vec<_>>().into(),
             ),
+            ("accepted", accepted_json(f)),
             ("notes", (hidden_notes(f) as u64).into()),
         ])
     };
@@ -975,7 +995,28 @@ pub fn brief(checks: &Checks) -> Value {
                 .collect::<Vec<_>>()
                 .into(),
         ),
+        (
+            "not_accepted",
+            checks
+                .not_accepted
+                .iter()
+                .map(|w| clean(w))
+                .collect::<Vec<_>>()
+                .into(),
+        ),
     ])
+}
+
+fn accepted_json(f: &Checked) -> Value {
+    let one = |a: &Covered| {
+        object([
+            ("where", clean(&a.name).into()),
+            ("result", a.issue.status.code().into()),
+            ("message", clean(&a.issue.message).into()),
+            ("reason", clean(&a.reason).into()),
+        ])
+    };
+    f.accepted.iter().map(one).collect::<Vec<_>>().into()
 }
 
 fn checked_json(f: &Checked) -> Value {
@@ -1017,6 +1058,7 @@ fn checked_json(f: &Checked) -> Value {
             ]),
         ),
         ("not_checked", f.failed.clone().into()),
+        ("accepted", accepted_json(f)),
         ("notes", f.notes.clone().into()),
     ])
 }

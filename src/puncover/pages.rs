@@ -442,6 +442,13 @@ impl Pages<'_> {
                 )
             }
         };
+        if !checked.accepted.is_empty() {
+            let _ = write!(
+                out,
+                " <span class=\"more\"><a href=\"/problems/\">{} accepted</a>.</span>",
+                checked.accepted.len()
+            );
+        }
         if let Some((name, fits)) = mcu {
             out += &verdict_of(fits, name);
         }
@@ -662,6 +669,20 @@ impl Pages<'_> {
                     out,
                     "<div class=\"finding\"><span class=\"is is-open\">NOT_CHECKED</span><p>{}</p></div>",
                     text(reason)
+                );
+            }
+        }
+        if kind.is_none() && !checked.accepted.is_empty() {
+            out += "<h2>Accepted</h2>\n";
+            for a in &checked.accepted {
+                let _ = writeln!(
+                    out,
+                    "<div class=\"finding\"><span class=\"muted\">{}</span> &nbsp;{}<p>{}</p>\
+                     <p>Accepted: {}</p></div>",
+                    a.issue.status.code(),
+                    self.link(&a.name),
+                    text(&a.issue.message),
+                    text(&a.reason)
                 );
             }
         }

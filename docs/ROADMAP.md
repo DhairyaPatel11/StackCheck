@@ -38,6 +38,7 @@
 | v0.31 | Formats of `printf` and `scanf` that newlib-nano leaves out | done |
 | v0.32 | DMA buffers and the data cache (STM32F7 and H7) | done |
 | v0.33 | The web pages as a folder of files | done |
+| v0.34 | A file with accepted results and their reasons | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -45,8 +46,8 @@
 
 The list of problems that people report and that firmware shows is done; ideas are welcome.
 
-Before 1.0: a declared public interface, a version number in the JSON output, stored examples
-of it in the tests, a file with accepted results and reasons.
+Before 1.0: a declared public interface, a version number in the JSON output, and stored
+examples of it in the tests.
 
 For the agent: a set of firmware
 projects with a known answer to measure how well an agent does.

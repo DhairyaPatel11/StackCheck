@@ -715,6 +715,20 @@ StackCheck counts what the first instructions of a Thumb function certainly push
 so it reports `UNDERREPORTED` for most of these in Puncover's reports. It misses
 frames set through a register on Cortex-M0, and ARM code.
 
+## Accepted results
+
+An entry for `--accept` is the text that `check` printed. That must fit again, or the file would
+be a nuisance, and nothing else may fit, or it would hide a fault. Measured with 92 firmware
+files that have problems, built with different options:
+
+- All 215 results were pasted back, each with a reason. All were accepted, and no file failed
+  because of one that was left.
+- In the examples, each entry was left out once. The check failed every time.
+- An entry for a stack that was too small by one byte less did not fit any more.
+
+Not measured: how often a message changes in the daily work on a firmware. After a new version
+of StackCheck with other words in a message, the entry must be copied again.
+
 ## Public firmware
 
 | Firmware | Symbols | Names | Ambiguous |

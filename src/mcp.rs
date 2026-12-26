@@ -5,6 +5,7 @@
 //! Clients up to version 2025-11-25 begin with `initialize`; from 2026-07-28
 //! on, every request names its version instead. Both work.
 
+use crate::accepted::Accepted;
 use crate::elf::Elf;
 use crate::json::{self, object, Value};
 use crate::puncover::{advice, collector::Collector};
@@ -273,7 +274,11 @@ impl Server {
 
     fn check(&self, given: &Given<'_>) -> Result<Value> {
         let path = self.path(given.text("path").unwrap_or("."))?;
-        let checks = folder::check(&path, &self.options(given)?)?;
+        let mut options = self.options(given)?;
+        if let Some(file) = given.text("accept") {
+            options.accepted = Some(Accepted::read(&self.path(file)?)?);
+        }
+        let checks = folder::check(&path, &options)?;
         if given.flag("details") {
             return json::parse(render::checks(&checks, true, Format::Json).as_bytes());
         }
@@ -443,6 +448,7 @@ const TOOLS: [Tool; 8] = [
         arguments: &[
             text("path", false, "Build folder or .elf file, relative to the root folder. Without it, the root folder."),
             MCU,
+            text("accept", false, "The user's file with accepted results, if the project has one. Never add an entry without asking the user."),
             Argument { name: "details", kind: Kind::Flag, needed: false, about: "Return the full results of each check. Long." },
         ],
     },

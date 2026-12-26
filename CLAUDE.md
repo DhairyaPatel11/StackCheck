@@ -37,6 +37,7 @@ output, `collector.rs` and `stack.rs` build the model, `estimate.rs` sizes funct
 - `interrupts` must never guess a priority: say `UNKNOWN_PRIORITY`. The names in `examples/interrupts/firmware.c` say what each handler must get.
 - `pointers` may say `KNOWN` only if no other target is possible. The names in `examples/pointers/firmware.c` say what each call must get.
 - `check` must never pass if a file or a check could not be read, and never mix `.su` files of two builds.
+- `accepted.rs`: an entry may only cover the result that was printed. When in doubt it is a problem.
 - Advice is a lead with a measured size. Never word it as certain, and check that good code is not listed.
 - A microcontroller needs a source for its sizes in docs/FINDINGS.md.
 - When in doubt, fail the check. A false pass is the worst bug this tool can have.

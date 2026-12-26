@@ -45,6 +45,33 @@ everything, and `FOLDER` can also be one `.elf` file.
 The exit code is 1 if any firmware has a problem, and 2 if there is no problem but
 something could not be checked. Reports are not looked at; use `verify` for those.
 
+### Results that you accept
+
+Some results are all right in your firmware, and you know why. Copy them from the output of
+`check` into a file, and write the reason under each:
+
+```text
+# accepted.txt
+[RISKY_IN_ISR] HardFault_Handler
+  printf is slow and can use the heap (HardFault_Handler -> printf), which another malloc or
+  free may be changing. Store the values and print them outside the interrupt.
+  Reason: the firmware has crashed anyway, and the board resets after it
+```
+
+```text
+stackcheck check build --accept accepted.txt
+```
+
+Accepted results are still listed, with their reason, but do not fail the check. This works
+with `stackcheck ui` too. An entry covers only exactly that result:
+
+- If its message changes, it is a problem again. A stack that is 30 B too small is not
+  covered by an entry for 20 B. Only addresses, files and lines may change.
+- If two results look the same, both need an entry.
+- Without a reason, the file is refused. An entry that nothing is like any more is named, so
+  that you can delete it.
+- Firmware that does not fit, or could not be checked, cannot be accepted.
+
 ## See it in the browser
 
 ```text
