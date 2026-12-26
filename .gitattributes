@@ -1,5 +1,7 @@
-* text=auto
+# The same line endings on every system; tests compare text
+* text=auto eol=lf
 *.elf binary
 *.su text eol=lf
 *.woff2 binary
+*.png binary
 tests/data/* text eol=lf

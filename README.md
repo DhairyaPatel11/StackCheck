@@ -1,18 +1,32 @@
 # StackCheck
 
+[![CI](https://github.com/DhairyaPatel11/StackCheck/actions/workflows/ci.yml/badge.svg)](https://github.com/DhairyaPatel11/StackCheck/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Finds the faults in ARM firmware that the compiler accepts: stacks that are too small, unsafe
 interrupts, buffers that the DMA cannot reach.**
 
 It reads only the compiled firmware. You need no board, no changes in your project, and no
 list of tasks. It is one offline program without dependencies.
 
+![The overview page: ten problems found, how much flash and RAM is used, and the tightest stacks](docs/images/overview.png)
+
+**Contents:** [Install](#install) · [Try it](#try-it) · [Check your firmware](#check-your-firmware) ·
+[What it finds](#what-it-finds) · [In the browser](#see-it-in-the-browser) · [More](#more) ·
+[Limits](#what-a-pass-does-not-mean) · [Development](#development)
+
 ## Install
 
-You need [Rust](https://rustup.rs). From this folder:
+You need [Rust](https://rustup.rs) 1.80 or newer, and git:
 
 ```text
-cargo install --path .
+git clone https://github.com/DhairyaPatel11/StackCheck
+cd StackCheck
+cargo install --locked --path .
 ```
+
+This installs two programs, `stackcheck` and `puncover-rs`. `cargo uninstall stackcheck` removes
+both. It is developed and tested on Windows; the tests also run on Linux in CI.
 
 ## Try it
 
@@ -62,7 +76,7 @@ result means and what to do. If a result is all right in your firmware,
 | Question | Command |
 |---|---|
 | Is the stack of each FreeRTOS or Zephyr task large enough? | [`tasks`](docs/CHECKS.md#check-every-task) |
-| Do interrupts call what they must not, or hang a loop? Is the main stack large enough? | [`interrupts`](docs/CHECKS.md#check-the-interrupts) |
+| Do interrupts call what they must not, hang a loop, or freeze after a lost byte? Is the main stack large enough? | [`interrupts`](docs/CHECKS.md#check-the-interrupts) |
 | Can the DMA reach its buffers, and does the data cache get in the way? | [`dma`](docs/CHECKS.md#check-the-dma-buffers) |
 | Is FreeRTOS's heap large enough? | [`heap`](docs/CHECKS.md#is-freertoss-heap-large-enough) |
 | Does it start without a debugger? | [`startup`](docs/CHECKS.md#find-what-keeps-the-firmware-from-starting) |
@@ -93,6 +107,8 @@ and RAM is left, the tightest stacks, every section at its true address, interru
 order of their priority, and the size and calls of every function. The search finds names,
 files and addresses. The pages follow the light or dark setting of your system, need no
 internet connection and run no scripts. They are read again when you build again.
+
+![The interrupts page: each handler with its priority, its stack and what is wrong with it](docs/images/interrupts.png)
 
 With `--gcc-tools-base C:/arm/bin/arm-none-eabi-` they also show the instructions of each
 function.
@@ -149,7 +165,10 @@ firmware. It needs ARM GCC, Puncover 0.8.0 and internet access; see
 [examples/generate.rs](examples/generate.rs) for the two settings. The third
 rebuilds the included examples.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the
+[changes](CHANGELOG.md).
 
-MIT licensed. puncover-rs is based on Puncover by Heiko Behrens; see
+## License
+
+[MIT](LICENSE). puncover-rs is based on Puncover by Heiko Behrens; see
 [THIRD-PARTY.md](THIRD-PARTY.md).

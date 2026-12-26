@@ -1,0 +1,16 @@
+name: Idea
+description: A fault that StackCheck could find, or something it could do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong, or what is missing?
+      description: For a new check, the fault as it happened, and how you found it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it be seen in the compiled firmware?
+      description: Leave it empty if you do not know. See docs/ROADMAP.md for what is planned.

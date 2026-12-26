@@ -1,0 +1,44 @@
+name: Wrong result
+description: StackCheck reports something that is fine, or misses a fault
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A missed fault (a wrong `OK`) is the most serious kind. For a crash or endless run caused
+        by a file, use **Security > Report a vulnerability** instead.
+        Everything here is public. An ELF contains your code, so prefer a small C example.
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The full command and what it printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What is right, and how do you know?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Code that shows it
+      description: A small C or C++ example, or the disassembly of the function.
+      render: c
+  - type: input
+    id: build
+    attributes:
+      label: Chip, compiler and options
+      placeholder: STM32F407VG, GCC 13.2, -O2 -mcpu=cortex-m4 -mthumb
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit of StackCheck, and your system
+      placeholder: e3b9d0a, Windows 11
+    validations:
+      required: true

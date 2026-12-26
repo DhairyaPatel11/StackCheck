@@ -1,5 +1,5 @@
 name: StackCheck
-description: Check a Puncover stack report against the ARM firmware it describes
+description: Find stacks that are too small, unsafe interrupts and other faults in compiled ARM firmware
 inputs:
   folder:
     description: Build folder. Finds all firmware in it and runs every check; needs no elf and no report

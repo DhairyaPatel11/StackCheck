@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
+- The README has pictures, and there are forms for reporting problems.
 - `OVERRUN_NOT_CLEARED`: a serial interrupt of an STM32 that reads the data, but never clears an
   overrun. One lost byte then keeps it active for ever.
 - On a phone, the page of the interrupts shows the results without scrolling to the side.

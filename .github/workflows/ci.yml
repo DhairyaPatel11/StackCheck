@@ -19,6 +19,16 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      # The same version as rust-version in Cargo.toml.
+      - run: rustup toolchain install 1.80 --profile minimal
+      - run: cargo +1.80 build --locked
+
   real-toolchain:
     runs-on: ubuntu-latest
     steps:
