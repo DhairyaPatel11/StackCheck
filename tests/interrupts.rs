@@ -134,6 +134,29 @@ fn kernel_firmware(name: &'static str, prefix: &[u16]) -> Elf {
     firmware([96, 88, 88, 88], &code, symbols)
 }
 
+/// Both mistakes at once, so that nobody solves only the first.
+#[test]
+fn the_priority_is_named_with_the_wrong_call() {
+    let message = |name, level| {
+        let mut options = Options::default();
+        options.priorities.push(("handler".into(), level));
+        options.priority_bits = Some(4);
+        let elf = kernel_firmware(name, &[]);
+        let found = check(&elf, None, &options).unwrap();
+        let mut issues = found.rows[0].issues.iter();
+        let issue = issues.find(|i| i.status == Status::NotFromIsr).unwrap();
+        issue.message.clone()
+    };
+    let both = message("xQueueReceive", 2);
+    let priority = "needs priority 5 or a larger number, and this interrupt has 2.";
+    assert!(both.contains("Use xQueueReceiveFromISR."), "{both}");
+    assert!(both.ends_with(priority), "{both}");
+    for (name, level) in [("xQueueReceive", 5), ("vTaskDelay", 2)] {
+        let text = message(name, level);
+        assert!(!text.contains("needs priority"), "{text}");
+    }
+}
+
 #[test]
 fn calls_that_only_tasks_may_make_are_found() {
     let status = |found: &Interrupts| found.rows[0].status();

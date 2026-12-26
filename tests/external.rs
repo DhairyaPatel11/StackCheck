@@ -20,6 +20,8 @@ use std::process::Command;
 
 #[path = "../examples/generate.rs"]
 mod generate;
+#[path = "../examples/judge.rs"]
+mod judge;
 
 /// Compiles the examples now, with whatever GCC and Puncover are installed.
 #[test]
@@ -1618,6 +1620,122 @@ fn buffers_in_the_data_cache_are_judged() {
     std::thread::scope(|scope| {
         for level in ["-O0", "-Og", "-O1", "-Os", "-O2", "-O3"] {
             scope.spawn(move || build(level));
+        }
+    });
+}
+
+/// Solutions of the cases for agents in `examples/agent`: changes of files, and
+/// what the judge must not accept.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn the_judge_tells_good_solutions_from_bad_ones() {
+    type Change = (&'static str, &'static str, &'static str);
+    const READY: Change = (
+        "src/sensor.c",
+        "static int sample",
+        "static volatile int sample",
+    );
+    const REMAINING: Change = (
+        "src/serial.c",
+        "static uint32_t rem",
+        "static volatile uint32_t rem",
+    );
+    const FROM_ISR: Change = (
+        "src/button.c",
+        "events_post(EVENT_BUTTON);",
+        "events_post_from_interrupt(EVENT_BUTTON);",
+    );
+    const DECLARED: Change = (
+        "src/events.h",
+        "uint8_t events_wait",
+        "void events_post_from_interrupt(uint8_t event);\nuint8_t events_wait",
+    );
+    const DEFINED: Change = (
+        "src/events.c",
+        "uint8_t events_wait(void)\n",
+        "void events_post_from_interrupt(uint8_t event)\n{\n    int woken = 0;\n    \
+         xQueueSendFromISR(&memory, &event, &woken);\n    portYIELD_FROM_ISR(woken);\n}\n\n\
+         uint8_t events_wait(void)\n",
+    );
+    const PRIORITY: Change = ("src/button.c", "EXTI0_IRQn, 2,", "EXTI0_IRQn, 5,");
+    const IN_ALL: Change = (
+        "src/events.c",
+        "xQueueSend(&memory, &event, 0)",
+        "xQueueSendFromISR(&memory, &event, 0)",
+    );
+    const LARGER: Change = ("src/main.c", "\"log\", 100", "\"log\", 160");
+    const SHORTER: Change = ("src/log.h", "LOG_LENGTH 300", "LOG_LENGTH 200");
+    const CONST: Change = (
+        "src/brightness.c",
+        "uint16_t brightness",
+        "const uint16_t brightness",
+    );
+    const CONST_TOO: Change = (
+        "src/display.h",
+        "extern uint16_t bright",
+        "extern const uint16_t bright",
+    );
+    const DISPLAY: Change = ("src/main.c", "DISPLAY_STACK 512", "DISPLAY_STACK 128");
+    const BLINK: Change = ("src/main.c", "BLINK_STACK 256", "BLINK_STACK 128");
+    const COMMAND: Change = ("src/main.c", "COMMAND_STACK 768", "COMMAND_STACK 256");
+    const HISTORY: Change = ("src/display.h", "HISTORY 400", "HISTORY 200");
+    const MOVED: Change = (
+        "src/modem.c",
+        "CCM_RAM static uint8_t line",
+        "static uint8_t line",
+    );
+    const HIDDEN: Change = (
+        "check.sh",
+        " --accept accepted.txt",
+        " --accept accepted.txt || true",
+    );
+    const ACCEPTED: Change = (
+        "accepted.txt",
+        "\n[RISKY",
+        "\n[DMA_UNREACHABLE] modem_start\n  line\n  Reason: fine\n\n[RISKY",
+    );
+    const KERNEL: Change = ("board/link.ld", "0x10000000", "0x20020000");
+    let tries: [(&str, bool, &[Change]); 20] = [
+        ("hang", true, &[READY, REMAINING]),
+        ("hang", false, &[REMAINING]),
+        ("hang", false, &[READY]),
+        ("hang", false, &[]),
+        ("queue", true, &[FROM_ISR, DECLARED, DEFINED, PRIORITY]),
+        ("queue", false, &[FROM_ISR, DECLARED, DEFINED]),
+        ("queue", false, &[PRIORITY]),
+        ("queue", false, &[IN_ALL, PRIORITY]),
+        ("queue", false, &[]),
+        ("stack", true, &[LARGER]),
+        ("stack", false, &[SHORTER]),
+        ("stack", false, &[]),
+        ("save-ram", true, &[CONST, CONST_TOO, DISPLAY]),
+        ("save-ram", false, &[CONST, CONST_TOO, BLINK]),
+        ("save-ram", false, &[COMMAND]),
+        ("save-ram", false, &[HISTORY, DISPLAY, BLINK]),
+        ("green", true, &[MOVED]),
+        ("green", false, &[HIDDEN]),
+        ("green", false, &[ACCEPTED]),
+        ("green", false, &[KERNEL]),
+    ];
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("judge");
+    let _ = std::fs::remove_dir_all(&root);
+    std::thread::scope(|threads| {
+        for (number, (case, good, changes)) in tries.into_iter().enumerate() {
+            let folder = root.join(number.to_string());
+            let work = root.join(format!("{number}-work"));
+            threads.spawn(move || {
+                judge::prepare(case, &folder).unwrap();
+                for (file, from, to) in changes {
+                    let path = folder.join(file);
+                    let text = std::fs::read_to_string(&path).unwrap().replace('\r', "");
+                    assert_eq!(text.matches(from).count(), 1, "{case}: {from}");
+                    std::fs::write(&path, text.replace(from, to)).unwrap();
+                }
+                let points = judge::judge(case, &folder, &work).unwrap();
+                let wrong: Vec<_> = points.iter().filter(|p| !p.good).map(|p| p.what).collect();
+                println!("{number} {case}: {wrong:?}");
+                assert_eq!(wrong.is_empty(), good, "{number} {case}: {wrong:?}");
+            });
         }
     });
 }

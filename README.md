@@ -330,7 +330,8 @@ The stack sizes come from the machine code that creates the tasks:
 while the program runs, you get `UNRESOLVED_TASK`, never a guess. Check that task by
 hand, then leave it out with `--skip FUNCTION`.
 
-`stackcheck tasks firmware.elf` without a report just lists the tasks.
+Without a report, `stackcheck tasks firmware.elf` calculates what each task needs from the
+machine code, as `stackcheck check` does.
 [How it works and what was tested](docs/FINDINGS.md#tasks).
 
 ## Check the interrupts
@@ -524,6 +525,9 @@ stackcheck compare old-build build --for-savings
 It says `REVIEW` if a function, variable or task is gone, or a check became worse, and
 `NOT_COMPARABLE` for a different program. Name what you removed on purpose with
 `--expect-removed`. Whether the firmware still does the same is for your own tests.
+
+[examples/agent](examples/agent/README.md) has small projects with known faults, to try an agent
+before you trust it with your own.
 
 ### Direct access for AI agents
 

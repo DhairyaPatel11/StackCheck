@@ -40,6 +40,7 @@
 | v0.33 | The web pages as a folder of files | done |
 | v0.34 | A file with accepted results and their reasons | done |
 | v0.35 | A version number for the JSON output, and its format in the tests | done |
+| v0.36 | Cases with known answers for AI agents, and a judge | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -49,8 +50,11 @@ The list of problems that people report and that firmware shows is done; ideas a
 
 Before 1.0: a declared public interface.
 
-For the agent: a set of firmware
-projects with a known answer to measure how well an agent does.
+Waits that GCC reduced to an empty endless loop, because it knew the value of the variable
+(see [FINDINGS](FINDINGS.md#ai-agents)). The debug information may tell them from loops that
+stop on purpose.
+
+For the agent: cases with larger projects, where reading everything is no longer possible.
 
 Needs a board, a simulator or a download, so it is not on the list: comparing calculated with
 measured stacks, and trying the MCP server with real AI clients.

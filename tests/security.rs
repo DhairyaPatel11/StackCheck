@@ -144,7 +144,7 @@ fn damaged_files_never_crash_the_checks() {
         if let Ok(found) = &found {
             let _ = tasks::check(&elf, found, None, None, &pointers, false);
             let rows = tasks::calculate(&elf, found, Some(&usage), &pointers, true);
-            let _ = render::tasks(&rows, &[], true, Format::Markdown);
+            let _ = render::tasks(&rows, &[], Format::Markdown);
         }
         let (Ok(report), Ok(())) = (report, read) else {
             return;

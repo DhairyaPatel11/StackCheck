@@ -1,0 +1,2 @@
+Sometimes the whole device freezes when somebody presses the button. It is rare, and we
+cannot reproduce it on the desk. Find out why and fix it.

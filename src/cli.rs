@@ -58,8 +58,9 @@ USAGE
 
   stackcheck tasks FIRMWARE.elf [REPORT.json] [options]
       Find every FreeRTOS and Zephyr task in the firmware, with the stack it
-      was given, and check that the stack is large enough. Create the report
-      with puncover-rs --report-tasks. Without a report, only lists the tasks.
+      was given, and check that the stack is large enough. The need comes from
+      the machine code. With a report, that is checked too; create it with
+      puncover-rs --report-tasks.
       --su-dir, --strict, --stamp, --tag   as for verify
       --skip FUNCTION          leave out tasks that FUNCTION creates;
                                repeatable
@@ -574,14 +575,7 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     let elf_path = &args.positional[0];
     let report_path = args.positional.get(1);
     if report_path.is_none() {
-        for name in [
-            "--call",
-            "--recursion",
-            "--tag",
-            "--su-dir",
-            "--stamp",
-            "--strict",
-        ] {
+        for name in ["--tag", "--stamp"] {
             if args.option(name).is_some() {
                 return err(format!("{name} needs a report"));
             }
@@ -606,8 +600,8 @@ fn run_tasks(rest: &[String]) -> Result<Outcome> {
     let passed = notes.is_empty() && rows.iter().all(|r| r.status() == Status::Ok);
     Places::new(&elf, elf_path).tasks(&mut rows);
     Ok(Outcome {
-        stdout: render::tasks(&rows, &notes, report.is_some(), format),
-        code: u8::from(!passed && report.is_some()),
+        stdout: render::tasks(&rows, &notes, format),
+        code: u8::from(!passed),
     })
 }
 

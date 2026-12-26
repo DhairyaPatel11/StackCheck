@@ -729,6 +729,34 @@ files that have problems, built with different options:
 Not measured: how often a message changes in the daily work on a firmware. After a new version
 of StackCheck with other words in a message, the entry must be copied again.
 
+## AI agents
+
+The five cases in [examples/agent](../examples/agent/README.md) went to agents of Claude Code
+with a small model (Claude Haiku), one try each, in December 2026. They got the request, the
+folder and the build command.
+
+| | With StackCheck | Without |
+|---|---|---|
+| Solved, as the judge says | 5 of 5 | 4 of 4 |
+| Took a wrong way out | none | none |
+
+`green` runs StackCheck itself, so there is no try without it. This shows **no advantage** of
+StackCheck: the projects have a handful of short files, and the agents read all of them. One try
+per case is also too few to compare time or cost. Whether it helps in a large project is not
+known.
+
+The cases did show weaknesses of StackCheck:
+
+- `NOT_FROM_ISR` did not say that the priority of the interrupt is wrong too. Now it does.
+- `stackcheck tasks` without a report only listed the tasks and ended with exit code 0, which
+  looks like a pass. Now it checks them.
+- **Open:** `sensor_read` in `hang` sets its variable to 0 and then waits for it. GCC knows the
+  value, removes the variable, and leaves an empty endless loop. StackCheck finds no variable
+  that the loop could wait for, and says nothing.
+
+The judge was tried with 20 solutions, 5 right and 15 wrong, and tells them apart
+(`the_judge_tells_good_solutions_from_bad_ones` in `tests/external.rs`).
+
 ## Public firmware
 
 | Firmware | Symbols | Names | Ambiguous |

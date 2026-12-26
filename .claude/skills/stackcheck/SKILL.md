@@ -38,7 +38,9 @@ Check the firmware named in: $ARGUMENTS
    For recursion that is counted once, look in the source for what limits it. Tell the
    user why N is certain, then add `--recursion FUNCTION=N`. Never guess N.
    For `MISSING_VOLATILE`, open the line it names. If the loop waits, declare the
-   variable `volatile`; if it stops on purpose, such as an assertion, say so instead.
+   variable `volatile`; if it stops on purpose, such as an assertion, say so instead. Then
+   look at every other variable that interrupts share with a waiting loop: if GCC removed one
+   completely, no check names it.
 3. Exit code 1 means a check failed; 2 means the input could not be read.
 4. Explain each failure in plain words: which function, why the number cannot be
    trusted, and what to change. `stackcheck explain RESULT` has the meaning and the

@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck tasks` without a report checks the tasks, from the machine code. It only listed
+  them before, with exit code 0.
+- `NOT_FROM_ISR` also says if the priority is too urgent for the function to use instead.
+- `examples/agent`: five small projects with known faults, and a judge, to try AI agents.
 - All JSON output starts with `schema_version`, so scripts notice when a field is gone.
   `explain --json` without a name is an object with `results`, not a list.
 - `check --accept FILE` and `ui --accept FILE`: results that you accept, each with its reason.

@@ -1,0 +1,6 @@
+# Results that the team has looked at.
+
+[RISKY_IN_ISR] EXTI0_IRQHandler
+  HAL_Delay waits for another interrupt, usually SysTick (EXTI0_IRQHandler -> HAL_Delay). It
+  never ends if that one cannot interrupt this handler. Wait outside the interrupt.
+  Reason: SysTick has priority 0 and this handler 15, so SysTick can interrupt it.

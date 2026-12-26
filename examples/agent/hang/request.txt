@@ -1,0 +1,2 @@
+The release build of this firmware stops responding a moment after it starts. With -O0 it works.
+Find out why and fix it.

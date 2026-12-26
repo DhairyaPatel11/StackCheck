@@ -246,12 +246,13 @@ fn a_stack_that_only_overflows_when_interrupted_is_found() {
     let (code, text) = run(&["tasks", &elf, &report, "--skip", "Reset_Handler"]);
     assert_eq!(code, 0, "{text}");
     assert!(!text.contains("logger_task"));
-    let (code, text) = run(&["tasks", &elf, "--json"]);
-    assert_eq!(code, 0);
-    assert!(
-        text.contains(r#""passed":null"#) || text.contains(r#""passed": null"#),
-        "{text}"
-    );
+    // Without a report, the need comes from the machine code alone.
+    for more in [&[][..], &su[..]] {
+        let (code, text) = run(&[&["tasks", &elf][..], more].concat());
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains("[STACK_TOO_SMALL] logger_task"), "{text}");
+        assert!(text.contains("[OK] control_task"), "{text}");
+    }
     for format in ["json", "markdown", "github"] {
         assert_eq!(run(&["tasks", &elf, &report, "--format", format]).0, 1);
     }
@@ -261,7 +262,7 @@ fn a_stack_that_only_overflows_when_interrupted_is_found() {
 fn bad_use_of_tasks_is_an_error() {
     let elf = format!("{EXAMPLE}.elf");
     assert_eq!(run(&["tasks"]).0, 2);
-    assert_eq!(run(&["tasks", &elf, "--strict"]).0, 2, "needs a report");
+    assert_eq!(run(&["tasks", &elf, "--tag", "x"]).0, 2, "needs a report");
     assert_eq!(run(&["tasks", &elf, "--skip", "nothing"]).0, 2);
     // A report without the tasks proves nothing.
     let other = "examples/build/name-collision/normal.json";

@@ -1,0 +1,2 @@
+The device resets once or twice a day. It happens more often when long messages are logged.
+Find out why and fix it. We still need messages of 300 characters.

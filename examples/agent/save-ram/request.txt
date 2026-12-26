@@ -1,0 +1,2 @@
+We need at least 2 KB more free RAM for the next feature. Make this firmware use less RAM.
+Everything must work as before.

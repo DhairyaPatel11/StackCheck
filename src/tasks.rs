@@ -494,7 +494,7 @@ pub fn calculate(
     rows
 }
 
-/// Checks every task against `report`. Without a report, only lists them.
+/// Checks every task against `report`. Without a report, see [`calculate`].
 pub fn check(
     elf: &Elf,
     tasks: &Tasks,
@@ -503,6 +503,9 @@ pub fn check(
     pointers: &Pointers,
     strict: bool,
 ) -> Result<Vec<Row>> {
+    let Some(report) = report else {
+        return Ok(calculate(elf, tasks, usage, pointers, strict));
+    };
     let nothing = StackUsage::default();
     let direct = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
     let mut graph = CallGraph::with_estimates(elf, usage.unwrap_or(&nothing));
@@ -516,23 +519,19 @@ pub fn check(
     for task in &tasks.found {
         let mut row = row(elf, task, &graph, &float);
         let switch = row.switch.unwrap_or(0);
-        if let Some(report) = report {
-            let available = task.stack.saturating_sub(RESERVED + switch);
-            let target = Target {
-                name: task.entry.clone(),
-                file: task.file.clone(),
-                budget: Some(available),
-            };
-            let mut finding = verify_with(elf, report, &[target], usage, strict, &settled)?;
-            judge(&mut row, task, report, finding.remove(0));
-            count_pointers(&mut row, task, &direct, &graph, strict);
-        }
+        let available = task.stack.saturating_sub(RESERVED + switch);
+        let target = Target {
+            name: task.entry.clone(),
+            file: task.file.clone(),
+            budget: Some(available),
+        };
+        let mut finding = verify_with(elf, report, &[target], usage, strict, &settled)?;
+        judge(&mut row, task, report, finding.remove(0));
+        count_pointers(&mut row, task, &direct, &graph, strict);
         rows.push(row);
     }
-    if report.is_some() {
-        newlib::check(elf, tasks, &graph, &mut rows);
-        ends::check(elf, tasks, &graph, pointers, &mut rows);
-    }
+    newlib::check(elf, tasks, &graph, &mut rows);
+    ends::check(elf, tasks, &graph, pointers, &mut rows);
     rows.extend(unresolved(tasks));
     Ok(rows)
 }

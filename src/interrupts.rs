@@ -1498,6 +1498,19 @@ fn judge_calls(
     bits: Option<u32>,
 ) {
     let reached = reached(firmware, handler);
+    let show = |value: u8| match bits {
+        Some(bits) => (value >> (8 - bits)).to_string(),
+        None => format!("0x{value:02X}"),
+    };
+    // Said together, or it would only come up after the first is solved.
+    let too_urgent = match (row.priority.value(), limit) {
+        (Some(value), Ok(Some(limit))) if value < *limit => format!(
+            " That needs priority {} or a larger number, and this interrupt has {}.",
+            show(*limit),
+            show(value)
+        ),
+        _ => String::new(),
+    };
     if calls {
         for path in &reached.forbidden {
             let names: Vec<&str> = path.iter().map(|a| firmware.name(*a)).collect();
@@ -1505,15 +1518,16 @@ fn judge_calls(
             let plain = puncover_name(last);
             let plain = plain.strip_prefix("MPU_").unwrap_or(plain);
             let instead = INSTEAD.iter().find(|(name, _)| *name == plain);
-            let advice = instead.map_or("Do this in a task instead".to_owned(), |(_, use_this)| {
-                format!("Use {use_this}")
-            });
+            let advice = instead
+                .map_or("Do this in a task instead.".to_owned(), |(_, use_this)| {
+                    format!("Use {use_this}.{too_urgent}")
+                });
             let doubt = doubt(row, firmware, path);
             row.issues.push(
                 Issue::new(
                     Status::NotFromIsr,
                     format!(
-                        "{last} may only be called from a task ({}). {advice}.{doubt}",
+                        "{last} may only be called from a task ({}). {advice}{doubt}",
                         names.join(" -> ")
                     ),
                 )
@@ -1532,10 +1546,6 @@ fn judge_calls(
         return;
     };
     let function = firmware.name(function);
-    let show = |value: u8| match bits {
-        Some(bits) => (value >> (8 - bits)).to_string(),
-        None => format!("0x{value:02X}"),
-    };
     match (&row.priority, row.priority.value()) {
         (Priority::Unknown(reason), _) => {
             row.notes

@@ -409,18 +409,10 @@ pub fn inspection(elf: &Elf, json: bool) -> String {
     out
 }
 
-/// `checked` is false when there was no report, and so no verdict.
-pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Format) -> String {
+pub fn tasks(rows: &[tasks::Row], notes: &[String], format: Format) -> String {
     let passed = rows.iter().all(|r| r.status() == Status::Ok) && notes.is_empty();
-    let verdict = if checked {
-        verdict(passed)
-    } else {
-        "not checked"
-    };
-    let result = |r: &tasks::Row| match r.status() {
-        Status::Ok if !checked => "NOT_CHECKED",
-        status => status.code(),
-    };
+    let verdict = verdict(passed);
+    let result = |r: &tasks::Row| r.status().code();
     let name = tasks::Row::name;
     let left = |r: &tasks::Row| Some(r.stack? as i64 - r.needs()? as i64);
     let mut out = String::new();
@@ -446,7 +438,7 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
             })
             .collect();
         let value = object([
-            ("passed", checked.then_some(passed).into()),
+            ("passed", passed.into()),
             ("stamp_problems", notes.to_vec().into()),
             ("tasks", items.into()),
         ]);
@@ -508,21 +500,13 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
     for note in notes {
         let _ = writeln!(out, "[STALE_REPORT] {note}");
     }
-    let _ = writeln!(
-        out,
-        "{}",
-        if checked {
-            verdict
-        } else {
-            "Only listed. Add a report to check them."
-        }
-    );
+    let _ = writeln!(out, "{verdict}");
     if format == Format::Github {
         out = without_commands(&out);
         for note in notes {
             out += &annotation("StackCheck STALE_REPORT", note);
         }
-        for r in rows.iter().filter(|_| checked) {
+        for r in rows {
             for issue in &r.issues {
                 let title = format!("StackCheck {}", issue.status.code());
                 out += &annotation_at(
@@ -928,7 +912,7 @@ fn summary(f: &Checked) -> Vec<(&'static str, String)> {
 /// The output of the single checks.
 fn parts(f: &Checked, format: Format) -> Vec<String> {
     let rows = f.tasks.as_ref().filter(|rows| !rows.is_empty());
-    let tasks_ = rows.map(|rows| tasks(rows, &[], true, format));
+    let tasks_ = rows.map(|rows| tasks(rows, &[], format));
     let interrupts_ = f.interrupts.as_ref().map(|found| interrupts(found, format));
     let memory_ = f.need.as_ref().zip(f.fits.as_ref());
     let memory_ = memory_.map(|(need, row)| memory(need, std::slice::from_ref(row), true, format));
@@ -1033,7 +1017,7 @@ fn checked_json(f: &Checked) -> Value {
     let tasks_ = f
         .tasks
         .as_ref()
-        .map(|rows| part(tasks(rows, &[], true, Format::Json)));
+        .map(|rows| part(tasks(rows, &[], Format::Json)));
     let interrupts_ = f
         .interrupts
         .as_ref()
