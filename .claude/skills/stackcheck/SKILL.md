@@ -46,6 +46,9 @@ Check the firmware named in: $ARGUMENTS
    If function pointers may lead to more than was counted, run `stackcheck pointers
    ELF --su-dir DIR`. Find the targets of `PARTLY` and `OPEN` calls in the source, show
    the user where, and run the check again with `--call "CALLER->CALLEE"`.
+   If the project has a list of accepted results, use it with `--accept FILE` and tell the
+   user what it accepts. Never add an entry on your own to make the check pass: show the
+   result, and let the user decide and give the reason.
 5. Pass on any `Note:` lines: they name calls the report could not count.
 6. Never call a pass a safe stack size. Function pointers are
    covered only as far as their targets were found, and nothing here ran on a board.

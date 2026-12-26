@@ -1,0 +1,9 @@
+# For the format of the JSON output: one entry that fits examples/heap, one that does not.
+[HEAP_TOO_SMALL] FreeRTOS heap
+  FreeRTOS's heap is at least 40 B too small: 2592 B can be used, and 2632 B are needed. It is
+  not enough for xQueueGenericCreate in reader. Raise configTOTAL_HEAP_SIZE.
+  Reason: this example is meant to be too small
+
+[SEMIHOSTING] main
+  This was solved.
+  Reason: only used with a debugger

@@ -8,6 +8,11 @@ use std::fmt;
 
 const MAX_DEPTH: usize = 128;
 
+/// The format of everything that StackCheck prints as JSON. It goes up when a
+/// field is removed, renamed or gets another meaning. New fields keep it.
+/// `tests/format.rs` compares the output with the format that is stored.
+pub const SCHEMA_VERSION: i64 = 1;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
@@ -115,6 +120,16 @@ impl<T: Into<Value>> From<Vec<T>> for Value {
 }
 
 /// Builds an object from literal keys.
+/// The text of one whole output, with the version of its format.
+pub fn document(value: Value) -> String {
+    let mut members = vec![("schema_version".to_owned(), Value::Int(SCHEMA_VERSION))];
+    match value {
+        Value::Object(inner) => members.extend(inner),
+        other => members.push(("results".to_owned(), other)),
+    }
+    format!("{}\n", Value::Object(members))
+}
+
 pub fn object<const N: usize>(members: [(&str, Value); N]) -> Value {
     Value::Object(
         members

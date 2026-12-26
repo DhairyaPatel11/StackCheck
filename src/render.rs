@@ -20,7 +20,7 @@ use crate::elf::{Elf, Function};
 use crate::folder::{Checked, Checks};
 use crate::heap::Heap;
 use crate::interrupts::{self, Interrupts, Priority};
-use crate::json::{object, Value};
+use crate::json::{document, object, Value};
 use crate::map::{Map, Region};
 use crate::mcu::{percent, show, Mcu, Need, Verdict};
 use crate::places as source;
@@ -146,7 +146,7 @@ pub fn findings(findings: &[Finding], notes: &[String], format: Format) -> Strin
                 ("stamp_problems", notes.to_vec().into()),
                 ("results", results.into()),
             ]);
-            return format!("{value}\n");
+            return document(value);
         }
         Format::Markdown => {
             let _ = writeln!(
@@ -270,7 +270,7 @@ pub fn rows(rows: &[Row], format: Format) -> String {
             })
             .collect();
         let value = object([("passed", passed.into()), ("results", items.into())]);
-        return format!("{value}\n");
+        return document(value);
     }
 
     let change = |r: &Row| r.change().map_or("-".into(), |n| format!("{n:+} B"));
@@ -373,7 +373,7 @@ pub fn inspection(elf: &Elf, json: bool) -> String {
             ("ambiguous_names", list(&exact)),
             ("clone_collisions", list(&clones)),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
 
     let mut out = format!(
@@ -450,7 +450,7 @@ pub fn tasks(rows: &[tasks::Row], notes: &[String], checked: bool, format: Forma
             ("stamp_problems", notes.to_vec().into()),
             ("tasks", items.into()),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     if format == Format::Markdown {
         let _ = writeln!(
@@ -596,7 +596,7 @@ pub fn interrupts(found: &Interrupts, format: Format) -> String {
             ("interrupts", rows.collect::<Vec<_>>().into()),
             ("main_stack", main),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     if format == Format::Markdown {
         let _ = writeln!(
@@ -716,7 +716,7 @@ pub fn checks(checks: &Checks, details: bool, format: Format) -> String {
                 ("left_out", checks.left_out.clone().into()),
                 ("not_accepted", checks.not_accepted.clone().into()),
             ]);
-            return format!("{value}\n");
+            return document(value);
         }
         Format::Markdown => {
             let _ = writeln!(out, "## StackCheck: {verdict}");
@@ -976,7 +976,7 @@ pub fn brief(checks: &Checks) -> Value {
                 "not_checked",
                 f.failed.iter().map(|w| clean(w)).collect::<Vec<_>>().into(),
             ),
-            ("accepted", accepted_json(f)),
+            ("accepted", accepted_json(f, ["where", "result"])),
             ("notes", (hidden_notes(f) as u64).into()),
         ])
     };
@@ -1007,11 +1007,12 @@ pub fn brief(checks: &Checks) -> Value {
     ])
 }
 
-fn accepted_json(f: &Checked) -> Value {
+/// `name` and `status` are what the two fields are called.
+fn accepted_json(f: &Checked, [name, status]: [&str; 2]) -> Value {
     let one = |a: &Covered| {
         object([
-            ("where", clean(&a.name).into()),
-            ("result", a.issue.status.code().into()),
+            (name, clean(&a.name).into()),
+            (status, a.issue.status.code().into()),
             ("message", clean(&a.issue.message).into()),
             ("reason", clean(&a.reason).into()),
         ])
@@ -1021,7 +1022,14 @@ fn accepted_json(f: &Checked) -> Value {
 
 fn checked_json(f: &Checked) -> Value {
     // The same objects that the single checks print.
-    let part = |text: String| crate::json::parse(text.as_bytes()).unwrap_or(Value::Null);
+    // The version is at the top.
+    let part = |text: String| match crate::json::parse(text.as_bytes()) {
+        Ok(Value::Object(mut members)) => {
+            members.retain(|(name, _)| name != "schema_version");
+            Value::Object(members)
+        }
+        _ => Value::Null,
+    };
     let tasks_ = f
         .tasks
         .as_ref()
@@ -1058,7 +1066,7 @@ fn checked_json(f: &Checked) -> Value {
             ]),
         ),
         ("not_checked", f.failed.clone().into()),
-        ("accepted", accepted_json(f)),
+        ("accepted", accepted_json(f, ["name", "status"])),
         ("notes", f.notes.clone().into()),
     ])
 }
@@ -1077,10 +1085,7 @@ pub fn savings(found: &[(&Pair, Saving)], details: bool, format: Format) -> Stri
                 ("reasons", saving.reasons.clone().into()),
             ])
         });
-        return format!(
-            "{}\n",
-            object([("firmware", list.collect::<Vec<_>>().into())])
-        );
+        return document(object([("firmware", list.collect::<Vec<_>>().into())]));
     }
     let markdown = format == Format::Markdown;
     let (new_line, item) = if markdown { ("\n", "- ") } else { ("", "  ") };
@@ -1128,7 +1133,7 @@ pub fn builds(pairs: &[Pair], details: bool, format: Format) -> String {
             ("passed", (verdict == "PASS").into()),
             ("firmware", list.into()),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     let markdown = format == Format::Markdown;
     if markdown {
@@ -1389,7 +1394,7 @@ pub fn deepest(found: &Deepest, format: Format) -> String {
             ("all_functions", (found.all as u64).into()),
             ("minimum_only", (found.open as u64).into()),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     let total = |r: &deepest::Row| match r.limits.is_empty() {
         true => format!("{} B", r.bytes),
@@ -1479,7 +1484,7 @@ pub fn pointers(found: &pointers::List, format: Format) -> String {
             ("calls", calls.collect::<Vec<_>>().into()),
             ("candidates", candidates.collect::<Vec<_>>().into()),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     if format == Format::Markdown {
         out += "### StackCheck pointers\n\n| Caller | Calls | Result | Pointer from | Leads to |\n|---|---:|---|---|---|\n";
@@ -1612,7 +1617,7 @@ pub fn memory(need: &Need, rows: &[MemoryRow], checked: bool, format: Format) ->
                 ("microcontrollers", list.collect::<Vec<_>>().into()),
                 ("sections", sections.collect::<Vec<_>>().into()),
             ]);
-            return format!("{value}\n");
+            return document(value);
         }
         Format::Markdown => {
             let title = if checked { verdict(passed) } else { "listed" };
@@ -1726,7 +1731,7 @@ pub fn dma(found: &Dma, format: Format) -> String {
                 ("buffers", rows.collect::<Vec<_>>().into()),
                 ("notes", found.notes.clone().into()),
             ]);
-            return format!("{value}\n");
+            return document(value);
         }
         Format::Markdown => {
             let _ = writeln!(
@@ -1829,7 +1834,7 @@ pub fn heap(found: &Heap, format: Format) -> String {
                 ("issues", issues.collect::<Vec<_>>().into()),
                 ("notes", found.notes.clone().into()),
             ]);
-            return format!("{value}\n");
+            return document(value);
         }
         Format::Markdown => {
             let _ = writeln!(
@@ -1926,7 +1931,7 @@ pub fn startup(found: &Startup, format: Format) -> String {
                 ("functions", rows.collect::<Vec<_>>().into()),
                 ("notes", found.notes.clone().into()),
             ]);
-            return format!("{value}\n");
+            return document(value);
         }
         Format::Markdown => {
             let _ = writeln!(out, "### StackCheck startup: {title}\n");
@@ -2043,7 +2048,7 @@ pub fn crash(found: &Crash, json: bool) -> String {
             ("details", texts(&found.details).into()),
             ("notes", texts(&found.notes).into()),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     let mut out = match &found.place {
         Some(at) if found.place_is_late => format!("Crash a little before {}\n", place(at)),
@@ -2142,7 +2147,7 @@ pub fn maps(maps: &[(String, Map)], details: bool, format: Format) -> String {
             ("passed", passed.into()),
             ("maps", list.collect::<Vec<_>>().into()),
         ]);
-        return format!("{value}\n");
+        return document(value);
     }
     let markdown = format == Format::Markdown;
     let mut out = String::new();

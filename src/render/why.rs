@@ -1,7 +1,7 @@
 //! `stackcheck why`: what keeps a function or variable in the firmware.
 
 use super::{cell, clean, Format};
-use crate::json::{object, Value};
+use crate::json::{document, object, Value};
 use crate::lines::Line;
 use crate::why::{Reason, Step, Why};
 use std::fmt::Write as _;
@@ -83,7 +83,7 @@ pub fn why_json(why: &Why, reasons: &[Reason], most: usize) -> Value {
 
 pub fn why(why: &Why, reasons: &[Reason], format: Format) -> String {
     if format == Format::Json {
-        return format!("{}\n", why_json(why, reasons, usize::MAX));
+        return document(why_json(why, reasons, usize::MAX));
     }
     let markdown = format == Format::Markdown;
     let mut out = String::new();
@@ -165,7 +165,7 @@ pub fn keepers(why: &Why, shown: &[usize], format: Format) -> String {
                 ])
             };
             let rows: Vec<Value> = rows.map(row).collect();
-            format!("{}\n", object([("keeps_the_most", rows.into())]))
+            document(object([("keeps_the_most", rows.into())]))
         }
         Format::Markdown => {
             let mut out = String::from(

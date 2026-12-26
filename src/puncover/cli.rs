@@ -365,7 +365,7 @@ pub fn run(args: &[String]) -> Result<String> {
         }
         let leads = advice::find(&model);
         output += &if json {
-            format!("{}\n", advice::value(&model, &leads))
+            json::document(advice::value(&model, &leads))
         } else {
             advice::text(&model, &leads)
         };

@@ -1,7 +1,7 @@
 //! `stackcheck sizes`: the tree of folders, files and names.
 
 use super::{cell, clean, Format};
-use crate::json::{object, Value};
+use crate::json::{document, object, Value};
 use crate::sizes::Node;
 use std::fmt::Write as _;
 
@@ -74,7 +74,7 @@ pub fn sizes(tree: &Node, all: bool, format: Format) -> String {
         false => short(tree, tree),
     };
     match format {
-        Format::Json => return format!("{}\n", json(tree)),
+        Format::Json => return document(json(tree)),
         Format::Markdown => {
             out += "### StackCheck: sizes\n\n| Flash | RAM | Where |\n|--:|--:|---|\n";
             rows(&shown, 0, &mut |depth, node| {

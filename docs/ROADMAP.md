@@ -39,6 +39,7 @@
 | v0.32 | DMA buffers and the data cache (STM32F7 and H7) | done |
 | v0.33 | The web pages as a folder of files | done |
 | v0.34 | A file with accepted results and their reasons | done |
+| v0.35 | A version number for the JSON output, and its format in the tests | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -46,8 +47,7 @@
 
 The list of problems that people report and that firmware shows is done; ideas are welcome.
 
-Before 1.0: a declared public interface, a version number in the JSON output, and stored
-examples of it in the tests.
+Before 1.0: a declared public interface.
 
 For the agent: a set of firmware
 projects with a known answer to measure how well an agent does.

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- All JSON output starts with `schema_version`, so scripts notice when a field is gone.
+  `explain --json` without a name is an object with `results`, not a list.
 - `check --accept FILE` and `ui --accept FILE`: results that you accept, each with its reason.
   They are listed, but do not fail. An entry covers exactly one result as it was printed.
 - `stackcheck ui --save-pages DIR` writes the web pages to a folder that opens without

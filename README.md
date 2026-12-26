@@ -676,7 +676,9 @@ always fails the check, even when the reported path does not go through it.
 `compare` adds `GREW` (more than you allow) and, for reports, `REMOVED`.
 
 Exit codes: **0** passed, **1** validation failed, **2** invalid input.
-Use `--json` in scripts, `--format markdown` for summaries.
+Use `--json` in scripts, `--format markdown` for summaries. The JSON starts with
+`"schema_version": 1`. The number goes up when a field is removed, renamed or gets another
+meaning. New fields can come at any time, so ignore those that you do not know.
 
 ## Go straight to the line
 

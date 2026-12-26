@@ -2,6 +2,7 @@
 
 use crate::accepted::Accepted;
 use crate::elf::Elf;
+use crate::json::document;
 use crate::places::Places;
 use crate::puncover::{self, advice, collector::Collector};
 use crate::render::{self, Format};
@@ -802,7 +803,7 @@ fn run_advise(rest: &[String]) -> Result<Outcome> {
     let model = Collector::from_elf(elf, args.usage()?)?;
     let advice = advice::find(&model);
     let stdout = match args.option("--json") {
-        Some(_) => format!("{}\n", advice::value(&model, &advice)),
+        Some(_) => document(advice::value(&model, &advice)),
         None => advice::text(&model, &advice),
     };
     Ok(Outcome { stdout, code: 0 })
@@ -822,11 +823,11 @@ fn run_explain(rest: &[String]) -> Result<Outcome> {
     let args = Args::parse(rest, &["[RESULT]"], &[], &["--json"])?;
     let json = args.option("--json").is_some();
     let stdout = match args.positional.first() {
-        Some(code) if json => format!("{}\n", explain::find(code)?.value()),
+        Some(code) if json => document(explain::find(code)?.value()),
         Some(code) => explain::find(code)?.text(),
         None if json => {
             let all: Vec<_> = explain::ENTRIES.iter().map(explain::Entry::value).collect();
-            format!("{}\n", crate::json::Value::Array(all))
+            document(crate::json::Value::Array(all))
         }
         None => {
             let line = |e: &explain::Entry| format!("{:<21} {}\n", e.code, e.meaning);
