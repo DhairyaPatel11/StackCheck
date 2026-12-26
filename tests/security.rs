@@ -164,8 +164,8 @@ fn damaged_files_never_crash_the_checks() {
 
 #[test]
 fn damaged_firmware_never_crashes_the_interrupt_check() {
-    let examples =
-        ["interrupts", "pointers", "dma", "heap"].map(|name| load(&format!("{name}/firmware.elf")));
+    let examples = ["interrupts", "pointers", "dma", "heap", "waits"]
+        .map(|name| load(&format!("{name}/firmware.elf")));
     let options = |strict| interrupts::Options {
         strict,
         ..Default::default()

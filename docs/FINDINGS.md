@@ -614,8 +614,9 @@ It raises the known need of `_vfiprintf_r` in one example from 1572 to 2148 byte
 - `-O1`, `-Os`, `-O2` and `-O3` read once and then jump in place, or compare the same
   register for ever. Six kinds of such loops are reported at each level.
 - After `ready = 0;` GCC does not read at all, and a time difference such as
-  `ticks - start` becomes a constant. Nothing in the code names the variable any more, so
-  **this is not found**. Neither are pointers to the variable.
+  `ticks - start` becomes a constant. For the first, see
+  [below](#waits-of-which-nothing-is-left); the second and pointers to the variable are
+  **not found**.
 
 `if (stop) for (;;);` gives the same instructions as a wait. The line numbers tell them
 apart if the endless loop is on another line. Without `-g`, or for a member of a structure,
@@ -663,6 +664,32 @@ blocks of RAM come from ST's pages for the
 [STM32H743](https://www.st.com/en/microcontrollers-microprocessors/stm32h743zi.html),
 from ST's forum for the STM32L476, and from
 [PJRC](https://www.pjrc.com/store/teensy41.html) for Teensy.
+
+## Waits of which nothing is left
+
+After `ready = 0; start(); while (!ready);` GCC 11 knows the value of a variable that is not
+`volatile`. From `-Os` on it makes `b .`, an empty endless loop, and removes a `static` variable
+that nothing reads. At `-O1` it tests a number that never changes. If the loop has an `asm`, such
+as a `nop`, it reads the variable again, and the wait works.
+
+An empty endless loop is also how firmware stops on purpose. Clues that were counted in 170
+firmware files with 912 functions that contain such a loop, 879 of them with debug information:
+
+| Clue | Functions |
+|---|---:|
+| GCC removed a `static` variable of the same file | 302 |
+| The function has to return a value | 101, all of them `main` |
+
+So the first alone says nothing: it is true for fault handlers. A function other than `main` that
+has to return a value, but can only end in such a loop, was in none of them. With both clues it is
+a failure, and the first alone is a note, unless the name says that the function stops on
+purpose (`error`, `fault`, `panic` and the like) or it does nothing before the loop. If the variable is
+still there, and an interrupt changes it, that is the clue instead; without `-g`, it is a note. In the 170 files, no result
+changed.
+
+Tried with [examples/waits](../examples/waits/firmware.c) for Cortex-M0 and M4 at `-Og`, `-O1`,
+`-Os`, `-O2` and `-O3`. Not found: such a loop in `main`, and removed variables without `-g` or
+in C++ classes and namespaces.
 
 ## Why something is in the firmware
 
@@ -750,9 +777,9 @@ The cases did show weaknesses of StackCheck:
 - `NOT_FROM_ISR` did not say that the priority of the interrupt is wrong too. Now it does.
 - `stackcheck tasks` without a report only listed the tasks and ended with exit code 0, which
   looks like a pass. Now it checks them.
-- **Open:** `sensor_read` in `hang` sets its variable to 0 and then waits for it. GCC knows the
-  value, removes the variable, and leaves an empty endless loop. StackCheck finds no variable
-  that the loop could wait for, and says nothing.
+- `sensor_read` in `hang` sets its variable to 0 and then waits for it. GCC knows the value,
+  removes the variable, and leaves an empty endless loop. StackCheck said nothing about it.
+  [Now it does](#waits-of-which-nothing-is-left).
 
 The judge was tried with 20 solutions, 5 right and 15 wrong, and tells them apart
 (`the_judge_tells_good_solutions_from_bad_ones` in `tests/external.rs`).

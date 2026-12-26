@@ -13,6 +13,10 @@ const MOST_KINDS: usize = 20_000_000;
 const COMPILE_UNIT: u64 = 0x11;
 const SUBPROGRAM: u64 = 0x2e;
 const VARIABLE: u64 = 0x34;
+const CONST_VALUE: u64 = 0x1c;
+const ORIGIN: u64 = 0x31;
+const DECLARATION: u64 = 0x3c;
+const EXTERNAL: u64 = 0x3f;
 const LOCATION: u64 = 0x02;
 const NAME: u64 = 0x03;
 const LOW_PC: u64 = 0x11;
@@ -27,8 +31,9 @@ const BASE: u64 = 0x24;
 const CONST: u64 = 0x26;
 const VOLATILE: u64 = 0x35;
 
-/// One kind of entry: its tag, and each attribute with its form.
-type Kinds = HashMap<u64, (u64, Vec<(u64, u64)>)>;
+/// One kind of entry: its tag, whether others are inside, and each attribute
+/// with its form.
+type Kinds = HashMap<u64, (u64, bool, Vec<(u64, u64)>)>;
 
 enum Data<'a> {
     Text(&'a [u8]),
@@ -123,7 +128,7 @@ fn kinds(table: &[u8], left: &mut usize) -> Option<Kinds> {
             return Some(found);
         }
         let tag = table.number()?;
-        table.byte()?; // whether it has children
+        let holds = table.byte()? != 0;
         let mut attributes = Vec::new();
         loop {
             *left = left.checked_sub(1)?;
@@ -136,7 +141,7 @@ fn kinds(table: &[u8], left: &mut usize) -> Option<Kinds> {
             }
             attributes.push((name, form));
         }
-        found.insert(code, (tag, attributes));
+        found.insert(code, (tag, holds, attributes));
     }
 }
 
@@ -166,6 +171,12 @@ struct Entry<'a> {
     kind: Option<u32>,
     /// The declaration that this one completes
     declared: Option<u32>,
+    /// It has a place or a fixed value, or belongs to another file too.
+    present: bool,
+    /// Other entries are inside.
+    holds: bool,
+    /// How many entries it is inside of; 1 for what is in the file itself
+    depth: u32,
 }
 
 /// Everything needed to read an entry of a unit.
@@ -185,11 +196,12 @@ impl<'a> Source<'a> {
         if code == 0 {
             return Some(entry);
         }
-        let (tag, attributes) = self.kinds.get(&code)?;
-        entry.tag = *tag;
+        let (tag, holds, attributes) = self.kinds.get(&code)?;
+        (entry.tag, entry.holds) = (*tag, *holds);
         *left = left.checked_sub(attributes.len() + 1)?;
         for (attribute, form) in attributes {
             let data = read(info, *form, &self.unit, self.strings, self.line_strings)?;
+            entry.present |= matches!(*attribute, LOCATION | CONST_VALUE | DECLARATION | EXTERNAL);
             match (*attribute, data) {
                 (NAME, Data::Text(text)) => entry.name = text,
                 (COMP_DIR, Data::Text(text)) => entry.folder = text,
@@ -199,7 +211,7 @@ impl<'a> Source<'a> {
                     entry.address = Some(u32::from_le_bytes([*a, *b, *c, *d]));
                 }
                 (TYPE, Data::Entry(at)) => entry.kind = Some(at),
-                (SPECIFICATION, Data::Entry(at)) => entry.declared = Some(at),
+                (SPECIFICATION | ORIGIN, Data::Entry(at)) => entry.declared = Some(at),
                 _ => {}
             }
         }
@@ -253,11 +265,16 @@ fn visit(elf: &Elf, each: &mut dyn FnMut(&Source<'_>, &Entry<'_>, &mut usize)) {
                 strings,
                 line_strings,
             };
+            let mut depth = 0u32;
             while !info.0.is_empty() {
-                let entry = source.entry(&mut info, &mut left)?;
-                if entry.tag != 0 {
-                    each(&source, &entry, &mut left);
+                let mut entry = source.entry(&mut info, &mut left)?;
+                if entry.tag == 0 {
+                    depth = depth.saturating_sub(1);
+                    continue;
                 }
+                entry.depth = depth;
+                depth += u32::from(entry.holds);
+                each(&source, &entry, &mut left);
             }
             Some(())
         };
@@ -286,6 +303,35 @@ pub fn files(elf: &Elf) -> BTreeMap<u32, String> {
     found
 }
 
+/// How a variable is declared.
+#[derive(Clone, Copy, PartialEq)]
+enum Declared {
+    Plain,
+    Const,
+    Volatile,
+}
+
+/// Only known if the type is a number, a pointer or an enumeration.
+fn declared(source: &Source<'_>, entry: &Entry<'_>, left: &mut usize) -> Option<Declared> {
+    let mut found = Declared::Plain;
+    let mut kind = entry.kind.or_else(|| {
+        let declared = source.at(entry.declared?, left)?;
+        declared.kind
+    });
+    // Names for types, and `const`, can be on top of each other.
+    for _ in 0..20 {
+        let next = source.at(kind?, left)?;
+        match next.tag {
+            VOLATILE => return Some(Declared::Volatile),
+            BASE | ENUMERATION | POINTER => return Some(found),
+            CONST => (found, kind) = (Declared::Const, next.kind),
+            TYPEDEF => kind = next.kind,
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Whether variables are declared `volatile`, for those whose type is a
 /// number, a pointer or an enumeration. Members of a structure are not known.
 pub fn volatile(elf: &Elf, wanted: &BTreeSet<u32>) -> BTreeMap<u32, bool> {
@@ -297,28 +343,74 @@ pub fn volatile(elf: &Elf, wanted: &BTreeSet<u32>) -> BTreeMap<u32, bool> {
         if entry.tag != VARIABLE {
             return;
         }
-        let mut kind = entry.kind.or_else(|| {
-            let declared = source.at(entry.declared?, left)?;
-            declared.kind
-        });
-        // Names for types, and `const`, can be on top of each other.
-        for _ in 0..20 {
-            let Some(next) = kind.and_then(|at| source.at(at, left)) else {
-                return;
-            };
-            match next.tag {
-                VOLATILE => {
-                    found.insert(address, true);
-                    return;
-                }
-                BASE | ENUMERATION | POINTER => {
-                    found.entry(address).or_insert(false);
-                    return;
-                }
-                TYPEDEF | CONST => kind = next.kind,
-                _ => return,
+        match declared(source, entry, left) {
+            Some(Declared::Volatile) => {
+                found.insert(address, true);
             }
+            Some(_) => {
+                found.entry(address).or_insert(false);
+            }
+            None => {}
         }
     });
+    found
+}
+
+/// What the compiler was told about some functions, and left out near them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Told {
+    /// The function gives something back to its caller.
+    pub returns: bool,
+    /// Variables of the same file that are nowhere in the firmware. They are
+    /// `static`, and neither `volatile` nor `const`.
+    pub removed: Vec<String>,
+}
+
+/// More names than these help nobody.
+const MOST_REMOVED: usize = 5;
+
+pub fn told(elf: &Elf, wanted: &BTreeSet<u32>) -> BTreeMap<u32, Told> {
+    let mut found: BTreeMap<u32, Told> = BTreeMap::new();
+    let mut here: BTreeSet<u32> = BTreeSet::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut close = |here: &mut BTreeSet<u32>, removed: &mut Vec<String>| {
+        for address in std::mem::take(here) {
+            found
+                .entry(address)
+                .or_default()
+                .removed
+                .clone_from(removed);
+        }
+        removed.clear();
+    };
+    let mut returns: BTreeMap<u32, bool> = BTreeMap::new();
+    visit(elf, &mut |source, entry, left| match entry.tag {
+        COMPILE_UNIT => close(&mut here, &mut removed),
+        SUBPROGRAM => {
+            if let Some(address) = entry.address.map(|a| a & !1).filter(|a| wanted.contains(a)) {
+                let typed = entry.kind.is_some()
+                    || entry
+                        .declared
+                        .and_then(|at| source.at(at, left))
+                        .is_some_and(|d| d.kind.is_some());
+                returns.insert(address, typed);
+                here.insert(address);
+            }
+        }
+        VARIABLE
+            if entry.depth == 1
+                && !entry.present
+                && removed.len() < MOST_REMOVED
+                && (1..LONGEST).contains(&entry.name.len())
+                && declared(source, entry, left) == Some(Declared::Plain) =>
+        {
+            removed.push(String::from_utf8_lossy(entry.name).into_owned());
+        }
+        _ => {}
+    });
+    close(&mut here, &mut removed);
+    for (address, typed) in returns {
+        found.entry(address).or_default().returns = typed;
+    }
     found
 }

@@ -53,6 +53,7 @@ fn every_problem_is_in_every_output() {
         "task-stacks",
         "dma",
         "crash",
+        "waits",
     ] {
         let path = format!("examples/build/{example}/firmware.elf");
         let (github, code) = run(&["check", &path, "--format", "github"]);

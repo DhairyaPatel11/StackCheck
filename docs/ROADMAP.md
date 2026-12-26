@@ -41,6 +41,7 @@
 | v0.34 | A file with accepted results and their reasons | done |
 | v0.35 | A version number for the JSON output, and its format in the tests | done |
 | v0.36 | Cases with known answers for AI agents, and a judge | done |
+| v0.37 | Waits that GCC made into an empty endless loop | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
@@ -49,10 +50,6 @@
 The list of problems that people report and that firmware shows is done; ideas are welcome.
 
 Before 1.0: a declared public interface.
-
-Waits that GCC reduced to an empty endless loop, because it knew the value of the variable
-(see [FINDINGS](FINDINGS.md#ai-agents)). The debug information may tell them from loops that
-stop on purpose.
 
 For the agent: cases with larger projects, where reading everything is no longer possible.
 

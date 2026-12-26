@@ -215,3 +215,30 @@ fn the_fpu_must_be_switched_on() {
     let on = with_table(|_| (), float, &[0xed88, 0xe000]);
     assert_eq!(status(&on), Status::Ok);
 }
+
+/// Real compiler output of `examples/waits/firmware.c`. Functions say in their
+/// name what must be found; tests/external.rs tries other compiler options.
+#[test]
+fn waits_that_gcc_emptied_are_found_once() {
+    const EXAMPLE: &str = "examples/build/waits/firmware.elf";
+    let run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let outcome = stackcheck::cli::run(&args).unwrap();
+        (outcome.code, outcome.stdout)
+    };
+    let (code, text) = run(&["startup", EXAMPLE]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("[MISSING_VOLATILE] bad_removed\n"), "{text}");
+    assert!(text.contains("the compiler removed gone."), "{text}");
+    assert!(text.contains("firmware.c:15"), "{text}");
+    assert!(text.contains("Note: note_removed stays"), "{text}");
+
+    let (code, text) = run(&["check", EXAMPLE, "--details"]);
+    assert_eq!(code, 1, "{text}");
+    let count = |what: &str| text.matches(what).count();
+    assert_eq!(count("[MISSING_VOLATILE] bad_removed"), 1, "{text}");
+    assert_eq!(count("bad_kept sets kept and then stays"), 1, "{text}");
+    assert_eq!(count("[MISSING_VOLATILE] bad_kept"), 0, "{text}");
+    assert!(text.contains("Note: note_kept sets kept"), "{text}");
+    assert!(!text.contains("ok_"), "{text}");
+}

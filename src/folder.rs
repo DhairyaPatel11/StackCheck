@@ -8,7 +8,7 @@ use crate::mcu::{self, Mcu, Need, Verdict};
 use crate::places::Places;
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
-use crate::verify::Issue;
+use crate::verify::{Issue, Status};
 use crate::{builds, digest, dma, err, heap, startup, tasks, Error, Result};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
@@ -576,7 +576,24 @@ fn run(
         }
     }
     match result {
-        Ok(found) => checked.interrupts = Some(found),
+        Ok(found) => {
+            // Both checks can find the same loop. That of interrupts knows more.
+            let issues = found.rows.iter().flat_map(|r| &r.issues);
+            let told: BTreeSet<u32> = issues
+                .filter(|i| i.status == Status::MissingVolatile)
+                .flat_map(|i| i.calls.iter().copied())
+                .collect();
+            if let Some(starting) = &mut checked.startup {
+                starting.rows.retain(|r| {
+                    let same = |i: &Issue| {
+                        i.status == Status::MissingVolatile
+                            && i.calls.iter().any(|at| told.contains(at))
+                    };
+                    !r.issues.iter().any(same)
+                });
+            }
+            checked.interrupts = Some(found);
+        }
         Err(Error(reason)) => checked.failed.push(format!("Interrupts: {reason}")),
     }
 

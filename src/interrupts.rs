@@ -14,7 +14,7 @@ use crate::pointers::{self, Given};
 use crate::su::StackUsage;
 use crate::tasks::FloatUse;
 use crate::verify::{Issue, Status};
-use crate::{err, lines, newlib, units, waits, Result};
+use crate::{err, lines, newlib, removed, units, waits, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The kernel functions that only tasks may call. Those that end in `FromISR`
@@ -1325,6 +1325,69 @@ fn doubt(row: &Row, firmware: &Firmware<'_>, path: &[u32]) -> String {
     )
 }
 
+/// Functions that set a variable and then stay in an empty endless loop, while a
+/// handler changes that variable: GCC knew the value and left the test out.
+fn judge_empty(rows: &mut [Row], firmware: &Firmware<'_>, options: &Options) {
+    let loops = removed::loops(firmware.elf, &firmware.by_address);
+    let changes = |f: &u32| firmware.facts.get(f).map(|facts| &facts.changes);
+    let set: BTreeSet<u32> = loops
+        .keys()
+        .filter_map(changes)
+        .flatten()
+        .copied()
+        .collect();
+    if set.is_empty() {
+        return;
+    }
+    let kinds = units::volatile(firmware.elf, &set);
+    let told = units::told(firmware.elf, &loops.keys().copied().collect());
+    let mut done = BTreeSet::new();
+    let chosen = |r: &&mut Row| !options.skipped.contains(&r.handler);
+    for row in rows.iter_mut().filter(chosen) {
+        let (below, _) = firmware.graph.reachable(row.address);
+        let changed: BTreeSet<u32> = below
+            .iter()
+            .filter_map(changes)
+            .flatten()
+            .copied()
+            .collect();
+        for (function, (at, tests)) in loops.iter().filter(|(f, _)| !below.contains(f)) {
+            let set = changes(function).into_iter().flatten();
+            let both = |v: &&u32| changed.contains(v) && kinds.get(v) != Some(&true);
+            let set: Vec<u32> = set.filter(both).copied().collect();
+            let known = set.iter().any(|v| kinds.get(v) == Some(&false));
+            let names: Vec<&str> = set
+                .iter()
+                .filter_map(|v| Some(firmware.elf.variables.get(v)?.1.as_str()))
+                .collect();
+            if names.is_empty() || !done.insert(*function) {
+                continue;
+            }
+            let who = firmware.name(*function);
+            let text = format!(
+                "{who} sets {} and then stays in {}. This handler changes that too, but nothing \
+                 looks at it any more.",
+                names.join(" and "),
+                if *tests {
+                    "a loop that tests a value which never changes"
+                } else {
+                    "an empty endless loop"
+                }
+            );
+            if known && (*tests || told.get(function).is_some_and(|t| t.returns)) {
+                let message = format!("{text} If the loop waits for it, it must be volatile.");
+                row.issues
+                    .push(Issue::new(Status::MissingVolatile, message).after(vec![*at]));
+            } else if !removed::stops(who) {
+                row.notes.push(format!(
+                    "{text} If the loop is meant to wait for it, it must be volatile."
+                ));
+            }
+        }
+        row.issues.sort_by_key(|issue| issue.status);
+    }
+}
+
 /// Looks for functions that use the heap, print or wait. Only the first one on
 /// each path counts, because it is what the user called.
 fn judge_waits(rows: &mut [Row], firmware: &Firmware<'_>, options: &Options) {
@@ -1341,6 +1404,7 @@ fn judge_waits(rows: &mut [Row], firmware: &Firmware<'_>, options: &Options) {
         }
     }
     waits.retain(|(_, wait)| !wait.reads.is_empty());
+    judge_empty(rows, firmware, options);
     if waits.is_empty() {
         return;
     }

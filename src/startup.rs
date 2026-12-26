@@ -14,7 +14,7 @@ use crate::places::along;
 use crate::pointers::Pointers;
 use crate::su::StackUsage;
 use crate::verify::{Issue, Status};
-use crate::{err, Result};
+use crate::{err, removed, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 /// `bkpt 0xab` asks the debugger to do something, such as to print. Without
@@ -75,6 +75,7 @@ pub fn check(elf: &Elf, pointers: &Pointers, skipped: &[String]) -> Result<Start
     semihosting(elf, &functions, pointers, skipped, &mut found)?;
     stored(elf, &mut found);
     vectors::check(elf, pointers, &mut found);
+    removed::check(elf, &functions, &mut found);
     found.rows.extend(formats::check(elf, &functions));
     Ok(found)
 }

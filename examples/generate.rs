@@ -76,6 +76,7 @@ pub fn generate(output: &Path) -> Result<(), String> {
             ("dma", "-O2"),
             ("heap", "-Os"),
             ("crash", "-O2"),
+            ("waits", "-O2"),
         ] {
             let elf = output.join(name).join("firmware.elf");
             single(name, &elf, &["-mcpu=cortex-m4", level])?;
@@ -103,7 +104,11 @@ pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String>
     // Lines, but not the folder in which this was compiled.
     let debug = format!("-fdebug-prefix-map={}=.", source.display());
     let debug = ["-g", &debug];
-    let debug = if name == "crash" { &debug[..] } else { &[] };
+    let debug = if ["crash", "waits"].contains(&name) {
+        &debug[..]
+    } else {
+        &[]
+    };
     run(Command::new(gcc)
         .current_dir(&source)
         .args(debug)

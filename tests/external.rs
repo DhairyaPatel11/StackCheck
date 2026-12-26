@@ -1624,6 +1624,64 @@ fn buffers_in_the_data_cache_are_judged() {
     });
 }
 
+/// Functions in `examples/waits/firmware.c` say in their name what must be found.
+#[test]
+#[ignore = "needs ARM GCC"]
+fn waits_that_gcc_emptied_are_found() {
+    let prefix = std::env::var("STACKCHECK_GCC_PREFIX").unwrap_or("arm-none-eabi-".into());
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("emptied-waits");
+    std::fs::create_dir_all(&folder).unwrap();
+    for processor in ["cortex-m0", "cortex-m4"] {
+        for level in ["-Og", "-O1", "-Os", "-O2", "-O3"] {
+            let path = folder.join(format!("{processor}{level}.elf"));
+            let output = Command::new(format!("{prefix}gcc"))
+                .args([&format!("-mcpu={processor}"), "-mthumb", level, "-g"])
+                .args(["-ffreestanding", "-nostdlib", "-fno-jump-tables"])
+                .args([
+                    "examples/waits/firmware.c",
+                    "-T",
+                    "examples/interrupts/link.ld",
+                ])
+                .arg("-o")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let elf = Elf::read(path.to_str().unwrap()).unwrap();
+            let waits = |i: &&Issue| i.status == Status::MissingVolatile;
+            let mut failed = String::new();
+            let mut noted = String::new();
+            let found = interrupts::check(&elf, None, &Default::default()).unwrap();
+            for row in &found.rows {
+                for issue in row.issues.iter().filter(waits) {
+                    failed += &format!("{}\n", issue.message);
+                }
+                noted += &format!("{}\n", row.notes.join("\n"));
+            }
+            let pointers = pointers::find(&elf, &[]).unwrap();
+            let started = startup::check(&elf, &pointers, &[]).unwrap();
+            for row in &started.rows {
+                for issue in row.issues.iter().filter(waits) {
+                    failed += &format!("{} {}\n", row.function, issue.message);
+                }
+            }
+            noted += &format!("{}\n", started.notes.join("\n"));
+            let has = |text: &str, name: &str| text.lines().any(|l| l.starts_with(name));
+            let context = format!("{processor} {level}\n{failed}--\n{noted}");
+            assert!(
+                !failed.contains("ok_") && !noted.contains("ok_"),
+                "{context}"
+            );
+            assert!(!has(&failed, "main") && !has(&noted, "main"), "{context}");
+            for name in ["bad_removed", "bad_kept", "note_removed", "note_kept"] {
+                let told = has(&failed, name) || name.starts_with("note") && has(&noted, name);
+                // At -Og, GCC reads the variable each time, and all of it works.
+                assert_eq!(told, level != "-Og", "{name} {context}");
+            }
+        }
+    }
+}
+
 /// Solutions of the cases for agents in `examples/agent`: changes of files, and
 /// what the judge must not accept.
 #[test]

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `MISSING_VOLATILE` also finds waits that GCC made into an empty endless loop, because it knew
+  the value of the variable.
 - `stackcheck tasks` without a report checks the tasks, from the machine code. It only listed
   them before, with exit code 0.
 - `NOT_FROM_ISR` also says if the priority is too urgent for the function to use instead.
