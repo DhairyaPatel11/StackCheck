@@ -25,6 +25,7 @@ mod sizes;
 pub mod stack;
 pub mod tools;
 mod why;
+mod words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

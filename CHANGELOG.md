@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- The web pages are easier to understand. The overview starts with the answer, a card for each
+  area that was checked, and how to fix the first problems. Results have names in plain words.
+  Every page says what it is for, and the menu is in groups.
 - The README has pictures, and there are forms for reporting problems.
 - `OVERRUN_NOT_CLEARED`: a serial interrupt of an STM32 that reads the data, but never clears an
   overrun. One lost byte then keeps it active for ever.

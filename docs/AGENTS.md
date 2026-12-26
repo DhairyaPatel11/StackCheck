@@ -10,13 +10,13 @@ lists where the firmware could use less, largest first: task stacks that are lar
 than needed, tables that could be `const`, large buffers and stack frames, unused and
 identical functions, `double` arithmetic, printf, and missing compiler options. It
 runs offline and needs no GCC tools. It also says what it could not check and what it left
-out. The web pages show the same under **Advice**.
+out. The web pages show the same under **Save memory**.
 
 These are leads. Whether a change is right depends on the source, and that is a job
 for you or an AI agent. In [Claude Code](https://claude.com/claude-code), the skill
 `/optimize-memory` reads the code behind each lead, proposes changes, and measures
 again after each one that you accept. Copy `.claude/skills/optimize-memory` into your
-project to use it there. For other agents, the Advice page has a text to paste. The
+project to use it there. For other agents, the page **Save memory** has a text to paste. The
 agent sends the code it reads to its provider; StackCheck itself sends nothing.
 
 A smaller number is easy to get by leaving something out. So the skill keeps a copy of the

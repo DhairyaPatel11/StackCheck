@@ -39,24 +39,23 @@ impl Pages<'_> {
             all.iter().map(one).collect()
         };
         let mut out = String::from(
-            "<h2>Calls through function pointers</h2>\n\
-             <p><b>KNOWN</b>: these are all targets. <b>PARTLY</b>: these are stored there, but \
-             other code may store more. <b>OPEN</b>: the source must tell. The checks of tasks and \
-             interrupts count all targets shown here.</p>\n\
+            "<p>The checks of stacks and interrupts count every target that is shown here. Where some \
+             or all targets are missing, a stack can need more than they say: look in the source and \
+             add the target with <code>--call</code>.</p>\n\
              <table class=\"table table-bordered table-hover table-condensed\">\n\
-             <thead><tr><th>Caller</th> <th>Calls</th> <th>Result</th> <th>Pointer from</th> \
+             <thead><tr><th>Caller</th> <th class=\"n\">Calls</th> <th>Result</th> <th>Pointer from</th> \
              <th>Leads to, with stack</th></tr></thead>\n<tbody>\n",
         );
         for row in &found.calls {
-            let kind = match row.code() {
-                "KNOWN" => "success",
-                "PARTLY" => "warning",
-                _ => "default",
+            let (kind, words) = match row.code() {
+                "KNOWN" => ("success", "All targets found"),
+                "PARTLY" => ("warning", "There may be more"),
+                _ => ("default", "Target not found"),
             };
             let _ = writeln!(
                 out,
-                "<tr><td style=\"overflow-wrap: anywhere\">{}</td> <td>{}</td> \
-                 <td><span class=\"label label-{kind}\">{}</span></td> \
+                "<tr><td style=\"overflow-wrap: anywhere\">{}</td> <td class=\"n\">{}</td> \
+                 <td><span class=\"label label-{kind}\" title=\"{}\">{words}</span></td> \
                  <td style=\"overflow-wrap: anywhere\">{}</td> <td>{}</td></tr>",
                 link(row.function, &row.caller),
                 row.addresses.len(),
@@ -72,8 +71,8 @@ impl Pages<'_> {
         if !found.candidates.is_empty() {
             let _ = writeln!(
                 out,
-                "<h2>Where the others may lead</h2>\n\
-                 <p>The firmware uses the address of these functions.</p>\n{}",
+                "<h2>Where the missing ones may lead</h2>\n\
+                 <p>The firmware uses the address of these functions, so a pointer can hold it.</p>\n{}",
                 targets(&found.candidates)
             );
         }

@@ -1,6 +1,7 @@
 //! A page that 0.8.0 does not have: the interrupt handlers and the main stack.
 
 use super::html::{escape, Pages};
+use super::pages::mark;
 use crate::interrupts::{self, Options};
 use crate::mcu::show;
 use crate::render::{clean, priority};
@@ -8,16 +9,7 @@ use crate::verify::{Issue, Status};
 use std::fmt::Write;
 
 fn label(issues: &[Issue]) -> String {
-    let status = issues.first().map_or(Status::Ok, |i| i.status);
-    let kind = if status == Status::Ok {
-        "success"
-    } else {
-        "danger"
-    };
-    format!(
-        "<span class=\"label label-{kind}\">{}</span>",
-        status.code()
-    )
+    mark(issues.first().map_or(Status::Ok, |i| i.status))
 }
 
 /// Issues first, then what limits the analysis.
@@ -54,7 +46,7 @@ impl Pages<'_> {
                 return self.page(title, &text);
             }
         };
-        let mut out = String::from("<h2>Interrupt handlers</h2>\n");
+        let mut out = String::new();
         if let Some(limit) = found.limit {
             let _ = writeln!(
                 out,

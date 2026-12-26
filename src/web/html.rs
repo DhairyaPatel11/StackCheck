@@ -1,7 +1,7 @@
 //! The web pages. Markup follows the original's Jinja templates.
 
 use super::collector::{Collector, Symbol};
-use super::Mode;
+use super::{words, Mode};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -326,30 +326,44 @@ impl Pages<'_> {
     /// The page around the content, unlike in 0.8.0.
     fn shell(&self, title: &str, content: &str) -> String {
         let mut links = String::new();
-        for (address, name) in [
-            ("/", "Overview"),
-            ("/problems/", "Problems"),
-            ("/stacks/", "Stacks"),
-            ("/interrupts/", "Interrupts"),
-            ("/memory/", "Memory"),
-            ("/sizes/", "Size"),
-            ("/code/", "Code"),
-            ("/pointers/", "Pointers"),
-            ("/advice/", "Advice"),
-            ("/crash/", "Crash"),
-        ] {
-            if self.saved && address == "/crash/" {
+        let problems = self.collector.checked.as_ref();
+        let problems = problems.map_or(0, |c| c.issues().len() + c.failed.len());
+        for (group, places) in words::MENU {
+            if self.saved && group == "Tools" {
                 continue;
             }
-            let current = match name == title {
-                true => " aria-current=\"page\"",
-                false => "",
-            };
-            let _ = writeln!(links, "<a href=\"{address}\"{current}>{name}</a>");
+            let _ = writeln!(links, "<b>{group}</b>");
+            for place in places {
+                let current = match place.title == title {
+                    true => " aria-current=\"page\"",
+                    false => "",
+                };
+                let count = match place.title {
+                    "Problems" if problems > 0 => {
+                        format!(" <span class=\"count\">{problems}</span>")
+                    }
+                    _ => String::new(),
+                };
+                let _ = writeln!(
+                    links,
+                    "<a href=\"{}\"{current}>{}{count}</a>",
+                    place.address, place.name
+                );
+            }
         }
+        // A function can have the name of a page.
+        let known = words::of_page(title).filter(|_| !content.starts_with("<ol"));
+        let name = known.map_or(title, |place| place.name);
+        let head = known.filter(|place| !place.lead.is_empty());
+        let head = head.map_or(String::new(), |place| {
+            format!(
+                "<h1>{}</h1>\n<p class=\"lead\">{}</p>\n",
+                place.name, place.lead
+            )
+        });
         let search = match self.saved {
             // The browser can search in there.
-            true => "<a href=\"/all/\">All names</a>",
+            true => "<a class=\"all\" href=\"/all/\">All names</a>",
             false => "<form action=\"/search/\" method=\"GET\"><input type=\"search\" name=\"q\" aria-label=\"Name, file or address\" placeholder=\"Name, file or address\"></form>",
         };
         let firmware = self.collector.identity.first();
@@ -364,18 +378,25 @@ impl Pages<'_> {
 <title>{}{firmware}</title>
 </head>
 <body>
-<header class="top"><nav>
-<span class="name">StackCheck</span>
-{links}{search}
-</nav></header>
+<header class="top">
+<a class="name" href="/">StackCheck</a>
+{search}
+<details class="menu"><summary>Menu: {}</summary><nav>
+{links}</nav></details>
+</header>
+<div class="frame">
+<nav class="side">
+{links}</nav>
 <main>
-{content}
+{head}{content}
 </main>
+</div>
 <footer>Made with StackCheck. Contains third-party work under the MIT license, see its THIRD-PARTY.md.</footer>
 </body>
 </html>
 "#,
-            escape(title)
+            escape(title),
+            escape(name)
         )
     }
 
@@ -398,6 +419,13 @@ impl Pages<'_> {
         out + "</ol>\n"
     }
 
+    fn words_for_static(&self) -> &'static str {
+        match self.collector.mode {
+            Mode::Compat { .. } => "Static",
+            Mode::Fixed => "Variables",
+        }
+    }
+
     fn directory(&self, folders: &[usize], files: &[usize]) -> String {
         let mut out = format!(
             "<table class=\"table table-bordered table-hover table-condensed\">\n<thead><tr>\
@@ -405,7 +433,7 @@ impl Pages<'_> {
              <th class=\"col_size\">{}</th></tr></thead>\n<tbody>\n",
             self.heading("Name", true, SortBy::Name),
             self.heading("Code", false, SortBy::Code),
-            self.heading("Static", false, SortBy::Variables),
+            self.heading(self.words_for_static(), false, SortBy::Variables),
         );
         let sum = |ids: &[usize]| ids.iter().map(|id| self.element_sizes(*id)).sum::<Sizes>();
         let float_label = match self.collector.mode {
@@ -521,7 +549,7 @@ impl Pages<'_> {
             self.heading("Name", true, SortBy::Name),
             self.heading("Stack", true, SortBy::Stack),
             self.heading("Code", true, SortBy::Code),
-            self.heading("Static", false, SortBy::Variables),
+            self.heading(self.words_for_static(), false, SortBy::Variables),
         );
         let code = self.sum(functions).code;
         let ram = self.sum(variables).variables;
@@ -739,6 +767,14 @@ impl Pages<'_> {
         };
         let mut out = self.breadcrumbs(symbol.file, symbol.line);
         if self.collector.mode == Mode::Fixed {
+            let callers = match symbol.callers.len() {
+                0 => "Called by nothing that was found".to_owned(),
+                _ => "Called by".to_owned(),
+            };
+            let callees = match symbol.callees.len() {
+                0 => "Calls nothing".to_owned(),
+                _ => "Calls".to_owned(),
+            };
             out += &self.facts(
                 id,
                 &callers,
@@ -769,8 +805,8 @@ impl Pages<'_> {
         let worst = self.worst_case(id);
         let fixed = self.collector.mode == Mode::Fixed;
         if fixed {
-            out += &worst;
             out += &self.call_tree(id);
+            out += &worst;
             out += &self.why_part(id);
             out += "<h2>Instructions</h2>\n";
         }
@@ -839,7 +875,7 @@ impl Pages<'_> {
         if above.len() > 1 || !below.is_empty() {
             out += match self.collector.mode {
                 Mode::Compat { .. } => "<h1>Stack Worst-Case Scenarios</h1>\n",
-                Mode::Fixed => "<h2>Deepest calls below and above</h2>\n",
+                Mode::Fixed => "<h2>The deepest calls, step by step</h2>\n",
             };
         }
         if self.collector.mode == Mode::Fixed {

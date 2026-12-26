@@ -59,8 +59,17 @@ measured stacks, and trying the MCP server with real AI clients.
 
 ## The web pages
 
-Meant to look like a datasheet, not a dashboard: exact numbers aligned to the right, thin
-rules, no score and no gauge. Taken from tools that embedded developers know:
+Meant for someone who opens them for the first time: the answer first, then what to do, then
+the numbers. Each page says in one sentence what it is for. Taken from advice on clear pages:
+
+- [Error messages](https://www.nngroup.com/articles/error-message-guidelines/): say what is wrong
+  in plain words, with the way to fix it. The code in capitals is a detail.
+- [Showing less at first](https://www.nngroup.com/articles/progressive-disclosure/): the most
+  important things are open, the rest is one click away.
+- [Carbon's status indicators](https://carbondesignsystem.com/patterns/status-indicator-pattern/):
+  a sign, a word and a colour, and a group shows its worst member
+
+And from tools that embedded developers know:
 
 - [Ozone](https://www.segger.com/downloads/jlink/UM08025): totals marked as a lower bound, and
   a call graph that shows recursion and function pointers

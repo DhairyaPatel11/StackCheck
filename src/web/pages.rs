@@ -3,6 +3,7 @@
 
 use super::html::{bytes, escape, Pages, Sort};
 use super::memory::Choice;
+use super::words::{self, rich};
 use crate::crash::stack::Chain;
 use crate::crash::{self, Crash};
 use crate::folder::Checked;
@@ -62,13 +63,30 @@ fn is_open(status: Status) -> bool {
     )
 }
 
+pub(super) fn class_of(status: Status) -> &'static str {
+    match status {
+        Status::Ok => "good",
+        other if is_open(other) => "open",
+        _ => "bad",
+    }
+}
+
+/// The result in plain words. Its code is in the tooltip.
 pub(super) fn mark(status: Status) -> String {
-    let (class, word) = match status {
-        Status::Ok => ("good", "OK"),
-        other if is_open(other) => ("open", other.code()),
-        other => ("bad", other.code()),
-    };
-    format!("<span class=\"is is-{class}\">{word}</span>")
+    format!(
+        "<span class=\"is is-{}\" title=\"{}\">{}</span>",
+        class_of(status),
+        status.code(),
+        words::title(status)
+    )
+}
+
+/// `1 problem`, `2 problems`
+fn count(n: usize, one: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    }
 }
 
 /// A length in percent of `whole`, for CSS.
@@ -141,9 +159,23 @@ fn budgets(need: &Need, mcu: Option<&Mcu>) -> [Budget<'static>; 2] {
     ]
 }
 
-const LEGEND: &str = "<div class=\"legend\"><span><i class=\"c-code\"></i>code</span> \
-<span><i class=\"c-const\"></i>constants</span> <span><i class=\"c-data\"></i>.data</span> \
-<span><i class=\"c-bss\"></i>.bss</span> <span><i class=\"c-stack\"></i>stack and heap</span></div>\n";
+/// What the colours of these bars mean, without those that do not occur.
+fn legend(budgets: &[Budget<'_>]) -> String {
+    let mut out = String::from("<div class=\"legend\">");
+    for (class, what) in [
+        ("c-code", "code"),
+        ("c-const", "constants"),
+        ("c-data", "variables with a start value"),
+        ("c-bss", "variables that start at zero"),
+        ("c-stack", "reserved for stack and heap"),
+    ] {
+        let mut pieces = budgets.iter().flat_map(|b| &b.pieces);
+        if pieces.any(|(c, size, _)| *c == class && *size > 0) {
+            let _ = write!(out, "<span><i class=\"{class}\"></i>{what}</span> ");
+        }
+    }
+    out + "</div>\n"
+}
 
 /// `Used`, `Free` and a sign for one amount.
 fn left(needs: u64, there: Option<u64>) -> String {
@@ -159,6 +191,33 @@ fn left(needs: u64, there: Option<u64>) -> String {
         ),
         Some(there) => format!("<td class=\"n\">{}</td>", bytes(there - needs)),
     }
+}
+
+/// `6016 B used of 512 KB, 506.2 KB free (98%)`
+fn filled(needs: u64, there: Option<u64>) -> String {
+    let Some(there) = there else {
+        return format!("{} used", exact(needs));
+    };
+    if needs > there {
+        return format!(
+            "{} needed, but there is only {}: <span class=\"is is-bad\">{} too much</span>",
+            exact(needs),
+            show(there),
+            show(needs - there)
+        );
+    }
+    let class = if needs * 10 > there * 9 {
+        "is is-near"
+    } else {
+        "muted"
+    };
+    format!(
+        "{} of {} used <span class=\"{class}\">{} free ({}%)</span>",
+        exact(needs),
+        show(there),
+        show(there - needs),
+        100 - percent(needs, there).min(100)
+    )
 }
 
 /// One stack, whether of a task or the main one.
@@ -184,42 +243,81 @@ impl Stack<'_> {
     }
 
     fn row(&self) -> String {
-        let needs = self.needs.map_or("?".into(), |n| {
-            let least = if self.notes.is_empty() {
-                ""
-            } else {
-                "<span title=\"Something could not be counted; see Stacks\">&ge;</span> "
-            };
-            format!("{least}{}", bytes(n))
-        });
+        let least = match self.notes.is_empty() {
+            true => "",
+            false => {
+                "<span title=\"Something could not be counted, so it can be more\">at least</span> "
+            }
+        };
+        let needs = self.needs.map_or("?".into(), bytes);
         let free = match self.needs {
             Some(needs) => left(needs, self.size),
             None => "<td class=\"n muted\">?</td>".into(),
         };
         format!(
-            "<tr><td class=\"name\">{}</td> <td class=\"n\">{needs}</td> <td class=\"n\">{}</td> {free} <td>{}</td></tr>\n",
+            "<tr><td class=\"name\">{}</td> <td class=\"meter\">{}</td> \
+             <td class=\"n\">{least}{needs} of {}</td> {free} <td>{}</td></tr>\n",
             self.name,
+            bar(&[("c-stack", self.needs.unwrap_or(0), "needed")], self.size),
             self.size.map_or("?".into(), bytes),
             mark(self.status())
         )
     }
 }
 
-const STACK_HEAD: &str = "<table>\n<thead><tr><th width=\"100%\">Stack</th> \
-<th class=\"n\">Needs</th> <th class=\"n\">Has</th> <th class=\"n\">Free</th> \
+const STACK_HEAD: &str = "<table class=\"stacks\">\n<thead><tr><th>Stack</th> \
+<th class=\"meter\"></th> <th class=\"n\">Bytes needed</th> <th class=\"n\">Free</th> \
 <th>Result</th></tr></thead>\n<tbody>\n";
 
-fn verdict_of(fits: Verdict, name: &str) -> String {
-    let (class, words) = match fits {
-        Verdict::Fits => ("good", "It fits"),
-        Verdict::Split => ("near", "It fits only if split:"),
-        Verdict::TooBig => ("bad", "It is too big for"),
-        Verdict::WrongCore => ("bad", "It must be compiled again for"),
-    };
-    format!(
-        " <span class=\"is is-{class}\">{words} <a href=\"/memory/\">{}</a>.</span>",
-        text(name)
-    )
+/// One area that was checked, on the overview.
+struct Card {
+    name: &'static str,
+    address: &'static str,
+    class: &'static str,
+    /// The result in a few words.
+    result: String,
+    more: String,
+}
+
+impl Card {
+    fn html(&self) -> String {
+        format!(
+            "<a class=\"card\" href=\"{}\"><span class=\"what\">{}</span>\
+             <span class=\"is is-{}\">{}</span><span class=\"muted\">{}</span></a>\n",
+            self.address, self.name, self.class, self.result, self.more
+        )
+    }
+}
+
+/// What is in the need of a task besides calls and task switches.
+fn reserved(row: &crate::tasks::Row) -> String {
+    let known = row.calls.unwrap_or(0) + row.switch.unwrap_or(0);
+    match row.needs().map_or(0, |needs| needs.saturating_sub(known)) {
+        0 => String::new(),
+        rest => format!(", {rest} reserved"),
+    }
+}
+
+/// How many are wrong, and how many could not be read.
+fn tally<'a>(all: impl Iterator<Item = &'a [Issue]>) -> (usize, usize) {
+    let mut found = (0, 0);
+    for issues in all {
+        if issues.iter().any(|i| !is_open(i.status)) {
+            found.0 += 1;
+        } else if !issues.is_empty() {
+            found.1 += 1;
+        }
+    }
+    found
+}
+
+/// The class and words for `all` things of one kind.
+fn words_for((bad, open): (usize, usize), good: &str) -> (&'static str, String) {
+    match (bad, open) {
+        (0, 0) => ("good", good.to_owned()),
+        (0, open) => ("open", format!("{open} could not be checked")),
+        (bad, _) => ("bad", format!("{bad} with a problem")),
+    }
 }
 
 impl Pages<'_> {
@@ -278,34 +376,35 @@ impl Pages<'_> {
         all
     }
 
-    fn finding(&self, what: &str, issue: &Issue, details: bool) -> String {
-        let class = if is_open(issue.status) { "" } else { " bad" };
-        let mut out = format!(
-            "<div class=\"finding{class}\">{} &nbsp;{}<p>{}</p>",
-            mark(issue.status),
+    /// One place with a problem. `titled`: with the name of the problem, where
+    /// that is not above it already.
+    fn finding(&self, what: &str, issue: &Issue, titled: bool) -> String {
+        let place = issue.place.as_ref();
+        let place = place.map_or(String::new(), |place| {
+            format!(" <code>{}</code>", text(&place.to_string()))
+        });
+        let title = match titled {
+            true => format!("<h3>{}</h3>\n", mark(issue.status)),
+            false => String::new(),
+        };
+        let fix = explain::find(issue.status.code()).ok().filter(|_| titled);
+        let fix = fix.map_or(String::new(), |entry| {
+            format!(
+                "<p class=\"fix\"><b>How to fix it:</b> {}</p>",
+                rich(entry.action)
+            )
+        });
+        format!(
+            "<div class=\"finding {}\">{title}<p class=\"where\">In <b>{}</b>{place}</p><p>{}</p>{fix}</div>\n",
+            class_of(issue.status),
             self.link(what),
             text(&issue.message)
-        );
-        if let Some(place) = &issue.place {
-            let _ = write!(out, "<p>At <code>{}</code></p>", text(&place.to_string()));
-        }
-        let entry = explain::find(issue.status.code()).ok().filter(|_| details);
-        if let Some(entry) = entry {
-            let _ = write!(
-                out,
-                "<details><summary>What this means</summary><dl><dt>Meaning</dt><dd>{}</dd> \
-                 <dt>What to do</dt><dd>{}</dd> <dt>Not covered</dt><dd>{}</dd></dl></details>",
-                text(entry.meaning),
-                text(entry.action),
-                text(entry.limit)
-            );
-        }
-        out + "</div>\n"
+        )
     }
 
     /// Explains the registers that a fault handler printed.
     pub fn crash(&self, pasted: &str) -> String {
-        let mut out = "<h1>Explain a crash</h1>\n".to_owned();
+        let mut out = String::new();
         if !pasted.trim().is_empty() {
             let elf = self.collector.memory.as_ref();
             let found = elf.map(|elf| {
@@ -411,56 +510,174 @@ impl Pages<'_> {
         out
     }
 
-    fn verdict(&self, mcu: Option<(&str, Verdict)>) -> String {
-        let Some(checked) = self.checked() else {
-            return String::new();
-        };
+    /// The result of all checks: its class, and what to say.
+    fn verdict(&self, checked: &Checked) -> String {
         let findings = self.findings();
         let open = findings.iter().filter(|(_, i)| is_open(i.status)).count();
         let problems = findings.len() - open;
         let unread = open + checked.failed.len();
-        let count = |n: usize, one: &str, many: &str| match n {
-            1 => format!("1 {one}"),
-            n => format!("{n} {many}"),
-        };
-        let unknown = count(unread, "thing", "things");
-        let mut out = String::from("<p class=\"verdict\">");
-        out += &match (problems, unread) {
-            (0, 0) => "<span class=\"is is-good\">No problem found.</span>".to_owned(),
-            (0, _) => format!(
-                "<span class=\"is is-open\">No problem found, but <a href=\"/problems/\">{unknown}</a> \
-                 could not be checked.</span>"
+        let unknown = count(unread, "thing");
+        let link = |words: &str| format!("<a href=\"/problems/\">{words}</a>");
+        let (class, result, mut more) = match (problems, unread) {
+            (0, 0) => (
+                "good",
+                "No problem found".to_owned(),
+                "Every check that fits this firmware passed. That does not prove that it is safe, \
+                 because nothing ran on a board."
+                    .to_owned(),
             ),
-            (n, _) => {
-                let more = match unread {
-                    0 => String::new(),
-                    _ => format!(" {unknown} could not be checked."),
-                };
-                format!(
-                    "<span class=\"is is-bad\"><a href=\"/problems/\">{}</a> found.</span>{more}",
-                    count(n, "problem", "problems")
-                )
-            }
+            (0, _) => (
+                "open",
+                "No problem found, but not everything was checked".to_owned(),
+                format!("{} could not be checked.", link(&unknown)),
+            ),
+            (n, 0) => (
+                "bad",
+                format!("{} found", link(&count(n, "problem"))),
+                "Each one says how to fix it.".to_owned(),
+            ),
+            (n, _) => (
+                "bad",
+                format!("{} found", link(&count(n, "problem"))),
+                format!("Each one says how to fix it. {unknown} could not be checked."),
+            ),
         };
         if !checked.accepted.is_empty() {
-            let _ = write!(
-                out,
-                " <span class=\"more\"><a href=\"/problems/\">{} accepted</a>.</span>",
-                checked.accepted.len()
-            );
-        }
-        if let Some((name, fits)) = mcu {
-            out += &verdict_of(fits, name);
+            let accepted = format!("{} accepted", checked.accepted.len());
+            let _ = write!(more, " {} with a reason.", link(&accepted));
         }
         let [_, partly, open] = checked.pointers;
         if partly + open > 0 {
             let _ = write!(
-                out,
-                " <span class=\"more\">{} through pointers may need more stack than is counted.</span>",
-                count(partly + open, "call", "calls")
+                more,
+                " <a href=\"/pointers/\">{} through pointers</a> may need more stack than is counted.",
+                count(partly + open, "call")
             );
         }
-        out + "</p>\n"
+        format!(
+            "<div class=\"verdict {class}\"><h1><span class=\"is is-{class}\">{result}</span></h1>\n\
+             <p>{more}</p></div>\n"
+        )
+    }
+
+    /// One card for each area, so that nobody has to guess what was looked at.
+    fn cards(&self, checked: &Checked, chip: Option<(&Mcu, Verdict)>) -> String {
+        let mut cards = Vec::new();
+        let mut add = |name, address, (class, result): (&'static str, String), more: String| {
+            cards.push(Card {
+                name,
+                address,
+                class,
+                result,
+                more,
+            });
+        };
+        let not_checked = || ("open", "Not checked".to_owned());
+        match &checked.tasks {
+            Some(rows) => add(
+                "Tasks",
+                "/stacks/",
+                words_for(tally(rows.iter().map(|r| &r.issues[..])), "Enough stack"),
+                format!("{} found", count(rows.len(), "task")),
+            ),
+            // A check that broke off may not have looked for tasks at all.
+            None if !checked.failed.is_empty() => {
+                add("Tasks", "/stacks/", not_checked(), String::new())
+            }
+            None => add(
+                "Tasks",
+                "/stacks/",
+                ("none", "None".into()),
+                "No FreeRTOS or Zephyr found".into(),
+            ),
+        }
+        match &checked.interrupts {
+            Some(found) => {
+                add(
+                    "Interrupts",
+                    "/interrupts/",
+                    words_for(
+                        tally(found.rows.iter().map(|r| &r.issues[..])),
+                        "No problem found",
+                    ),
+                    format!("{} found", count(found.rows.len(), "handler")),
+                );
+                let stack = &found.stack;
+                let least = if stack.notes.is_empty() {
+                    "up to"
+                } else {
+                    "at least"
+                };
+                add(
+                    "Main stack",
+                    "/interrupts/",
+                    words_for(tally([&stack.issues[..]].into_iter()), "Large enough"),
+                    match stack.size {
+                        Some(size) => {
+                            format!("Needs {least} {} of {}", show(stack.needs), show(size))
+                        }
+                        None => format!("Needs {least} {}", show(stack.needs)),
+                    },
+                );
+            }
+            None => add("Interrupts", "/interrupts/", not_checked(), String::new()),
+        }
+        if let Some(found) = &checked.heap {
+            let result = match found.usable {
+                None if found.issues.is_empty() => ("open", "Size not known".into()),
+                _ => words_for(tally([&found.issues[..]].into_iter()), "Large enough"),
+            };
+            let needs = show(u64::from(found.needs));
+            let more = match found.usable {
+                Some(size) => format!("Needs at least {needs} of {}", show(u64::from(size))),
+                None => format!("Needs at least {needs}"),
+            };
+            add("FreeRTOS heap", "/stacks/", result, more);
+        }
+        if let Some(found) = checked.dma.as_ref().filter(|d| !d.rows.is_empty()) {
+            add(
+                "DMA buffers",
+                "/memory/",
+                words_for(
+                    tally(found.rows.iter().map(|r| &r.issues[..])),
+                    "No problem found",
+                ),
+                format!("{} found", count(found.rows.len(), "buffer")),
+            );
+        }
+        match &checked.startup {
+            Some(found) => add(
+                "Start",
+                "/problems/",
+                words_for(
+                    tally(found.rows.iter().map(|r| &r.issues[..])),
+                    "No problem found",
+                ),
+                "Can it start without a debugger?".into(),
+            ),
+            None => add("Start", "/problems/", not_checked(), String::new()),
+        }
+        match chip {
+            Some((mcu, fits)) => add(
+                "Chip",
+                "/memory/",
+                match fits {
+                    Verdict::Fits => ("good", "It fits".into()),
+                    Verdict::Split => ("near", "Fits only if split".into()),
+                    Verdict::TooBig => ("bad", "Too big".into()),
+                    Verdict::WrongCore => ("bad", "Compiled for another chip".into()),
+                },
+                text(&mcu.name),
+            ),
+            None => add(
+                "Chip",
+                "/memory/",
+                ("none", "Choose your chip".into()),
+                "to see whether it fits".into(),
+            ),
+        }
+        let cards: String = cards.iter().map(Card::html).collect();
+        format!("<h2>What was checked</h2>\n<div class=\"cards\">\n{cards}</div>\n")
     }
 
     /// The chip that was named at the start or in the address.
@@ -482,37 +699,37 @@ impl Pages<'_> {
         let need = mcu::need(elf);
         let chip = self.chip(None);
         let fits = chip.as_ref().map(|m| (m, mcu::check(elf, &need, m).0));
-        out += &self.verdict(fits.as_ref().map(|(m, v)| (m.name.as_str(), *v)));
+        if let Some(checked) = self.checked() {
+            out += &self.verdict(checked);
+            out += &self.cards(checked, fits);
+        }
+        out += &self.top_findings();
 
-        out += "<div class=\"two\">\n<section>\n<h2>Memory</h2>\n<table>\n<thead><tr><th></th> \
-                <th class=\"n\">Used</th> <th class=\"n\">Has</th> <th class=\"n\">Free</th> \
-                <th width=\"100%\"></th></tr></thead>\n<tbody>\n";
-        for one in budgets(&need, chip.as_ref()) {
+        out += "<h2>How full is the memory?</h2>\n<div class=\"budgets\">\n";
+        let all = budgets(&need, chip.as_ref());
+        for one in &all {
             let _ = writeln!(
                 out,
-                "<tr><td>{}</td> <td class=\"n\">{}</td> <td class=\"n\">{}</td> {} <td>{}</td></tr>",
+                "<div><p><b>{}</b> {}</p>{}</div>",
                 one.name,
-                exact(one.needs),
-                one.there.map_or("?".into(), show),
-                left(one.needs, one.there),
+                filled(one.needs, one.there),
                 bar(&one.pieces, one.there)
             );
         }
-        out += "</tbody>\n</table>\n";
-        out += LEGEND;
+        out += &legend(&all);
+        out += "</div>\n";
         if chip.is_none() {
             out +=
                 "<p>To see how much is free, <a href=\"/memory/\">choose a microcontroller</a>, \
                     or start with <code>--mcu</code>.</p>\n";
         }
-        out += &self.top_findings();
-        out += "</section>\n<section>\n<h2>Stacks, tightest first</h2>\n";
+        out += "<h2>Which stacks are the tightest?</h2>\n";
         let stacks = self.stacks();
         if stacks.is_empty() {
             out += "<p>No stack could be checked.</p>\n";
         } else {
             out += STACK_HEAD;
-            for stack in stacks.iter().take(8) {
+            for stack in stacks.iter().take(5) {
                 out += &stack.row();
             }
             out += "</tbody>\n</table>\n";
@@ -520,19 +737,17 @@ impl Pages<'_> {
                 out,
                 "<p><a href=\"/stacks/\">{}</a></p>",
                 match stacks.len() {
-                    n @ 9.. => format!("All {n} stacks, and what they consist of"),
+                    n @ 6.. => format!("All {n} stacks, and what they consist of"),
                     _ => "What they consist of".into(),
                 }
             );
         }
-        out += "</section>\n</div>\n";
-        out += &map(&need, chip.as_ref());
-
-        out += "<div class=\"two even\">\n<section>\n<h2>Largest functions</h2>\n";
+        out += "<details><summary>Largest functions and variables</summary>\n\
+                <div class=\"two even\">\n<section>\n<h3>Functions, bytes of flash</h3>\n";
         out += &self.largest(&self.collector.functions());
-        out += "</section>\n<section>\n<h2>Largest variables</h2>\n";
+        out += "</section>\n<section>\n<h3>Variables, bytes</h3>\n";
         out += &self.largest(&self.collector.variables());
-        out += "</section>\n</div>\n";
+        out += "</section>\n</div>\n</details>\n";
         out += &self.unseen();
         self.page("Overview", &out)
     }
@@ -554,14 +769,19 @@ impl Pages<'_> {
         if findings.is_empty() {
             return String::new();
         }
-        let mut out = String::from("<h2>Look at these first</h2>\n");
-        for (what, issue) in findings.iter().take(3) {
-            out += &self.finding(what, issue, false);
+        let mut out = String::from("<h2>Fix these first</h2>\n");
+        // One of each kind says more than three of the same.
+        let mut seen = Vec::new();
+        for (what, issue) in &findings {
+            if seen.len() < 3 && !seen.contains(&issue.status) {
+                seen.push(issue.status);
+                out += &self.finding(what, issue, true);
+            }
         }
-        if findings.len() > 3 {
+        if findings.len() > seen.len() {
             let _ = writeln!(
                 out,
-                "<p><a href=\"/problems/\">All {} results</a></p>",
+                "<p><a class=\"btn\" href=\"/problems/\">Show all {} results</a></p>",
                 findings.len()
             );
         }
@@ -596,7 +816,7 @@ impl Pages<'_> {
     }
 
     fn unseen(&self) -> String {
-        let mut out = String::from("<h2>What these numbers leave out</h2>\n<ul>\n");
+        let mut out = String::from("<h2>What was not counted</h2>\n<ul>\n");
         if let Some(checked) = self.checked() {
             let [_, partly, open] = checked.pointers;
             if partly + open > 0 {
@@ -639,7 +859,10 @@ impl Pages<'_> {
             }
         }
         let kind = kind.filter(|k| counts.iter().any(|(code, _)| code == k));
-        let mut out = self.verdict(None);
+        let mut out = match all.is_empty() && checked.failed.is_empty() {
+            true => self.verdict(checked),
+            false => String::new(),
+        };
         if counts.len() > 1 {
             let current = |yes: bool| if yes { " aria-current=\"true\"" } else { "" };
             let _ = write!(
@@ -649,37 +872,76 @@ impl Pages<'_> {
                 all.len()
             );
             for (code, count) in &counts {
+                let title = all.iter().find(|(_, i)| i.status.code() == *code);
+                let title = title.map_or(*code, |(_, i)| words::title(i.status));
                 let _ = write!(
                     out,
-                    " <a href=\"/problems/?kind={code}\"{}>{code} {count}</a>",
+                    " <a href=\"/problems/?kind={code}\"{}>{title} {count}</a>",
                     current(kind == Some(code))
                 );
             }
             out += "</p>\n";
         }
-        for (what, issue) in &all {
-            if kind.map_or(true, |k| k == issue.status.code()) {
-                out += &self.finding(what, issue, true);
+        // The explanation once, and then every place.
+        for (code, count) in &counts {
+            if kind.is_some_and(|k| k != *code) {
+                continue;
             }
+            let mut same = all
+                .iter()
+                .filter(|(_, i)| i.status.code() == *code)
+                .peekable();
+            let Some((_, first)) = same.peek() else {
+                continue;
+            };
+            let places = match count {
+                1 => String::new(),
+                n => format!(" <span class=\"count\">{n}</span>"),
+            };
+            let _ = writeln!(
+                out,
+                "<section class=\"group\">\n<h2>{}{places} <code class=\"tag\">{code}</code></h2>",
+                mark(first.status)
+            );
+            let entry = explain::find(code).ok();
+            if let Some(entry) = entry {
+                let _ = writeln!(
+                    out,
+                    "<p>{}</p>\n<p class=\"fix\"><b>How to fix it:</b> {}</p>",
+                    rich(entry.meaning),
+                    rich(entry.action)
+                );
+            }
+            for (what, issue) in same {
+                out += &self.finding(what, issue, false);
+            }
+            if let Some(entry) = entry {
+                let _ = writeln!(
+                    out,
+                    "<details><summary>How sure is this?</summary><p>{}</p></details>",
+                    rich(entry.limit)
+                );
+            }
+            out += "</section>\n";
         }
         if kind.is_none() && !checked.failed.is_empty() {
             out += "<h2>Checks that could not run</h2>\n";
             for reason in &checked.failed {
                 let _ = writeln!(
                     out,
-                    "<div class=\"finding\"><span class=\"is is-open\">NOT_CHECKED</span><p>{}</p></div>",
+                    "<div class=\"finding\"><span class=\"is is-open\">Not checked</span><p>{}</p></div>",
                     text(reason)
                 );
             }
         }
         if kind.is_none() && !checked.accepted.is_empty() {
-            out += "<h2>Accepted</h2>\n";
+            out += "<h2>Accepted by you</h2>\n";
             for a in &checked.accepted {
                 let _ = writeln!(
                     out,
-                    "<div class=\"finding\"><span class=\"muted\">{}</span> &nbsp;{}<p>{}</p>\
+                    "<div class=\"finding\"><span class=\"muted\">{}</span> in {}<p>{}</p>\
                      <p>Accepted: {}</p></div>",
-                    a.issue.status.code(),
+                    words::title(a.issue.status),
                     self.link(&a.name),
                     text(&a.issue.message),
                     text(&a.reason)
@@ -709,10 +971,14 @@ impl Pages<'_> {
             }
             Some(rows) if rows.is_empty() => out += "<p>The firmware creates no tasks.</p>\n",
             Some(rows) => {
-                out += "<table>\n<thead><tr><th>Task</th> <th class=\"n\">Calls</th> \
-                        <th class=\"n\">Task switch</th> <th class=\"n\">Needs</th> \
-                        <th class=\"n\">Has</th> <th class=\"n\">Free</th> <th width=\"30%\"></th> \
-                        <th>Result</th></tr></thead>\n<tbody>\n";
+                out += STACK_HEAD;
+                let mut rows: Vec<_> = rows.iter().collect();
+                // Problems first, then the tightest.
+                rows.sort_by_key(|row| {
+                    let free = row.needs().zip(row.stack);
+                    let free = free.map(|(n, s)| i128::from(s) - i128::from(n));
+                    (row.issues.is_empty(), free.is_none(), free)
+                });
                 for row in rows {
                     let number = |n: Option<u64>| n.map_or("?".into(), bytes);
                     let switch = row.switch.unwrap_or(0);
@@ -731,24 +997,24 @@ impl Pages<'_> {
                     let _ = writeln!(
                         out,
                         "<tr><td class=\"name\">{name}<div class=\"muted\">created by {}</div>{more}</td> \
-                         <td class=\"n\">{}</td> <td class=\"n\">{}</td> <td class=\"n\">{}{}</td> \
-                         <td class=\"n\">{}</td> {} <td>{}</td> <td>{}</td></tr>",
+                         <td class=\"meter\">{}<div class=\"muted\">{} for calls, {} for task switches{}</div></td> \
+                         <td class=\"n\">{}{} of {}</td> {} <td>{}</td></tr>",
                         self.link(&row.created_by),
+                        bar(&pieces, row.stack),
                         number(row.calls),
                         number(row.switch),
-                        if row.notes.is_empty() { "" } else { "&ge; " },
+                        reserved(row),
+                        if row.notes.is_empty() { "" } else { "at least " },
                         number(row.needs()),
                         number(row.stack),
                         match row.needs() {
                             Some(needs) => left(needs, row.stack),
                             None => "<td class=\"n muted\">?</td>".into(),
                         },
-                        bar(&pieces, row.stack),
                         mark(row.status())
                     );
                 }
-                out += "</tbody>\n</table>\n<p>All sizes in bytes. Open a task to see its deepest \
-                        calls. The main stack, which interrupts use, is on the page about \
+                out += "</tbody>\n</table>\n<p>Open a task to see which calls need the most. The main stack, which interrupts use, is on the page about \
                         <a href=\"/interrupts/\">interrupts</a>.</p>\n";
             }
         }
@@ -853,9 +1119,12 @@ fn heap_part(found: &heap::Heap, link: impl Fn(&str) -> String) -> String {
     let status = found.issues.first().map_or(Status::Ok, |i| i.status);
     let mark = match found.usable {
         Some(_) => mark(status),
-        None => "<span class=\"is is-open\">SIZE NOT KNOWN</span>".into(),
+        None => "<span class=\"is is-open\">Size not known</span>".into(),
     };
-    let mut out = format!("<h2>FreeRTOS heap {mark}</h2>\n");
+    let mut out = format!(
+        "<h2>FreeRTOS heap {mark}</h2>\n<p>Tasks and queues that are created while the firmware \
+         runs get their memory from here.</p>\n"
+    );
     for issue in &found.issues {
         let _ = writeln!(
             out,
@@ -876,6 +1145,11 @@ fn heap_part(found: &heap::Heap, link: impl Fn(&str) -> String) -> String {
             found.usable.map(u64::from)
         )
     );
+    let _ = writeln!(
+        out,
+        "<details><summary>{} for memory</summary>",
+        count(found.requests.len(), "request")
+    );
     out += "<table>\n<thead><tr><th width=\"60%\">Asked for by</th> <th>In</th> <th>When</th> \
             <th class=\"n\">Bytes</th></tr></thead>\n<tbody>\n";
     for request in found.requests.iter().take(REQUESTS) {
@@ -892,6 +1166,7 @@ fn heap_part(found: &heap::Heap, link: impl Fn(&str) -> String) -> String {
     if found.requests.len() > REQUESTS {
         let _ = writeln!(out, "<p>And {} more.</p>", found.requests.len() - REQUESTS);
     }
+    out += "</details>\n";
     for note in &found.notes {
         let _ = writeln!(out, "<p class=\"muted\">{}</p>", text(note));
     }
@@ -924,7 +1199,7 @@ fn map(need: &Need, mcu: Option<&Mcu>) -> String {
         end = end.max(place.0.saturating_add(place.1));
     }
     let mut out = String::from(
-        "<h2>Where everything lies</h2>\n<table>\n<thead><tr><th>Address</th> <th>Section</th> \
+        "<details><summary>What lies at which address</summary>\n<table>\n<thead><tr><th>Address</th> <th>Section</th> \
          <th class=\"n\">Size</th> <th width=\"60%\"></th></tr></thead>\n<tbody>\n",
     );
     let main_ram = |m: &[(u64, u64, &Part, bool)]| m[0].0 >> 24 == 0x20;
@@ -999,7 +1274,7 @@ fn map(need: &Need, mcu: Option<&Mcu>) -> String {
             );
         }
     }
-    out + "</tbody>\n</table>\n"
+    out + "</tbody>\n</table>\n</details>\n"
 }
 
 /// The calls in the dump of a stack, the last one first.

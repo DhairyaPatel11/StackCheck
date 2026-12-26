@@ -182,14 +182,12 @@ impl Pages<'_> {
 
     pub fn size_page(&self) -> String {
         let Some(tree) = &self.collector.tree else {
-            return self.page(
-                "Size",
-                "<h1>Size</h1>\n<p>Not known for this firmware.</p>\n",
-            );
+            return self.page("Size", "<p>Not known for this firmware.</p>\n");
         };
         let mut out = format!(
-            "<h1>Size</h1>\n<p>Every byte is counted once: the {} of flash and {} of RAM are what the \
-             firmware needs. Variables with start values are in both.</p>\n",
+            "<p>Every byte is counted once: the {} of flash and {} of RAM are what the \
+             firmware needs. Variables with start values are in both. \
+             Point at a box to see its name and size, or look in the table below.</p>\n",
             show(tree.flash),
             show(tree.ram)
         );

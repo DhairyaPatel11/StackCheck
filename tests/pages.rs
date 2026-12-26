@@ -53,13 +53,18 @@ fn the_overview_starts_with_the_result() {
     let order = [
         "&lt;b&gt;firmware.elf",
         "problems</a> found",
-        "It fits <a",
-        "Stacks, tightest first",
-        "Where everything lies",
-        "What these numbers leave out",
+        "What was checked",
+        "It fits</span>",
+        "Fix these first",
+        "How to fix it:",
+        "How full is the memory?",
+        "Which stacks are the tightest?",
+        "What was not counted",
     ];
     assert!(order.windows(2).all(|w| place(w[0]) < place(w[1])));
-    assert!(text.contains(">.text</b>"));
+    assert!(page(&model, "/memory/").contains(">.text</b>"));
+    let done = page(&firmware("dma", Some("STM32F407VG")), "/");
+    assert!(done.contains("DMA buffers</span>"));
 }
 
 #[test]
@@ -78,7 +83,7 @@ fn problems_can_be_filtered() {
 #[test]
 fn stacks_and_the_heap_are_shown() {
     let text = page(&firmware("heap", None), "/stacks/");
-    assert!(text.contains("FreeRTOS heap <span class=\"is is-bad\">HEAP_TOO_SMALL"));
+    assert!(text.contains("FreeRTOS heap <span class=\"is is-bad\" title=\"HEAP_TOO_SMALL\">FreeRTOS heap is too small"));
     assert!(text.contains("created by <a"));
     assert!(text.contains("title=\"There is 2592 B\""), "{text}");
 }
@@ -90,6 +95,46 @@ fn buffers_for_dma_are_on_the_memory_page() {
     assert!(!page(&firmware("heap", None), "/memory/").contains("Buffers for DMA"));
 }
 
+/// Every problem comes with its name in plain words and what to do.
+#[test]
+fn problems_say_what_to_do() {
+    let model = firmware("interrupts", None);
+    let text = page(&model, "/problems/");
+    let mut codes: Vec<&str> = Vec::new();
+    for (_, issue) in model.checked.as_ref().unwrap().issues() {
+        if !codes.contains(&issue.status.code()) {
+            codes.push(issue.status.code());
+        }
+    }
+    let count = |what: &str| text.matches(what).count();
+    assert_eq!(count("class=\"group\""), codes.len());
+    assert_eq!(count("How to fix it:"), codes.len());
+    assert!(codes.iter().all(|c| text.contains(&format!(">{c}</code>"))));
+    assert!(text.contains("Interrupt calls a function meant for tasks"));
+}
+
+/// The menu leads to every page, and each says what it is for.
+#[test]
+fn every_page_says_what_it_is_for() {
+    let model = firmware("heap", None);
+    let start = page(&model, "/");
+    let menu = start.split("<nav class=\"side\">").nth(1).unwrap();
+    let menu = menu.split("</nav>").next().unwrap();
+    let links: Vec<&str> = menu.split("href=\"").skip(1).collect();
+    assert_eq!(links.len(), 10);
+    for link in links {
+        let address = link.split('"').next().unwrap();
+        let text = page(&model, address);
+        assert_eq!(text.matches("<h1").count(), 1, "{address}");
+        assert_eq!(
+            text.matches("aria-current=\"page\"").count(),
+            2,
+            "{address}"
+        );
+        assert_eq!(text.contains("class=\"lead\""), address != "/", "{address}");
+    }
+}
+
 /// Never a clean result if a check could not run.
 #[test]
 fn what_was_not_checked_is_said() {
@@ -98,11 +143,11 @@ fn what_was_not_checked_is_said() {
     (checked.tasks, checked.interrupts, checked.heap) = (None, None, None);
     (checked.startup, checked.dma) = (None, None);
     checked.failed.clear();
-    assert!(page(&model, "/").contains("is-good\">No problem found."));
+    assert!(page(&model, "/").contains("<h1><span class=\"is is-good\">No problem found<"));
     let checked = model.checked.as_mut().unwrap();
     checked.failed.push("Tasks: <no> reason".into());
     let text = page(&model, "/");
-    assert!(!text.contains("is-good\">No problem") && text.contains("1 thing</a>"));
+    assert!(!text.contains("<h1><span class=\"is is-good\"") && text.contains("1 thing</a>"));
     assert!(page(&model, "/problems/").contains("Tasks: &lt;no&gt; reason"));
 }
 

@@ -101,7 +101,7 @@ report, for `stackcheck tasks`. See [the checks in detail](CHECKS.md#check-every
 
 ## Memory, interrupts, pointers and advice
 
-The pages **Memory**, **Interrupts**, **Pointers** and **Advice** do not exist in the original, and `--compat` hides them.
+The pages **Memory and chip**, **Interrupts**, **Function pointers** and **Save memory** do not exist in the original, and `--compat` hides them.
 `--mcu NAME` chooses the microcontroller to start with. `--advise` prints the advice
 instead of starting the web pages, and `--advise=json` prints it for programs.
 
@@ -109,8 +109,8 @@ instead of starting the web pages, and `--advise=json` prints it for programs.
 
 `--save-pages DIR` writes all pages to a new or empty folder. `index.html` opens without a
 server. Links are relative, and names such as `pages/main-7a3c9606dd.html` stay the same in
-every build. Left out is what needs a server: the search, **Crash**, "Analyze text snippet",
-and sorting, except on **Code** and "All names". It does not work with `--compat`.
+every build. Left out is what needs a server: the search, **Explain a crash**, "Analyze text snippet",
+and sorting, except on **Files and functions** and "All names". It does not work with `--compat`.
 
 ## Limits
 

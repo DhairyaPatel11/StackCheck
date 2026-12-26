@@ -9,7 +9,7 @@ interrupts, buffers that the DMA cannot reach.**
 It reads only the compiled firmware. You need no board, no changes in your project, and no
 list of tasks. It is one offline program without dependencies.
 
-![The overview page: ten problems found, how much flash and RAM is used, and the tightest stacks](docs/images/overview.png)
+![The overview page: ten problems found, a card for each area that was checked, and how to fix the first problem](docs/images/overview.png)
 
 **Contents:** [Install](#install) · [Try it](#try-it) · [Check your firmware](#check-your-firmware) ·
 [What it finds](#what-it-finds) · [In the browser](#see-it-in-the-browser) · [More](#more) ·

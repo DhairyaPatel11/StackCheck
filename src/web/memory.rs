@@ -79,7 +79,7 @@ impl Pages<'_> {
         let need = mcu::need(elf);
         let known = mcu::all();
 
-        let mut out = String::from("<h2>Does it fit?</h2>\n");
+        let mut out = String::new();
         let selected = chosen.as_ref().ok().and_then(Option::as_ref);
         let mut options = String::from("<option value=\"\">Choose a microcontroller</option>");
         for mcu in &known {
@@ -155,7 +155,7 @@ impl Pages<'_> {
         out += &self.map_part(&need, choice);
         out += &self.dma_part();
 
-        out += "<h2>All microcontrollers</h2>\n<table class=\"table table-bordered table-hover table-condensed\">\n\
+        out += "<h2>Compare with other microcontrollers</h2>\n<table class=\"table table-bordered table-hover table-condensed\">\n\
                 <thead><tr><th>Microcontroller</th> <th width=\"100%\">Board</th> <th>Processor</th> \
                 <th class=\"col_size\">Flash</th> <th class=\"col_size\">RAM</th> <th>Result</th></tr></thead>\n<tbody>\n";
         for mcu in &known {
@@ -165,7 +165,7 @@ impl Pages<'_> {
             let link = mcu.name.replace(' ', "+");
             let _ = writeln!(
                 out,
-                "<tr><td><a href=\"/memory/?mcu={}\">{}</a></td> <td>{}</td> <td>{}</td> \
+                "<tr><td><a href=\"/memory/?mcu={}\">{}</a></td> <td>{}</td> <td><nobr>{}</nobr></td> \
                  <td class=\"col_size\">{} <span class=\"secondary\">({}%)</span></td> \
                  <td class=\"col_size\">{} <span class=\"secondary\">({}%)</span></td> <td>{}</td></tr>",
                 escape(&link),
@@ -186,11 +186,7 @@ impl Pages<'_> {
     pub fn advice(&self) -> String {
         let advice = advice::find(self.collector);
         let leads = &advice.leads;
-        let mut out = String::from(
-            "<h2>Where it could use less memory</h2>\n\
-             <p>Sizes are measured, and are the most that a change can save. Read the source \
-             before you change anything.</p>\n",
-        );
+        let mut out = String::from("<p>Each size is the most that the change can save.</p>\n");
         if leads.is_empty() {
             out += "<p>Nothing found.</p>\n";
         }
@@ -209,7 +205,7 @@ impl Pages<'_> {
                     "<div class=\"panel panel-{kind}\">\n<div class=\"panel-heading\"><b>{}</b> {}</div>\n\
                      <table class=\"table table-condensed\">\n<tbody>",
                     lead.memory.name(),
-                    escape(&lead.text)
+                    super::words::rich(&lead.text)
                 );
             }
             let names: Vec<String> = lead
@@ -241,13 +237,13 @@ impl Pages<'_> {
         }
         let _ = writeln!(
             out,
-            "<h2>Let an AI agent do it</h2>\n\
+            "<details><summary>Let an AI agent do it</summary>\n\
              <p>Open your project in Claude Code, or another agent that can run commands, and \
              paste this. In Claude Code with the StackCheck skills, <code>/optimize-memory</code> \
              does the same. <code>stackcheck mcp</code> gives other agents direct access to the \
              checks. This page sends nothing anywhere, but the agent sends the code it reads to \
              its own provider.</p>\n\
-             <textarea class=\"form-control\" rows=\"20\" readonly>{}</textarea>\n<br>",
+             <textarea class=\"form-control\" rows=\"20\" readonly>{}</textarea>\n</details>",
             escape(REQUEST)
         );
         self.page("Advice", &out)

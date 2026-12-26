@@ -223,7 +223,7 @@ of megabytes large.
 
 ## Explain a crash
 
-Paste what your HardFault handler printed into a file, or on the page **Crash** of
+Paste what your HardFault handler printed into a file, or on the page **Explain a crash** of
 `stackcheck ui`:
 
 ```text
@@ -369,7 +369,7 @@ stackcheck memory firmware.elf --flash 512K --ram 96K
 
 The first lists 25 microcontrollers and which of them have enough flash and RAM. The
 others check one, and exit with 1 if the firmware does not fit. This needs only the
-ELF. The web pages show the same under **Memory**, with a menu to choose the board.
+ELF. The web pages show the same under **Memory and chip**, with a menu to choose the board.
 
 It also says when the code was compiled for a different processor. It cannot say
 whether your pins and drivers exist on that chip. The main stack, and a heap that
@@ -388,7 +388,7 @@ level adds up to what the firmware needs. Rows below 1 percent are added togethe
 listed by section.
 
 The files come from the debug information. Code that was built without `-g`, such as most
-libraries, is under "Source file not known". The web page **Size** shows the same as a
+libraries, is under "Source file not known". The web page **What takes space** shows the same as a
 picture and a tree to open.
 
 ## Why is this in my firmware?
