@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `stackcheck ui --save-pages DIR` writes the web pages to a folder that opens without
+  StackCheck, to send to someone or to keep with a build. Also in `puncover-rs`.
 - `CACHE_NOT_HANDLED` and `CACHE_LINE_SHARED`: DMA buffers and the data cache of the STM32F7 and
   H7. `dma --mcu STM32F7` no longer takes the one F7 in the list.
 - `FORMAT_NOT_SUPPORTED`: a format that newlib-nano leaves out. `%f` prints nothing without

@@ -31,6 +31,8 @@ USAGE
       Show the results of check as web pages on this computer, with a map of the
       memory, all stacks, and the size of every function.
       --port N, --no-open-browser
+      --save-pages DIR         write the pages to a new folder instead, to send to
+                               someone; they open without StackCheck
       --gcc-tools-base PREFIX  to also show instructions, such as
                                C:/arm/bin/arm-none-eabi- (default: from PATH)
   stackcheck inspect FIRMWARE.elf [--json]
@@ -445,6 +447,7 @@ fn run_ui(rest: &[String]) -> Result<Outcome> {
             "--call",
             "--recursion",
             "--port",
+            "--save-pages",
             "--gcc-tools-base",
         ],
         &["--strict", "--no-open-browser"],
@@ -458,11 +461,10 @@ fn run_ui(rest: &[String]) -> Result<Outcome> {
     };
     let path = args.positional.first().map_or(".", String::as_str);
     let open = args.option("--no-open-browser").is_none();
-    puncover::cli::show(path, &options, args.option("--gcc-tools-base"), port, open)?;
-    Ok(Outcome {
-        stdout: String::new(),
-        code: 0,
-    })
+    let tools = args.option("--gcc-tools-base");
+    let save = args.option("--save-pages");
+    let stdout = puncover::cli::show(path, &options, tools, port, open, save)?;
+    Ok(Outcome { stdout, code: 0 })
 }
 
 fn run_check(rest: &[String]) -> Result<Outcome> {

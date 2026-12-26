@@ -9,7 +9,7 @@ use stackcheck::elf::Elf;
 use stackcheck::interrupts;
 use stackcheck::mcu;
 use stackcheck::pointers;
-use stackcheck::puncover::{advice, collector::Collector, server, Mode};
+use stackcheck::puncover::{advice, collector::Collector, save, server, Mode};
 use stackcheck::render::{self, Format};
 use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
@@ -448,6 +448,39 @@ fn damaged_firmware_never_crashes_the_result_pages() {
     }
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(shown > 0);
+}
+
+/// Names from damaged firmware must not lead out of the folder, or to nowhere.
+#[test]
+fn damaged_firmware_saves_complete_pages() {
+    let examples = ["heap", "interrupts", "dma"].map(|n| load(&format!("{n}/firmware.elf")));
+    many(|random| {
+        // All pages of a firmware take longer than the other tests.
+        if random.below(8) != 0 {
+            return;
+        }
+        let example = &examples[random.below(3)];
+        let damaged = random.damage(example);
+        let Ok(model) = Elf::parse(damaged).and_then(|elf| Collector::from_elf(elf, None)) else {
+            return;
+        };
+        let mut files = std::collections::HashMap::new();
+        let saved = save::pages(&model, &mut |name, data| {
+            files.insert(name.to_owned(), String::from_utf8_lossy(data).into_owned());
+            Ok(())
+        });
+        assert!(saved.unwrap() > 5);
+        for (name, text) in files.iter().filter(|(n, _)| n.starts_with("pages/")) {
+            assert_eq!(name.matches('/').count(), 1, "{name}");
+            for link in text.split(" href=\"").skip(1) {
+                let link = link.split('"').next().unwrap();
+                let target = link.strip_prefix("../");
+                let target = target.map_or(format!("pages/{link}"), str::to_owned);
+                let known = link.starts_with("https://github.com/") || files.contains_key(&target);
+                assert!(known, "{name}: {link}");
+            }
+        }
+    });
 }
 
 #[test]

@@ -64,7 +64,7 @@ fn asset(name: &str) -> Option<Response> {
 }
 
 /// Undoes percent-encoding. `form` also turns `+` into a space.
-fn decode(text: &str, form: bool) -> String {
+pub(super) fn decode(text: &str, form: bool) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -98,6 +98,38 @@ fn field(query: &str, name: &str) -> Option<String> {
 
 /// Answers one request. `target` is the part of the address after the host.
 pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) -> Response {
+    answer(collector, method, target, body, false)
+}
+
+/// A page for a file, without the parts that need a server.
+pub(super) fn saved(collector: &Collector, target: &str) -> Response {
+    answer(collector, "GET", target, "", true)
+}
+
+/// Whether a saved page can have this address, without making the page.
+pub(super) fn exists(collector: &Collector, target: &str) -> bool {
+    let path = target.split('?').next().unwrap_or(target);
+    if let Some(path) = path.strip_prefix("/path/") {
+        let path = decode(path, false);
+        let path = path.trim_end_matches('/');
+        return collector.qualified(path).is_some() || collector.element(path).is_some();
+    }
+    let known = [
+        "/",
+        "/all/",
+        "/code/",
+        "/problems/",
+        "/stacks/",
+        "/advice/",
+        "/sizes/",
+        "/pointers/",
+        "/interrupts/",
+        "/memory/",
+    ];
+    known.contains(&path) || path.strip_prefix("/static/").and_then(asset).is_some()
+}
+
+fn answer(collector: &Collector, method: &str, target: &str, body: &str, saved: bool) -> Response {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if !matches!(method, "GET" | "HEAD")
         && !(method == "POST" && matches!(path, "/rack/" | "/crash/"))
@@ -107,7 +139,11 @@ pub fn respond(collector: &Collector, method: &str, target: &str, body: &str) ->
     let sort = field(query, "sort")
         .and_then(|s| Sort::parse(&s))
         .unwrap_or(Sort::DEFAULT);
-    let pages = Pages { collector, sort };
+    let pages = Pages {
+        collector,
+        sort,
+        saved,
+    };
     match path {
         "/" => return Response::html(pages.overview()),
         "/all/" => return Response::html(pages.all()),

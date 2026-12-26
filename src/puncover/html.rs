@@ -165,6 +165,8 @@ impl std::iter::Sum for Sizes {
 pub struct Pages<'a> {
     pub collector: &'a Collector,
     pub sort: Sort,
+    /// For a file, where nothing can be typed and sent.
+    pub saved: bool,
 }
 
 impl Pages<'_> {
@@ -337,12 +339,20 @@ impl Pages<'_> {
             ("/advice/", "Advice"),
             ("/crash/", "Crash"),
         ] {
+            if self.saved && address == "/crash/" {
+                continue;
+            }
             let current = match name == title {
                 true => " aria-current=\"page\"",
                 false => "",
             };
             let _ = writeln!(links, "<a href=\"{address}\"{current}>{name}</a>");
         }
+        let search = match self.saved {
+            // The browser can search in there.
+            true => "<a href=\"/all/\">All names</a>",
+            false => "<form action=\"/search/\" method=\"GET\"><input type=\"search\" name=\"q\" aria-label=\"Name, file or address\" placeholder=\"Name, file or address\"></form>",
+        };
         let firmware = self.collector.identity.first();
         let firmware = firmware.map_or(String::new(), |name| format!(" - {}", escape(name)));
         format!(
@@ -357,7 +367,7 @@ impl Pages<'_> {
 <body>
 <header class="top"><nav>
 <span class="name">StackCheck</span>
-{links}<form action="/search/" method="GET"><input type="search" name="q" aria-label="Name, file or address" placeholder="Name, file or address"></form>
+{links}{search}
 </nav></header>
 <main>
 {content}
@@ -669,9 +679,12 @@ impl Pages<'_> {
             .collect();
         format!(
             "<h2>Folders</h2>\n{}\n\
-             <a class=\"btn btn-default\" href=\"/all/\">Show all symbols</a>\n\
-             <a class=\"btn btn-default\" href=\"/rack/\">Analyze text snippet</a>\n",
-            self.directory(&folders, &files)
+             <a class=\"btn btn-default\" href=\"/all/\">Show all symbols</a>\n{}",
+            self.directory(&folders, &files),
+            match self.saved {
+                true => "",
+                false => "<a class=\"btn btn-default\" href=\"/rack/\">Analyze text snippet</a>\n",
+            }
         )
     }
 

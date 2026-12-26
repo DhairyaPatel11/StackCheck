@@ -2,7 +2,7 @@
 
 use super::collector::Collector;
 use super::tools::GccTools;
-use super::{advice, export, server, Mode};
+use super::{advice, export, save, server, Mode};
 use crate::elf::Elf;
 use crate::folder::{self, Checked};
 use crate::json::{self, Value};
@@ -36,6 +36,8 @@ WEB PAGES
   --host ADDRESS            default 127.0.0.1
   --no-open-browser
   --non-interactive         do not start the web pages
+  --save-pages DIR          write all pages to a new folder and stop; open
+                            index.html there, without this program
 
 MEMORY
   --mcu NAME                chip or board to compare with, such as STM32F407VG
@@ -57,12 +59,13 @@ REPORT
   --version, --help
 ";
 
-const VALUES: [&str; 12] = [
+const VALUES: [&str; 13] = [
     "gcc-tools-base",
     "elf",
     "src-root",
     "build-dir",
     "port",
+    "save-pages",
     "host",
     "report-type",
     "report-tag",
@@ -140,8 +143,9 @@ impl Options {
             let given: Vec<String> = values.iter().map(|(name, _)| name.clone()).collect();
             let extra = parse_config(&text).map_err(|e| Error(format!("{path}: {e}")))?;
             // This file may have come with somebody else's project. It must not
-            // choose programs to run, or open the pages to the network.
-            let risky = |name: &str| ["gcc-tools-base", "host"].contains(&name);
+            // choose programs to run, open the pages to the network, or write
+            // to any folder.
+            let risky = |name: &str| ["gcc-tools-base", "host", "save-pages"].contains(&name);
             let risk = extra.iter().find(|(name, _)| risky(name));
             if let Some((name, _)) = risk.filter(|_| found && !compat) {
                 return err(format!(
@@ -295,6 +299,12 @@ pub fn run(args: &[String]) -> Result<String> {
     if mode != Mode::Fixed && (chosen.is_some() || advise.is_some()) {
         return err("--mcu and --advise do not work with --compat");
     }
+    if mode != Mode::Fixed && options.get("save-pages").is_some() {
+        return err("--save-pages does not work with --compat");
+    }
+    if advise.is_some() && options.get("save-pages").is_some() {
+        return err("give either --save-pages or --advise");
+    }
     let mut calls = Vec::new();
     for call in options.all("add-dynamic-calls") {
         match call.split_once("->") {
@@ -361,6 +371,10 @@ pub fn run(args: &[String]) -> Result<String> {
         };
         return Ok(output);
     }
+    if let Some(folder) = options.get("save-pages") {
+        output += &save_pages(&model, folder)?;
+        return Ok(output);
+    }
     if options.flag("non-interactive") {
         return Ok(output);
     }
@@ -370,6 +384,21 @@ pub fn run(args: &[String]) -> Result<String> {
     let open = !options.flag("no-open-browser");
     serve(host, port, open, &elf, (built, model), build)?;
     Ok(String::new())
+}
+
+/// Returns what to tell the user.
+fn save_pages(model: &Collector, folder: &str) -> Result<String> {
+    let count = save::to_folder(model, folder)?;
+    let first = Path::new(folder).join("index.html");
+    let mut text = format!("Saved {count} pages; open {}\n", first.display());
+    if let Some(own) = save::own_folder(model) {
+        text += &format!(
+            "Note: the pages name folders of a computer, such as {}. To leave them out, use \
+             puncover-rs --save-pages, with the folder of your sources as --src-root.\n",
+            clean(&own)
+        );
+    }
+    Ok(text)
 }
 
 /// Shows the pages until the program is stopped. `build` reads the firmware
@@ -429,14 +458,16 @@ fn identity(elf: &Path, checked: &Checked) -> Vec<String> {
 
 /// `stackcheck ui`: everything that `stackcheck check` finds, as web pages.
 /// Tools from GCC are only used if they are there, to show instructions.
-/// `prefix` says where, as for `--gcc-tools-base`.
+/// `prefix` says where, as for `--gcc-tools-base`. With `save`, the pages are
+/// written to that folder instead. Returns text for standard output.
 pub fn show(
     path: &str,
     options: &folder::Options,
     prefix: Option<&str>,
     port: Option<u16>,
     open: bool,
-) -> Result<()> {
+    save: Option<&str>,
+) -> Result<String> {
     let model = |path: &str| -> Result<(PathBuf, Collector)> {
         let mut found = folder::check(path, options)?.firmware;
         if found.len() > 1 {
@@ -468,6 +499,9 @@ pub fn show(
         Ok((elf, model))
     };
     let (elf, first) = model(path)?;
+    if let Some(folder) = save {
+        return save_pages(&first, folder);
+    }
     let built = modified(&elf)?;
     let again = || {
         let path = elf.to_str().unwrap_or(path);
@@ -480,7 +514,8 @@ pub fn show(
         &elf,
         (built, Arc::new(first)),
         again,
-    )
+    )?;
+    Ok(String::new())
 }
 
 fn write_report(collector: &Collector, options: &Options, elf: &Path, path: &str) -> Result<()> {

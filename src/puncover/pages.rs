@@ -815,6 +815,7 @@ impl Pages<'_> {
             let pages = Pages {
                 collector: self.collector,
                 sort: Sort::DEFAULT,
+                saved: self.saved,
             };
             out += &pages.symbols(&functions, &variables);
         }

@@ -96,7 +96,10 @@ impl Pages<'_> {
             );
         }
         let typed = |text: &Option<String>| escape(text.as_deref().unwrap_or(""));
-        let _ = writeln!(
+        if self.saved {
+            out += "<p>Choose a microcontroller in the table below to compare it.</p>\n";
+        } else {
+            let _ = writeln!(
             out,
             "<form class=\"form-inline\" action=\"/memory/\" method=\"GET\">\n\
              <label for=\"mcu\">Microcontroller</label>\n\
@@ -111,6 +114,7 @@ impl Pages<'_> {
             typed(&flash),
             typed(&ram)
         );
+        }
         match &chosen {
             Err(error) => {
                 let text = escape(&clean(&error.to_string()));

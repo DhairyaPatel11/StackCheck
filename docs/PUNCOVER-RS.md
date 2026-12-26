@@ -104,6 +104,13 @@ The pages **Memory**, **Interrupts**, **Pointers** and **Advice** do not exist i
 `--mcu NAME` chooses the microcontroller to start with. `--advise` prints the advice
 instead of starting the web pages, and `--advise=json` prints it for programs.
 
+## Pages as files
+
+`--save-pages DIR` writes all pages to a new or empty folder. `index.html` opens without a
+server. Links are relative, and names such as `pages/main-7a3c9606dd.html` stay the same in
+every build. Left out is what needs a server: the search, **Crash**, "Analyze text snippet",
+and sorting, except on **Code** and "All names". It does not work with `--compat`.
+
 ## Limits
 
 - `gaps` in the report and the yellow boxes on a page say what a number leaves

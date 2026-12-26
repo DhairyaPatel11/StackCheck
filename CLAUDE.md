@@ -25,7 +25,7 @@ parses arguments. `examples/build` holds real compiler output; never edit it by 
 
 `src/puncover` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their
 output, `collector.rs` and `stack.rs` build the model, `estimate.rs` sizes functions without `.su`, `html.rs`, `server.rs` and
-`export.rs` show it. `graph.rs` finds cycles for both programs.
+`export.rs` show it, `save.rs` writes the pages as files. `graph.rs` finds cycles for both programs.
 
 ## Rules
 

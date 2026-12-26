@@ -60,6 +60,17 @@ internet connection and run no scripts. They are read again when you build again
 With `--gcc-tools-base C:/arm/bin/arm-none-eabi-` they also show the instructions of each
 function.
 
+To send the pages to someone, or to keep them with a build in CI:
+
+```text
+stackcheck ui build --save-pages report
+```
+
+writes them to a new folder. `report/index.html` opens in any browser, without StackCheck. The
+search is not in there, so use the browser's own on the page **All names**. The pages show
+names, sizes and, with GCC tools, instructions of your firmware. Home folders such as
+`C:/Users/name` become `~`, and StackCheck tells you if the list of folders still names one.
+
 ## Explain a crash
 
 Paste what your HardFault handler printed into a file, or on the page **Crash** of

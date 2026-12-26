@@ -37,17 +37,13 @@
 | v0.30 | `malloc` without a right limit | done |
 | v0.31 | Formats of `printf` and `scanf` that newlib-nano leaves out | done |
 | v0.32 | DMA buffers and the data cache (STM32F7 and H7) | done |
+| v0.33 | The web pages as a folder of files | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 
-## Build list
+## Next
 
-Ranked by how often people report the problem and how surely the firmware shows it. Each
-needs only ARM GCC to test.
-
-| | Problem | Seen in the firmware as |
-|---|---|---|
-| 1 | The web pages cannot be shared | A folder of HTML files |
+The list of problems that people report and that firmware shows is done; ideas are welcome.
 
 Before 1.0: a declared public interface, a version number in the JSON output, stored examples
 of it in the tests, a file with accepted results and reasons.
