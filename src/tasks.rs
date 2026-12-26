@@ -146,7 +146,7 @@ pub fn find(elf: &Elf, skipped: &[String]) -> Result<Tasks> {
         .functions
         .iter()
         .filter_map(|f| {
-            let plain = crate::elf::puncover_name(&f.name);
+            let plain = crate::elf::plain_name(&f.name);
             let (_, rtos, recipe) = CREATORS.iter().find(|(name, ..)| *name == plain)?;
             // An optimised copy may take other arguments.
             Some((f.address, (*rtos, recipe.filter(|_| f.name == plain))))
@@ -258,7 +258,7 @@ pub fn find(elf: &Elf, skipped: &[String]) -> Result<Tasks> {
             }
         }
     }
-    let plain = |address: u32| crate::elf::puncover_name(named(address));
+    let plain = |address: u32| crate::elf::plain_name(named(address));
     for (to, calls) in &callers {
         if !INTERNAL.contains(&plain(*to)) {
             continue;
@@ -274,7 +274,7 @@ pub fn find(elf: &Elf, skipped: &[String]) -> Result<Tasks> {
     }
     let exists = |name: &str| {
         let mut all = elf.functions.iter();
-        all.any(|f| crate::elf::puncover_name(&f.name) == name)
+        all.any(|f| crate::elf::plain_name(&f.name) == name)
     };
     // Every way to create a FreeRTOS task ends in this function.
     let scheduler = "vTaskSwitchContext";
@@ -442,7 +442,7 @@ pub fn has_rtos(elf: &Elf) -> bool {
         KERNEL.contains(&name) || CREATORS.iter().any(|(creator, ..)| *creator == name)
     };
     let mut names = elf.functions.iter();
-    names.any(|f| known(crate::elf::puncover_name(&f.name))) || elf.static_thread_bytes > 0
+    names.any(|f| known(crate::elf::plain_name(&f.name))) || elf.static_thread_bytes > 0
 }
 
 /// Checks every task without a report: the depth of the calls comes from the
@@ -691,7 +691,7 @@ fn judge(row: &mut Row, task: &Task, report: &Report, finding: Finding) {
             }
             Status::MissingReport => {
                 issue.message =
-                    "The report has no entry for this task. Create it with puncover-rs --report-tasks."
+                    "The report has no entry for this task. Create it with stackcheck-pages --report-tasks."
                         .into();
             }
             _ => {}

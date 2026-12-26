@@ -8,7 +8,7 @@
 use crate::calls::{CallGraph, Limits};
 use crate::constants::growth::Limit;
 use crate::constants::{self, Facts, Known, Site};
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::places::along;
 use crate::pointers::{self, Given};
 use crate::su::StackUsage;
@@ -346,7 +346,7 @@ impl Firmware<'_> {
     }
 
     fn plain(&self, address: u32) -> &str {
-        puncover_name(self.name(address))
+        plain_name(self.name(address))
     }
 
     fn has(&self, name: &str) -> bool {
@@ -1602,7 +1602,7 @@ fn judge_calls(
         for path in &reached.forbidden {
             let names: Vec<&str> = path.iter().map(|a| firmware.name(*a)).collect();
             let last = names.last().copied().unwrap_or("?");
-            let plain = puncover_name(last);
+            let plain = plain_name(last);
             let plain = plain.strip_prefix("MPU_").unwrap_or(plain);
             let instead = INSTEAD.iter().find(|(name, _)| *name == plain);
             let advice = instead

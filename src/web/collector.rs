@@ -333,7 +333,7 @@ impl Collector {
 
     fn element_at(&mut self, path: &str, is_file: bool) -> usize {
         // A name can be both a file and a folder only in odd inputs, where
-        // Puncover crashes. Keeping the first is harmless.
+        // The original crashes. Keeping the first is harmless.
         if let Some(id) = self.by_path.get(path) {
             return *id;
         }
@@ -419,7 +419,7 @@ impl Collector {
     }
 
     pub fn add_call(&mut self, caller: usize, callee: usize) {
-        // Puncover crashes when a branch goes to something not a function.
+        // The original crashes when a branch goes to something not a function.
         if caller == callee || !self.symbols[callee].is_function() {
             return;
         }
@@ -495,7 +495,7 @@ impl Collector {
         // another file has a plain `work`. They come first in the list.
         let mut found = matching(&|s| {
             !is_exact(s)
-                && (crate::elf::puncover_name(&s.name) == name
+                && (crate::elf::plain_name(&s.name) == name
                     || s.display_name.split(" [clone ").next() == Some(name))
         });
         found.extend(matching(&is_exact));

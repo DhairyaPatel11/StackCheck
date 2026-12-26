@@ -4,11 +4,11 @@ use crate::accepted::Accepted;
 use crate::elf::Elf;
 use crate::json::document;
 use crate::places::Places;
-use crate::puncover::{self, advice, collector::Collector};
 use crate::render::{self, Format};
 use crate::report::Report;
 use crate::su::StackUsage;
 use crate::verify::{Status, Target};
+use crate::web::{self, advice, collector::Collector};
 use crate::{
     builds, compare, crash, deepest, digest, dma, err, explain, folder, heap, interrupts, map, mcp,
     mcu, pointers, savings, sizes, startup, tasks, verify, why::Why, Error, Result,
@@ -43,7 +43,7 @@ USAGE
       List functions whose name does not identify one piece of code.
 
   stackcheck verify FIRMWARE.elf REPORT.json [options]
-      Check a Puncover report against the firmware.
+      Check a stack report against the firmware.
       --target [FILE:]NAME[:::BYTES]
                                function that must be present and valid;
                                repeatable. FILE picks one of several with the
@@ -60,7 +60,7 @@ USAGE
       Find every FreeRTOS and Zephyr task in the firmware, with the stack it
       was given, and check that the stack is large enough. The need comes from
       the machine code. With a report, that is checked too; create it with
-      puncover-rs --report-tasks.
+      stackcheck-pages --report-tasks.
       --su-dir, --strict, --stamp, --tag   as for verify
       --skip FUNCTION          leave out tasks that FUNCTION creates;
                                repeatable
@@ -162,7 +162,7 @@ USAGE
       --priority-bits          as for check
 
   stackcheck compare OLD.json NEW.json [options]
-      Show stack changes between two Puncover reports.
+      Show stack changes between two stack reports.
       --elf FIRMWARE.elf       also verify NEW against its firmware
       --su-dir DIR             with --elf, also check against .su files
       --strict                 with --elf, as for verify
@@ -190,7 +190,7 @@ USAGE
       Without RESULT, lists all.
 
   stackcheck stamp FIRMWARE.elf REPORT.json --output FILE
-      Record which ELF and report belong together. Run it right after Puncover.
+      Record which ELF and report belong together. Run it right after the report is made.
 
 OUTPUT (all checks above except inspect, advise, mcp, explain and stamp)
   --format text|json|markdown|github    (--json is short for --format json)
@@ -470,7 +470,7 @@ fn run_ui(rest: &[String]) -> Result<Outcome> {
     let open = args.option("--no-open-browser").is_none();
     let tools = args.option("--gcc-tools-base");
     let save = args.option("--save-pages");
-    let stdout = puncover::cli::show(path, &options, tools, port, open, save)?;
+    let stdout = web::cli::show(path, &options, tools, port, open, save)?;
     Ok(Outcome { stdout, code: 0 })
 }
 

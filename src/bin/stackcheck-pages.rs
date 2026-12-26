@@ -6,14 +6,14 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    match stackcheck::puncover::cli::run(&args) {
+    match stackcheck::web::cli::run(&args) {
         Ok(text) => {
             let _ = std::io::stdout().write_all(text.as_bytes());
             ExitCode::SUCCESS
         }
         Err(error) => {
             let text = stackcheck::render::clean_lines(&error.to_string());
-            eprintln!("puncover-rs: {text}");
+            eprintln!("stackcheck-pages: {text}");
             ExitCode::from(2)
         }
     }

@@ -6,7 +6,7 @@
 //! tells them apart: a function that has to return a value should return.
 
 use crate::constants;
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::startup::{Row, Startup};
 use crate::verify::{Issue, Status};
 use crate::{units, waits};
@@ -33,7 +33,7 @@ pub fn loops(elf: &Elf, functions: &BTreeMap<u32, Function>) -> BTreeMap<u32, (u
         let facts = constants::facts(elf, function, &stored, &|_| false);
         let waits = waits::find(elf, function, &facts);
         // `main` may stay in its last loop, although it returns an `int`.
-        let ends = puncover_name(&function.name) != "main"
+        let ends = plain_name(&function.name) != "main"
             && constants::never_returns(elf, function, &|_| false);
         let mut empty = waits.iter().filter(|w| w.reads.is_empty());
         if let Some(wait) = empty.find(|w| w.tests || ends) {

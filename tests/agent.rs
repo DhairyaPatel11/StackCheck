@@ -6,8 +6,8 @@ use stackcheck::elf::Elf;
 use stackcheck::explain::{self, ENTRIES};
 use stackcheck::json::{self, Value};
 use stackcheck::mcp::{serve, Server};
-use stackcheck::puncover::{advice, collector::Collector};
 use stackcheck::verify::Status;
+use stackcheck::web::{advice, collector::Collector};
 use stackcheck::{cli, savings::Verdict};
 use std::collections::BTreeSet;
 
@@ -84,7 +84,7 @@ fn every_result_is_explained() {
     let codes = codes.split("\n    }\n").next().unwrap();
     let codes: Vec<&str> = codes.split('"').skip(1).step_by(2).collect();
     assert!(codes.len() > 20 && codes.contains(&Status::HeapTooSmall.code()));
-    let rules = std::fs::read_to_string("src/puncover/advice.rs").unwrap();
+    let rules = std::fs::read_to_string("src/web/advice.rs").unwrap();
     let is_rule =
         |t: &&str| t.contains('-') && t.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
     let rules: BTreeSet<&str> = rules.split('"').filter(is_rule).collect();

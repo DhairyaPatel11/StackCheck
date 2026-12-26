@@ -1,4 +1,4 @@
-/* Small frame. Puncover ignores the directory, so this can replace a/util.c. */
+/* Small frame. Some reports ignore the directory, so this can replace a/util.c. */
 __attribute__((noinline)) static int work(int x)
 {
     volatile char buffer[16];

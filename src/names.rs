@@ -1,6 +1,6 @@
 //! Whether a readable name can belong to a symbol, without a full demangler.
 
-use crate::elf::puncover_name;
+use crate::elf::plain_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Match {
@@ -41,7 +41,7 @@ const OPERATORS: [(&str, &str); 24] = [
 /// `wanted` is what the user or a report calls the function, `symbol` its name
 /// in the firmware and `shown` the readable name the report gives it.
 pub fn matches(wanted: &str, symbol: &str, shown: &str) -> Match {
-    if wanted == symbol || wanted == puncover_name(symbol) {
+    if wanted == symbol || wanted == plain_name(symbol) {
         return Match::Yes;
     }
     if !symbol.starts_with("_Z") {

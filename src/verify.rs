@@ -1,7 +1,7 @@
 //! The validation engine: compares a report with the firmware.
 
 use crate::calls::{CallGraph, Limits};
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::names::{self, Match};
 use crate::report::{Entry, Frame, Report};
 use crate::su::{StackUsage, Usage};
@@ -158,7 +158,7 @@ pub struct Target {
 }
 
 impl Target {
-    /// `[file.c:]name[:::bytes]`; `:::` is the syntax Puncover uses.
+    /// `[file.c:]name[:::bytes]`; `:::` is the syntax the original uses.
     pub fn parse(text: &str) -> Result<Self> {
         let (name, budget) = match text.split_once(":::") {
             Some((name, limit)) => match limit.parse::<u64>() {
@@ -269,7 +269,7 @@ fn check(
     let entry = report
         .entry(&target.label())
         .or_else(|| report.entry(&target.name));
-    // A report from puncover-rs says which code it describes.
+    // A report from stackcheck-pages says which code it describes.
     let exact = entry.and_then(|entry| {
         let address = entry.address?;
         let name = &entry.frames[entry.position].name;
@@ -321,7 +321,7 @@ fn check(
             } else {
                 let reported = below(entry);
                 // `named` misses readable C++ names, so look for other symbols
-                // with this name and for what puncover-rs listed.
+                // with this name and for what stackcheck-pages listed.
                 let others: BTreeMap<u32, &Function> = elf
                     .functions
                     .iter()
@@ -469,7 +469,7 @@ fn check(
                 .collect();
             if !estimated.is_empty() {
                 notes.push(format!(
-                    "The compiler gave no stack size for {}; puncover-rs worked out an upper limit from the machine code.",
+                    "The compiler gave no stack size for {}; stackcheck-pages worked out an upper limit from the machine code.",
                     shorten(&estimated)
                 ));
             }
@@ -700,7 +700,7 @@ fn check_entry(entry: &Entry, exact: bool, add: &mut impl FnMut(Status, String))
         add(
             Status::UnknownFrame,
             format!(
-                "No stack size for {}. Puncover counted it as 0 B, so the real total is higher.",
+                "No stack size for {}. The report counts it as 0 B, so the real total is higher.",
                 unknown.join(", ")
             ),
         );
@@ -718,7 +718,7 @@ fn check_reachable(
     let gaps = entry.gaps.as_ref();
     // Frames on the path have their own checks.
     let on_path = |name: &String| {
-        let same = |f: &&Frame| f.function == *name || puncover_name(name) == f.name;
+        let same = |f: &&Frame| f.function == *name || plain_name(name) == f.name;
         entry.frames.iter().filter(same).any(|f| {
             f.size.is_none()
                 || usage.is_some_and(|u| {
@@ -744,7 +744,7 @@ fn check_reachable(
             ),
         );
     }
-    // puncover-rs also reads machine code, so its list replaces ours.
+    // stackcheck-pages also reads machine code, so its list replaces ours.
     let mut unknown = match gaps {
         Some(gaps) => gaps.unknown_stack.iter().cloned().collect(),
         None => limits.unknown.clone(),
@@ -775,7 +775,7 @@ fn check_sources(entry: &Entry, usage: &StackUsage, add: &mut impl FnMut(Status,
             add(
                 Status::StaleReport,
                 format!(
-                    "The report gives {} a {size} B frame, which no .su file does. The files come from different builds, or Puncover used another function's size.",
+                    "The report gives {} a {size} B frame, which no .su file does. The files come from different builds, or the report has another function's size.",
                     frame.name
                 ),
             );
@@ -796,7 +796,7 @@ fn check_sources(entry: &Entry, usage: &StackUsage, add: &mut impl FnMut(Status,
             add(
                 Status::AmbiguousFrame,
                 format!(
-                    "Puncover cannot tell which {} belongs to {}: it ignores directories, and {} says {} B while {} says {} B.",
+                    "The report cannot tell which {} belongs to {}: it ignores directories, and {} says {} B while {} says {} B.",
                     one.file, frame.name, one.origin, one.size, other.origin, other.size
                 ),
             );

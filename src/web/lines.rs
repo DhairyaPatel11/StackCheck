@@ -1,5 +1,5 @@
 //! Recognises the lines that objdump, nm and GCC print. These functions stand
-//! in for Puncover's regular expressions.
+//! in for the original's regular expressions.
 
 use super::Mode;
 

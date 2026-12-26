@@ -45,7 +45,7 @@ impl Collector {
                     continue;
                 };
                 let matched = match self.mode {
-                    Mode::Compat { .. } => self.assign_like_puncover(&usage),
+                    Mode::Compat { .. } => self.assign_like_original(&usage),
                     Mode::Fixed => self.assign(&usage, file, &mut fits),
                 };
                 unmatched += usize::from(!matched);
@@ -67,7 +67,7 @@ impl Collector {
 
     /// Version 0.8.0: the first symbol from a file with this name wins if the
     /// line or the name agrees. Folders are ignored.
-    pub fn assign_like_puncover(&mut self, usage: &lines::Usage<'_>) -> bool {
+    pub fn assign_like_original(&mut self, usage: &lines::Usage<'_>) -> bool {
         let file = base_name_any(usage.path);
         let simplified = lines::simplified(usage.function);
         let found = self.symbols.iter_mut().find(|s| {
@@ -209,7 +209,7 @@ impl Collector {
         neighbours: impl Fn(&'a Self, usize) -> &'a Vec<usize>,
     ) -> HashMap<usize, (u64, Option<usize>)> {
         match self.mode {
-            Mode::Compat { .. } => self.deepest_like_puncover(functions, neighbours),
+            Mode::Compat { .. } => self.deepest_like_original(functions, neighbours),
             Mode::Fixed => self.deepest_with_cycles(functions, neighbours),
         }
     }
@@ -266,9 +266,9 @@ impl Collector {
             .fold(0, u64::saturating_add)
     }
 
-    /// Puncover's search: results are remembered and recursion is cut, so
+    /// The original's search: results are remembered and recursion is cut, so
     /// totals inside a cycle depend on where the search began.
-    fn deepest_like_puncover<'a>(
+    fn deepest_like_original<'a>(
         &'a self,
         functions: &[usize],
         neighbours: impl Fn(&'a Self, usize) -> &'a Vec<usize>,

@@ -6,7 +6,7 @@ pub use vectors::outside;
 
 use crate::calls::CallGraph;
 use crate::constants;
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::formats;
 use crate::interrupts::FAILURE;
 use crate::mcu::{show, Part};
@@ -272,5 +272,5 @@ fn before_that(before: &HashMap<u32, Option<u32>>, last: u32) -> Vec<u32> {
 
 /// After these, the firmware has stopped anyway.
 fn skip_failure(name: &str) -> bool {
-    FAILURE.contains(&puncover_name(name))
+    FAILURE.contains(&plain_name(name))
 }

@@ -66,7 +66,7 @@ impl Collector {
                 symbol.display_name = name;
             }
         }
-        // Two folders above the firmware, as Puncover does it.
+        // Two folders above the firmware, as the original does it.
         let root = tools.and_then(|(_, path)| path.parent()?.parent());
         let root = root.filter(|r| !r.as_os_str().is_empty());
         collector.enhance(root.unwrap_or(Path::new(".")))?;

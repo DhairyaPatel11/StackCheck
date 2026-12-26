@@ -382,7 +382,7 @@ impl Search<'_> {
                 && address != self.elf.entry
                 && s.name != "main"
                 && !mentioned(address);
-            // Tables of addresses are not functions, though Puncover lists them.
+            // Tables of addresses are not functions, though the original lists them.
             let size = *functions.get(&address).filter(|_| quiet)?;
             Some((size, id))
         });

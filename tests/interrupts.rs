@@ -5,8 +5,8 @@ use common::{elf, func, halves, with_processor, Symbol, BASE};
 use stackcheck::cli;
 use stackcheck::elf::Elf;
 use stackcheck::interrupts::{check, Interrupts, Options, Priority, Row};
-use stackcheck::puncover::{collector::Collector, server, Mode};
 use stackcheck::verify::Status;
+use stackcheck::web::{collector::Collector, server, Mode};
 
 const EXAMPLE: &str = "examples/build/interrupts/firmware.elf";
 

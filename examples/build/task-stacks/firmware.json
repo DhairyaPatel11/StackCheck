@@ -1,7 +1,7 @@
 {
   "no_tag": {
-    "timestamp": "2026-12-23T20:01:56+00:00",
-    "tool": "puncover-rs 0.1.0",
+    "timestamp": "2026-12-26T12:35:22+00:00",
+    "tool": "stackcheck-pages 0.1.0",
     "stack_report": {
       "control_task": {
         "max_static_stack_size": 0,

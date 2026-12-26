@@ -29,10 +29,10 @@ stackcheck tasks firmware.elf --su-dir build
 ```
 
 calculates what each task needs from the machine code, and compares it with the stack that the
-task gets. To check a Puncover report as well, make it with `--report-tasks`:
+task gets. To check a stack report as well, make it with `--report-tasks`:
 
 ```text
-puncover-rs firmware.elf --build-dir build --generate-report --report-tasks --non-interactive
+stackcheck-pages firmware.elf --build-dir build --generate-report --report-tasks --non-interactive
 stackcheck tasks firmware.elf report.json --su-dir build
 ```
 
@@ -112,7 +112,7 @@ flag that cannot be seen, it is a note. [Details](FINDINGS.md#overruns-that-stay
 
 The sixth is a main stack that is too small when interrupts interrupt each other. Only
 the ELF is needed; `--su-dir` makes the stack sizes more exact. The web pages of
-puncover-rs show the same under **Interrupts**.
+stackcheck-pages show the same under **Interrupts**.
 
 Handlers come from the vector table, and priorities from the code that sets them. If a
 handler calls FreeRTOS and its priority cannot be read, you get `UNKNOWN_PRIORITY`. Look
@@ -357,7 +357,7 @@ It runs the same checks on both builds and fails only if the new one has a probl
 the old one did not have, or if it grew by more than you allow (`--max-flash-growth`,
 `--max-ram-growth`, and `--max-growth` for the stack need of each task). So you can use it
 in a project that still has old problems. It needs no report. `--details` lists every
-change. Two Puncover reports can be compared too.
+change. Two stack reports can be compared too.
 
 ## Does it fit on this microcontroller?
 
@@ -481,10 +481,10 @@ with `stackcheck ui` too. An entry covers only exactly that result:
 | `MISSING_REPORT` | The function is not in the report | |
 | `WRONG_FUNCTION` | The number belongs to another function | `FILE:NAME` target, `--su-dir` |
 | `AMBIGUOUS` | Several pieces of code share the name | |
-| `UNVERIFIED_NAME` | Display name and raw symbol differ (C++); not with puncover-rs | |
-| `STALE_REPORT` | Report and firmware come from different builds | `--stamp`, `--su-dir` or a newer Puncover |
-| `UNKNOWN_FRAME` | The total leaves out a function without a known size | `--su-dir` or puncover-rs, unless it is on the reported path |
-| `UNBOUNDED_FRAME` | A reachable function allocates a variable amount of stack | `--su-dir` or puncover-rs |
+| `UNVERIFIED_NAME` | Display name and raw symbol differ (C++); not with stackcheck-pages | |
+| `STALE_REPORT` | Report and firmware come from different builds | `--stamp`, `--su-dir` or a new report |
+| `UNKNOWN_FRAME` | The total leaves out a function without a known size | `--su-dir` or stackcheck-pages, unless it is on the reported path |
+| `UNBOUNDED_FRAME` | A reachable function allocates a variable amount of stack | `--su-dir` or stackcheck-pages |
 | `AMBIGUOUS_FRAME` | Same-named source files have conflicting sizes | `--su-dir` |
 | `UNDERREPORTED` | The machine code reaches deeper than the report | `--su-dir` |
 | `UNBOUNDED` | Function-pointer calls, recursion or ARM-mode code below the target | `--strict` |
@@ -533,5 +533,5 @@ are not found, so compare the list with your source once.
 
 Supported: linked, unstripped, 32-bit little-endian ARM ELF files and C code.
 Call decoding covers Thumb code, which is all Cortex-M runs. C++ functions
-are reported as `UNVERIFIED_NAME` unless the report comes from puncover-rs.
+are reported as `UNVERIFIED_NAME` unless the report comes from stackcheck-pages.
 `tasks` and `interrupts` need Cortex-M firmware.

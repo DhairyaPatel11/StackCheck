@@ -1,4 +1,4 @@
-//! The web pages. Markup follows Puncover's Jinja templates.
+//! The web pages. Markup follows the original's Jinja templates.
 
 use super::collector::{Collector, Symbol};
 use super::Mode;
@@ -294,7 +294,7 @@ impl Pages<'_> {
     <meta charset="UTF-8">
     <link rel="stylesheet" href="/static/css/bootstrap.min.css" />
     <link rel="stylesheet" href="/static/css/style.css" />
-    <title>{} - puncover</title>
+    <title>{} - StackCheck</title>
 </head>
 <body>
     <div class="container" id="content">
@@ -302,7 +302,7 @@ impl Pages<'_> {
             <nav class="navbar navbar-default" role="navigation">
               <div class="container-fluid">
                 <div class="navbar-header">
-                  <a class="navbar-brand" href="/">Puncover</a>
+                  <a class="navbar-brand" href="/">StackCheck</a>
                 </div>
               </div>
             </nav>
@@ -312,9 +312,8 @@ impl Pages<'_> {
         </div>
     <div id="page-footer">
         <hr>
-            puncover-rs, a Rust port of
-            <a href="https://github.com/HBehrens/puncover">Puncover</a> by Heiko Behrens
-            <span class="secondary">– MIT license</span>
+            stackcheck-pages
+            <span class="secondary">– contains third-party work under the MIT license, see THIRD-PARTY.md</span>
     </div>
     </div>
 </body>
@@ -372,7 +371,7 @@ impl Pages<'_> {
 <main>
 {content}
 </main>
-<footer>The code pages are a Rust port of <a href="https://github.com/HBehrens/puncover">Puncover</a> by Heiko Behrens, MIT license.</footer>
+<footer>Made with StackCheck. Contains third-party work under the MIT license, see its THIRD-PARTY.md.</footer>
 </body>
 </html>
 "#,
@@ -491,7 +490,7 @@ impl Pages<'_> {
     }
 
     pub(super) fn symbols(&self, functions: &[usize], variables: &[usize]) -> String {
-        // Puncover does not have the column for a function with its calls.
+        // The original does not have the column for a function with its calls.
         let compat = matches!(self.collector.mode, Mode::Compat { .. });
         let columns = if compat { 0 } else { 1 };
         let with_calls = match compat {

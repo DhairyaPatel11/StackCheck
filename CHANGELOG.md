@@ -27,7 +27,7 @@
 - `check --accept FILE` and `ui --accept FILE`: results that you accept, each with its reason.
   They are listed, but do not fail. An entry covers exactly one result as it was printed.
 - `stackcheck ui --save-pages DIR` writes the web pages to a folder that opens without
-  StackCheck, to send to someone or to keep with a build. Also in `puncover-rs`.
+  StackCheck, to send to someone or to keep with a build. Also in `stackcheck-pages`.
 - `CACHE_NOT_HANDLED` and `CACHE_LINE_SHARED`: DMA buffers and the data cache of the STM32F7 and
   H7. `dma --mcu STM32F7` no longer takes the one F7 in the list.
 - `FORMAT_NOT_SUPPORTED`: a format that newlib-nano leaves out. `%f` prints nothing without
@@ -59,7 +59,7 @@
   caller, cause and the bad address. Also as a web page and for AI agents.
 - `stackcheck ui` shows everything that `check` finds as web pages, without GCC tools. New
   pages: overview, problems, stacks with FreeRTOS's heap, and search. The pages have a new
-  design with a dark version. `puncover-rs --compat` keeps the old one.
+  design with a dark version. `stackcheck-pages --compat` keeps the old one.
 - `stackcheck compare --for-savings` tells whether a change really saves memory: not if
   something is gone or a check became worse.
 - `stackcheck advise` gives the advice without GCC tools, and says what is left out.
@@ -73,7 +73,7 @@
 - `stackcheck interrupts` and `check` report interrupts that are switched on without a
   handler (`MISSING_HANDLER`), also if `extern "C"` is missing in C++.
 - `stackcheck deepest` lists the functions that need the most stack with everything they call.
-  puncover-rs shows the same in the new column "With calls".
+  stackcheck-pages shows the same in the new column "With calls".
 - Fixed passes for firmware with a problem: see "Mistakes found by trying to fool it" in
   docs/FINDINGS.md. `check` now needs `--mcu` if it finds DMA buffers and does not
   recognise the microcontroller.
@@ -96,22 +96,22 @@
   allowed in interrupts, wrong priorities, and a main stack that is too small.
 - `stackcheck memory` and a **Memory** page show whether the firmware fits on one of 25
   microcontrollers, or on your own sizes.
-- `puncover-rs --advise` and an **Advice** page list where the firmware could use less
+- `stackcheck-pages --advise` and an **Advice** page list where the firmware could use less
   memory. The Claude Code skill `/optimize-memory` works through that list.
 - `stackcheck tasks` finds every FreeRTOS and Zephyr task in the firmware and checks
-  its stack, including what an interrupt saves there. `puncover-rs --report-tasks`
+  its stack, including what an interrupt saves there. `stackcheck-pages --report-tasks`
   makes the report for it. Tasks whose creating function was inlined are reported.
-- Security: puncover-rs answers only requests for this computer, limits connections,
-  and refuses a found `puncover_config.yaml` that sets `gcc-tools-base` or `host`.
+- Security: stackcheck-pages answers only requests for this computer, limits connections,
+  and refuses a found `stackcheck_pages.yaml` that sets `gcc-tools-base` or `host`.
   Crafted names can no longer add GitHub commands or terminal codes, and a small
   crafted ELF can no longer use up the memory.
-- `puncover-rs`: a Rust port of Puncover 0.8.0 with web pages and reports.
-  `--compat` matches the original; the default fixes its known mistakes.
-- puncover-rs works out stack sizes of library functions such as `memcpy` from
+- `stackcheck-pages`: web pages and stack reports, a Rust port of third-party work (see
+  THIRD-PARTY.md). `--compat` repeats the original; the default fixes its known mistakes.
+- stackcheck-pages works out stack sizes of library functions such as `memcpy` from
   their machine code.
 - Argument registers that `.su` sizes leave out, as in `printf`-like functions, are
-  added by puncover-rs, and `verify` finds them missing in other reports.
-- `verify` uses the addresses in puncover-rs reports, also for C++.
+  added by stackcheck-pages, and `verify` finds them missing in other reports.
+- `verify` uses the addresses in stackcheck-pages reports, also for C++.
 - `verify` no longer passes a report entry whose name does not belong to its code,
   a duplicate that may need more stack, or a function that can reach a frame of
   variable or unknown size.

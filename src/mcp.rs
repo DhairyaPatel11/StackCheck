@@ -8,9 +8,9 @@
 use crate::accepted::Accepted;
 use crate::elf::Elf;
 use crate::json::{self, object, Value};
-use crate::puncover::{advice, collector::Collector};
 use crate::render::{self, clean, Format};
 use crate::su::StackUsage;
+use crate::web::{advice, collector::Collector};
 use crate::why::Why;
 use crate::{builds, crash, deepest, err, explain, folder, mcu, savings, sizes, Error, Result};
 use std::io::{BufRead, Read, Write};

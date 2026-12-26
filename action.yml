@@ -17,7 +17,7 @@ inputs:
     description: Linked, unstripped firmware ELF, to check a report
     default: ""
   report:
-    description: Puncover JSON report from the same build as elf
+    description: JSON stack report from the same build as elf
     default: ""
   targets:
     description: Functions to require, one per line, as name or name:::bytes

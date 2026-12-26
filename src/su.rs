@@ -1,6 +1,6 @@
 //! Reader for GCC `-fstack-usage` files (`.su`).
 
-use crate::elf::{puncover_name, Function};
+use crate::elf::{plain_name, Function};
 use crate::{err, Error, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct Usage {
     /// The `.su` file this line came from.
     pub origin: String,
-    /// Source file name without directories; all Puncover matches on.
+    /// Source file name without directories; all the original matches on.
     pub file: String,
     pub line: u32,
     pub function: String,
@@ -95,11 +95,11 @@ impl StackUsage {
         Ok(())
     }
 
-    /// Entries that could describe a frame Puncover calls `name`.
+    /// Entries that could describe a frame the original calls `name`.
     pub fn named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Usage> {
         self.entries
             .iter()
-            .filter(move |u| puncover_name(&u.function) == name)
+            .filter(move |u| plain_name(&u.function) == name)
     }
 
     /// Smallest frame the compiler recorded for this ELF symbol. Taking the
@@ -146,7 +146,7 @@ impl StackUsage {
             .any(|u| u.file == file && without_number(&u.function) == name)
     }
 
-    /// Another entry Puncover cannot tell apart from `usage`: it matches on
+    /// Another entry the original cannot tell apart from `usage`: it matches on
     /// file name plus line or function name, and ignores the directory.
     pub fn confusable(&self, usage: &Usage) -> Option<&Usage> {
         self.entries.iter().find(|other| {

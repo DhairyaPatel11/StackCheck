@@ -1,4 +1,4 @@
-//! Reader for the JSON report exported by Puncover.
+//! Reader for JSON stack reports, from `stackcheck-pages` or the original.
 
 use crate::json::{self, Value};
 use crate::{err, Error, Result};
@@ -9,14 +9,14 @@ pub struct Frame {
     pub function: String,
     /// Raw symbol name.
     pub name: String,
-    /// `None` when Puncover printed `???`.
+    /// `None` when the original printed `???`.
     pub size: Option<u64>,
-    /// Written by puncover-rs, not by Puncover.
+    /// Written by stackcheck-pages, not by the original.
     pub address: Option<u32>,
     pub file: Option<String>,
-    /// The size is an upper limit that puncover-rs read from machine code.
+    /// The size is an upper limit that stackcheck-pages read from machine code.
     pub estimated: bool,
-    /// The compiler's size, where puncover-rs corrected it upwards.
+    /// The compiler's size, where stackcheck-pages corrected it upwards.
     pub su_size: Option<u64>,
 }
 
@@ -38,7 +38,7 @@ pub struct Entry {
     pub position: usize,
     /// Set when the report says exactly which code it describes.
     pub address: Option<u32>,
-    /// What puncover-rs says the total leaves out. Puncover says nothing.
+    /// What stackcheck-pages says the total leaves out. The original says nothing.
     pub gaps: Option<Gaps>,
     /// Addresses of all functions that the name could mean.
     pub others: Vec<u32>,
@@ -56,7 +56,7 @@ pub struct Gaps {
 pub struct Report {
     pub tag: String,
     pub entries: Vec<Entry>,
-    /// `(name, address)` of every function. Puncover 0.8.0 omits this list;
+    /// `(name, address)` of every function. Version 0.8.0 of the original omits this list;
     /// later versions include it.
     pub addresses: Option<Vec<(String, u32)>>,
 }
@@ -70,7 +70,7 @@ impl Report {
     pub fn parse(bytes: &[u8], tag: Option<&str>) -> Result<Self> {
         let root = json::parse(bytes)?;
         let Some(tags) = root.as_object() else {
-            return err("not a Puncover report: expected an object of tags");
+            return err("not a stack report: expected an object of tags");
         };
         let names = || {
             let names: Vec<&str> = tags.iter().map(|(name, _)| name.as_str()).collect();
@@ -89,7 +89,7 @@ impl Report {
         };
         let Some(stack) = body.get("stack_report") else {
             return err(format!(
-                "tag {tag:?} has no stack_report; run Puncover with --report-max-static-stack-usage"
+                "tag {tag:?} has no stack_report; make the report with --report-max-static-stack-usage"
             ));
         };
         let Some(stack) = stack.as_object() else {

@@ -3,7 +3,7 @@
 mod common;
 use common::{elf, file, func, local, report, Symbol, BASE};
 use stackcheck::calls::{decode, Branch};
-use stackcheck::elf::{puncover_name, Elf};
+use stackcheck::elf::{plain_name, Elf};
 use stackcheck::json::{self, Value};
 use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
@@ -63,9 +63,9 @@ fn undefined_absolute_and_data_symbols_are_not_functions() {
 }
 
 #[test]
-fn compiler_suffixes_collide_the_way_puncover_merges_them() {
-    assert_eq!(puncover_name("work.constprop.0"), "work");
-    assert_eq!(puncover_name(".hidden.part.1"), ".hidden");
+fn compiler_suffixes_collide_the_way_reports_merge_them() {
+    assert_eq!(plain_name("work.constprop.0"), "work");
+    assert_eq!(plain_name(".hidden.part.1"), ".hidden");
     let symbols = [func("work", 0, 2), local("work.isra.0", 2, 2)];
     let elf = Elf::parse(elf(&[0; 8], &symbols)).unwrap();
     assert!(elf.ambiguous_names().is_empty());

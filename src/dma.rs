@@ -6,7 +6,7 @@
 //! microcontrollers; their sources are listed in docs/FINDINGS.md.
 
 use crate::constants::{self, Facts, Known};
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::tasks::has_rtos;
 use crate::verify::{Issue, Status};
 use crate::{err, mcu, Result};
@@ -342,7 +342,7 @@ const MORE_DRIVERS: [&str; 7] = ["TIM", "TIMEx", "UART", "UARTEx", "USART", "WWD
 /// ST's own drivers pass buffers on from their structures. Only the calls to
 /// them count.
 fn is_driver(function: &Function) -> bool {
-    let name = puncover_name(&function.name);
+    let name = plain_name(&function.name);
     if name.contains("Callback") || name.contains("Msp") {
         return false;
     }
@@ -635,7 +635,7 @@ impl<'a> Firmware<'a> {
         let functions = self.functions.clone();
         let old_library = functions.values().any(|f| f.name == "DMA_Cmd");
         for (address, function) in &functions {
-            let plain = puncover_name(&function.name);
+            let plain = plain_name(&function.name);
             let Some(arguments) = user(plain, family, old_library) else {
                 continue;
             };

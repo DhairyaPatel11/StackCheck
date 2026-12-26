@@ -1,8 +1,8 @@
-//! StackCheck: can you trust this stack report?
+//! StackCheck: finds faults in compiled ARM firmware.
 //!
-//! Compares a Puncover JSON stack report with the ARM firmware it describes,
-//! and optionally with the compiler's own `.su` files. The [`puncover`] module
-//! is a Rust port of Puncover itself.
+//! It also compares JSON stack reports with the firmware they describe, and
+//! with the compiler's own `.su` files. The [`web`] module makes the reports
+//! and web pages. It is based on third-party work; see `THIRD-PARTY.md`.
 //!
 //! This library is there for the two programs and the tests. Its functions can
 //! change with every version; scripts should use the programs, whose stable
@@ -37,7 +37,6 @@ pub mod newlib;
 mod overrun;
 pub mod places;
 pub mod pointers;
-pub mod puncover;
 mod removed;
 pub mod render;
 pub mod report;
@@ -49,6 +48,7 @@ pub mod tasks;
 mod units;
 pub mod verify;
 mod waits;
+pub mod web;
 pub mod why;
 
 /// Invalid or unsupported input. The CLI turns this into exit code 2.

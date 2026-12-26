@@ -3,7 +3,7 @@
 mod common;
 
 use stackcheck::elf::Elf;
-use stackcheck::puncover::{cli, collector::Collector, save};
+use stackcheck::web::{cli, collector::Collector, save};
 use std::collections::BTreeMap;
 
 fn saved(model: &Collector) -> BTreeMap<String, String> {

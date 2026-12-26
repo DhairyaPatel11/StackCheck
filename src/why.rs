@@ -5,7 +5,7 @@
 //! table count the same.
 
 use crate::calls::{decode, wide_immediate, Branch};
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::lines::{self, Line};
 use crate::mcu::Part;
 use crate::{err, Result};
@@ -563,7 +563,7 @@ impl Why {
     /// Functions and variables with this name. In C++ this is the long name.
     pub fn find(&self, elf: &Elf, name: &str) -> Vec<usize> {
         let functions = elf.candidates(name).into_iter().map(|f| f.address);
-        let same = |found: &str| found == name || puncover_name(found) == name;
+        let same = |found: &str| found == name || plain_name(found) == name;
         let variables = elf.variables.iter().filter(|(_, (_, n))| same(n));
         let all = functions.chain(variables.map(|(address, _)| *address));
         let found: BTreeSet<usize> = all.filter_map(|address| self.at(address)).collect();

@@ -1,8 +1,8 @@
-//! Tests of the Puncover port. The first group follows Puncover's own tests.
+//! Tests of the reports and code pages. The first group follows the original's tests.
 
 use stackcheck::json::Value;
-use stackcheck::puncover::collector::{Collector, Kind};
-use stackcheck::puncover::{cli, export, lines, server, Mode};
+use stackcheck::web::collector::{Collector, Kind};
+use stackcheck::web::{cli, export, lines, server, Mode};
 use std::path::{Path, PathBuf};
 
 const COMPAT: Mode = Mode::Compat { windows: false };
@@ -170,7 +170,7 @@ fn recognises_indirect_calls() {
 #[test]
 fn reads_stack_usage_lines() {
     let usage = |line| lines::stack_usage(line, Mode::Fixed);
-    let found = usage("puncover.c:14:40:0\t16\tdynamic,bounded").unwrap();
+    let found = usage("main.c:14:40:0\t16\tdynamic,bounded").unwrap();
     assert_eq!(
         (found.line, found.size, found.qualifiers),
         (14, 16, "dynamic,bounded")
@@ -488,7 +488,7 @@ fn command_line_mistakes_are_errors() {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         cli::run(&args)
     };
-    assert!(run(&["--help"]).unwrap().contains("Heiko Behrens"));
+    assert!(run(&["--help"]).unwrap().contains("THIRD-PARTY.md"));
     for args in [
         &["--nonsense"][..],
         &["--non-interactive"],

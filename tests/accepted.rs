@@ -212,7 +212,7 @@ fn only_results_can_be_accepted() {
 
 #[test]
 fn the_web_pages_and_agents_show_them() {
-    use stackcheck::puncover::{collector::Collector, server};
+    use stackcheck::web::{collector::Collector, server};
     let mut blocks = printed(&check("heap", None));
     blocks.truncate(1);
     let entry = with_reasons(&blocks).replace("Reason: checked by", "Reason: checked by <b>");

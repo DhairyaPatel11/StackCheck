@@ -5,7 +5,7 @@ mod common;
 use stackcheck::elf::Elf;
 use stackcheck::folder::{self, Options};
 use stackcheck::mcu;
-use stackcheck::puncover::{collector::Collector, server};
+use stackcheck::web::{collector::Collector, server};
 
 fn firmware(name: &str, chip: Option<&str>) -> Collector {
     let path = format!("examples/build/{name}/firmware.elf");
@@ -312,7 +312,7 @@ fn the_page_of_a_function_says_why_it_is_there() {
 /// The pages of 0.8.0 stay as they are.
 #[test]
 fn compat_has_none_of_this() {
-    use stackcheck::puncover::Mode;
+    use stackcheck::web::Mode;
     let model = Collector::new(Mode::Compat { windows: false }, false);
     for address in [
         "/problems/",

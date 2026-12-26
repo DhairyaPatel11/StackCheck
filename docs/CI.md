@@ -13,7 +13,7 @@ To run every check on a build folder:
 
 `mcu`, `su-dir` and `calls` are optional. With `baseline: old-build`, a folder with an
 earlier build, only new problems fail, and `max-flash-growth` and `max-ram-growth` set
-limits. To verify a Puncover report:
+limits. To verify a stack report:
 
 ```yaml
 - uses: DhairyaPatel11/StackCheck@main
@@ -38,7 +38,7 @@ summary.
 
 If the ELF and report travel between jobs, run
 `stackcheck stamp firmware.elf report.json --output report.stamp` right after
-Puncover, then verify with `--stamp report.stamp`.
+making the report, then verify with `--stamp report.stamp`.
 
 ## GitLab CI
 

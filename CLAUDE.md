@@ -1,7 +1,8 @@
 # StackCheck
 
 Two Rust programs: `stackcheck` finds faults in compiled ARM firmware
-(and checks Puncover's reports against it), and `puncover-rs` is a port of Puncover (docs/PUNCOVER-RS.md).
+(and checks stack reports against it), and `stackcheck-pages` makes reports and web pages
+(docs/PAGES.md).
 Read README.md and docs/CHECKS.md for use, docs/FINDINGS.md for why each check exists, and
 docs/ROADMAP.md for what is next.
 
@@ -10,27 +11,28 @@ docs/ROADMAP.md for what is next.
 - `powershell -ExecutionPolicy Bypass -File tools\check.ps1` - everything below; `-Quick` skips outside tools
 - `cargo test` - fast tests, no outside tools
 - `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` - as in CI
-- `cargo test --test external -- --ignored` - real ARM GCC, Puncover and downloads.
-  Set `STACKCHECK_GCC_PREFIX` and `STACKCHECK_PUNCOVER` if they are not on PATH.
+- `cargo test --test external -- --ignored` - real ARM GCC and downloads.
+  Set `STACKCHECK_GCC_PREFIX` if it is not on PATH.
 - `cargo install --path .` - update the installed programs
 
 ## Layout
 
 `elf.rs`, `json.rs`, `report.rs`, `su.rs` read files. `calls.rs` decodes Thumb calls.
 `constants.rs` follows constants through machine code, `tasks.rs` uses it to find RTOS tasks, `interrupts.rs` to read priorities, and `pointers.rs` to find the targets of function pointers.
-`mcu.rs` holds the microcontrollers and the memory check; `puncover/advice.rs` finds waste, `puncover/memory.rs` draws both pages.
+`mcu.rs` holds the microcontrollers and the memory check; `web/advice.rs` finds waste, `web/memory.rs` draws both pages.
 `folder.rs` finds the firmware in a folder and runs all checks.
 `names.rs` compares C++ names with symbols. `verify.rs` decides, `deepest.rs` ranks functions by stack, `dma.rs` checks DMA buffers, `map.rs` reads the linker's map file, `compare.rs` compares reports, `builds.rs` compares builds, `render.rs` prints, `cli.rs`
 parses arguments. `examples/build` holds real compiler output; never edit it by hand.
 
-`src/puncover` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their
+`src/web` is the port: `tools.rs` runs GCC tools, `lines.rs` reads their
 output, `collector.rs` and `stack.rs` build the model, `estimate.rs` sizes functions without `.su`, `html.rs`, `server.rs` and
 `export.rs` show it, `save.rs` writes the pages as files. `graph.rs` finds cycles for both programs.
 
 ## Rules
 
-- `--compat` must keep matching Puncover 0.8.0; `tools/parity.py` checks it.
-  Every fix is a branch on `Mode`. Keep the credit and THIRD-PARTY.md.
+- `--compat` must keep its results, mistakes included. Every fix is a branch on `Mode`.
+- `src/web` is a port of third-party work. Keep THIRD-PARTY.md and `src/web/LICENSE-third-party.txt`:
+  the license requires them. The name of that work belongs only there.
 - Standard library only: no dependencies, no `unsafe`.
 - Input files are untrusted. Bad input returns an error (exit 2), never a panic.
 - `tasks` must never guess: a wrong stack size is worse than `UNRESOLVED_TASK`.

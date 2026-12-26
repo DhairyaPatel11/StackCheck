@@ -1,17 +1,17 @@
-# Check a Puncover report
+# Check a stack report
 
-[Puncover](https://github.com/HBehrens/puncover) estimates how much stack your ARM firmware
-needs. `stackcheck verify` compares that report with the compiled firmware, and fails when a
-number is ambiguous, incomplete, out of date or over budget. If you do not use reports,
+A stack report is a JSON file that says how much stack each function of your ARM firmware
+needs. `stackcheck-pages` writes one. `stackcheck verify` compares it with the compiled
+firmware, and fails when a number is ambiguous, incomplete, out of date or over budget. If you do not use reports,
 `stackcheck check` is all you need.
 
 ## Reports you cannot trust
 
-Two C files may each have their own `static process()`. Puncover's stack report
-is keyed by function name, so one silently replaces the other. The same source,
+Two C files may each have their own `static process()`. If the stack report
+is keyed by function name, one silently replaces the other. The same source,
 linked in two different orders, checked against a 128-byte budget:
 
-| Link order | Puncover 0.8.0 reports | Against 128 B |
+| Link order | Such a report says | Against 128 B |
 |---|---:|---|
 | sensor, telemetry | 80 B | within budget |
 | telemetry, sensor | 240 B | over budget |
@@ -45,10 +45,8 @@ stackcheck compare examples/build/name-collision/normal.json examples/build/name
 2. Export a report. `:::` sets a budget in bytes:
 
    ```text
-   puncover-rs firmware.elf --build-dir build --generate-report --non-interactive --report-filename report --report-max-static-stack-usage sensor_task:::1024
+   stackcheck-pages firmware.elf --build-dir build --generate-report --non-interactive --report-filename report --report-max-static-stack-usage sensor_task:::1024
    ```
-
-   The original `puncover` takes the same options.
 
 3. Check it:
 

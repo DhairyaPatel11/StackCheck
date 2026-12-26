@@ -1,7 +1,7 @@
 //! Compares two builds: what grew, which functions and variables caused it,
 //! and which problems are new.
 
-use crate::elf::{puncover_name, Elf};
+use crate::elf::{plain_name, Elf};
 use crate::err;
 use crate::folder::{Checked, Checks};
 use crate::mcu::show;
@@ -125,7 +125,7 @@ pub fn sizes(elf: &Elf) -> Sizes {
             continue;
         }
         // The compiler numbers its copies differently in every build.
-        let plain = puncover_name(&function.name);
+        let plain = plain_name(&function.name);
         // A copy of a global function is local, but belongs to the original.
         let copy = plain != function.name && global.contains(plain);
         let name = match &function.source {
@@ -137,7 +137,7 @@ pub fn sizes(elf: &Elf) -> Sizes {
     }
     for (address, (size, name)) in &elf.variables {
         if !code.contains_key(address) {
-            add(puncover_name(name).to_owned(), *address, *size);
+            add(plain_name(name).to_owned(), *address, *size);
         }
     }
     all

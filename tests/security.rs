@@ -9,12 +9,12 @@ use stackcheck::elf::Elf;
 use stackcheck::interrupts;
 use stackcheck::mcu;
 use stackcheck::pointers;
-use stackcheck::puncover::{advice, collector::Collector, save, server, Mode};
 use stackcheck::render::{self, Format};
 use stackcheck::report::Report;
 use stackcheck::su::StackUsage;
 use stackcheck::tasks;
 use stackcheck::verify::{verify, Target};
+use stackcheck::web::{advice, collector::Collector, save, server, Mode};
 use stackcheck::{builds, dma, heap, map, startup};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -223,7 +223,7 @@ fn damaged_firmware_never_crashes_the_interrupt_check() {
 }
 
 #[test]
-fn damaged_tool_output_never_crashes_puncover_rs() {
+fn damaged_tool_output_never_crashes_stackcheck_pages() {
     let assembly = "08000000 <main>:\nmain():\n/p/main.c:4\n 8000000:\tb500      \tpush\t{lr}\n \
         8000002:\tb084      \tsub\tsp, #16\n 8000004:\tf000 f802 \tbl\t800000c <work>\n \
         8000008:\te8df f003 \ttbb\t[pc, r3]\n\n0800000c <work>:\n 800000c:\t4718      \tbx\tr3\n";
@@ -335,8 +335,8 @@ fn folder(name: &str) -> PathBuf {
 fn found_settings_cannot_run_programs_or_open_the_network() {
     let run = |test: &str, config: &str, args: &[&str]| {
         let dir = folder(test);
-        std::fs::write(dir.join("puncover_config.yaml"), config).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_puncover-rs"))
+        std::fs::write(dir.join("stackcheck_pages.yaml"), config).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_stackcheck-pages"))
             .current_dir(&dir)
             .args(["missing.elf", "--non-interactive"])
             .args(args)
@@ -349,7 +349,7 @@ fn found_settings_cannot_run_programs_or_open_the_network() {
     let tools = "gcc-tools-base: ./evil-";
     assert!(run("config1", tools, &[]).contains(refused));
     assert!(run("config2", "host: 0.0.0.0", &[]).contains(refused));
-    assert!(!run("config3", tools, &["-c", "puncover_config.yaml"]).contains(refused));
+    assert!(!run("config3", tools, &["-c", "stackcheck_pages.yaml"]).contains(refused));
     assert!(!run("config4", "port: 5001", &["--gcc-tools-base", "x"]).contains(refused));
 }
 
@@ -360,7 +360,7 @@ fn other_websites_cannot_read_the_pages() {
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let model = std::sync::Arc::new(Collector::new(Mode::Fixed, false));
-        stackcheck::puncover::server::serve(&listener, move || Ok(model.clone()))
+        stackcheck::web::server::serve(&listener, move || Ok(model.clone()))
     });
     let get = |request: &str| {
         let mut stream = TcpStream::connect(address).unwrap();

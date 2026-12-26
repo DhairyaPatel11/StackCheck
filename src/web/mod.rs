@@ -1,7 +1,6 @@
-//! A Rust port of [Puncover](https://github.com/HBehrens/puncover) 0.8.0.
-//!
-//! Puncover is copyright (c) 2014-present Heiko Behrens and MIT licensed; see
-//! `LICENSE-puncover.txt` next to this file.
+//! Reports and web pages. A Rust port of third-party work under the MIT
+//! license, called "the original" in the comments here. Its name, copyright
+//! and license are in `THIRD-PARTY.md` and `LICENSE-third-party.txt`.
 //!
 //! [`Mode::Compat`] reproduces version 0.8.0, including its mistakes, so the
 //! port can be checked against the original. [`Mode::Fixed`] is the default.
@@ -29,7 +28,7 @@ mod why;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Behave like Puncover 0.8.0. `windows` selects its Windows path rules.
+    /// Behave like version 0.8.0 of the original. `windows` selects its Windows path rules.
     Compat {
         windows: bool,
     },

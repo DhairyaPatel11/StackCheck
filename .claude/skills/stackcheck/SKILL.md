@@ -1,12 +1,12 @@
 ---
 name: stackcheck
-description: Check whether a Puncover stack report can be trusted for a firmware ELF, and explain the result. Use when asked to check stack usage, stack budgets or a Puncover report.
+description: Check whether a stack report can be trusted for a firmware ELF, and explain the result. Use when asked to check stack usage, stack budgets or a stack report.
 argument-hint: "[folder or firmware.elf] [report.json] [function...]"
 ---
 
 Check the firmware named in: $ARGUMENTS
 
-1. If no files were given, look for a `.elf`, a Puncover `.json` report and `.su`
+1. If no files were given, look for a `.elf`, a `.json` stack report and `.su`
    files, and say which you chose. For a HardFault or registers from a crash, run
    `stackcheck crash FIRMWARE.elf LOG.txt`, read the source at the place it names, and
    pass on its notes. If the log has no dump of the stack, `examples/crash/handler.c` prints
@@ -27,7 +27,7 @@ Check the firmware named in: $ARGUMENTS
    For a name shared by several files, use `--target file.c:name`.
    A result with `At FILE:LINE` (`file` and `line` in JSON) names where to look. Read that
    place before you suggest a change.
-   If there is no report yet, make one with `puncover-rs ELF --build-dir DIR
+   If there is no report yet, make one with `stackcheck-pages ELF --build-dir DIR
    --generate-report --non-interactive --report-max-static-stack-usage NAME`.
    For RTOS firmware, also make the report with `--report-tasks` and run
    `stackcheck tasks ELF REPORT --su-dir DIR`. It finds the tasks itself. Never

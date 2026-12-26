@@ -1,4 +1,4 @@
-//! `stackcheck deepest` and the column "With calls" of puncover-rs.
+//! `stackcheck deepest` and the column "With calls" of stackcheck-pages.
 
 mod common;
 use common::{elf, func, halves, report, with_processor, BASE};

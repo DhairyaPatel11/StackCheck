@@ -4,10 +4,10 @@ mod common;
 use common::{elf, func, halves, report, with_processor, Symbol, BASE};
 use stackcheck::elf::Elf;
 use stackcheck::pointers::{self, list, Pointers};
-use stackcheck::puncover::{collector::Collector, server, Mode};
 use stackcheck::report::Report;
 use stackcheck::tasks;
 use stackcheck::verify::Status;
+use stackcheck::web::{collector::Collector, server, Mode};
 use stackcheck::{cli, interrupts};
 
 const EXAMPLE: &str = "examples/build/pointers/firmware.elf";

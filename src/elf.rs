@@ -127,9 +127,9 @@ pub struct Build {
     pub hardware_floats: u32,
 }
 
-/// The name Puncover gives a symbol: compiler suffixes such as
+/// The name the original gives a symbol: compiler suffixes such as
 /// `.constprop.0` and `.isra.2` are cut off at the first dot after the start.
-pub fn puncover_name(symbol: &str) -> &str {
+pub fn plain_name(symbol: &str) -> &str {
     match symbol.char_indices().skip(1).find(|(_, c)| *c == '.') {
         Some((dot, _)) => &symbol[..dot],
         None => symbol,
@@ -444,12 +444,12 @@ impl Elf {
         self.build.architecture >= 21
     }
 
-    /// Functions Puncover would report under `name`, one per code address.
+    /// Functions the original would report under `name`, one per code address.
     pub fn candidates(&self, name: &str) -> Vec<&Function> {
         let by_address: BTreeMap<u32, &Function> = self
             .functions
             .iter()
-            .filter(|f| f.name == name || puncover_name(&f.name) == name)
+            .filter(|f| f.name == name || plain_name(&f.name) == name)
             .map(|f| (f.address, f))
             .collect();
         by_address.into_values().collect()
@@ -460,10 +460,10 @@ impl Elf {
         self.collisions(|f| &f.name)
     }
 
-    /// Names that only collide once Puncover drops compiler suffixes.
+    /// Names that only collide once the original drops compiler suffixes.
     pub fn clone_collisions(&self) -> BTreeMap<&str, Vec<&Function>> {
         let exact = self.ambiguous_names();
-        let mut merged = self.collisions(|f| puncover_name(&f.name));
+        let mut merged = self.collisions(|f| plain_name(&f.name));
         merged.retain(|name, found| {
             exact
                 .get(name)

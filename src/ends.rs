@@ -4,7 +4,7 @@
 
 use crate::calls::CallGraph;
 use crate::constants::{self, Known};
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::pointers::Pointers;
 use crate::tasks::{Row, Rtos, Tasks};
 use crate::verify::{Issue, Status};
@@ -107,7 +107,7 @@ pub fn check(
             });
     }
     let named = |wanted: &[&str]| -> BTreeSet<u32> {
-        let is = |f: &&Function| wanted.contains(&puncover_name(&f.name));
+        let is = |f: &&Function| wanted.contains(&plain_name(&f.name));
         elf.functions.iter().filter(is).map(|f| f.address).collect()
     };
     let (delete, elsewhere) = (named(&DELETE), named(&ELSEWHERE));

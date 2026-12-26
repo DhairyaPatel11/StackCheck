@@ -94,7 +94,7 @@ fn a_raw_name_that_differs_is_unverified() {
 }
 
 #[test]
-fn newer_puncover_addresses_expose_a_stale_report() {
+fn addresses_in_a_report_expose_a_stale_report() {
     let elf = firmware(&[func("f", 0, 2)]);
     let text = |address: u32| {
         report(&[("f", None, &[("f", Some(8))])]).replace(
@@ -361,7 +361,7 @@ fn function_pointers_and_recursion_are_noted_and_fail_when_strict() {
     }
 }
 
-/// A report as puncover-rs writes it: `(name, address, file, size)` frames,
+/// A report as stackcheck-pages writes it: `(name, address, file, size)` frames,
 /// the first of which is the requested function.
 fn exact(key: &str, frames: &[(&str, u32, &str, u64)]) -> String {
     let list: Vec<String> = frames
@@ -642,7 +642,7 @@ fn open_frames_beside_the_reported_path_are_found() {
     // From the report
     assert_eq!(calls_g(fixed, &gaps("", r#""g""#)), Status::UnboundedFrame);
     assert_eq!(calls_g(fixed, &gaps(r#""g""#, "")), Status::UnknownFrame);
-    // puncover-rs may know a size that .su files lack.
+    // stackcheck-pages may know a size that .su files lack.
     assert_eq!(calls_g("", &gaps("", "")), Status::Ok);
     let bad = r#"{"gaps":{"unknown_stack":7},"max_static_stack_size":0,"call_stack":[]}"#;
     let bad = format!(r#"{{"t":{{"stack_report":{{"f":{bad}}}}}}}"#);

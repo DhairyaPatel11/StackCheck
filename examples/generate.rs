@@ -1,9 +1,8 @@
-//! Rebuilds `examples/build` with a real ARM GCC and a real Puncover.
+//! Rebuilds `examples/build` with a real ARM GCC.
 //!
 //!     cargo run --example generate [OUTPUT_DIR]
 //!
 //! STACKCHECK_GCC_PREFIX  tool prefix, e.g. C:/arm/bin/arm-none-eabi-
-//! STACKCHECK_PUNCOVER    path of the puncover program
 
 use std::env;
 use std::fs;
@@ -15,7 +14,7 @@ struct Scenario {
     optimize: &'static str,
     /// Output name and the order in which the objects are linked.
     builds: &'static [(&'static str, &'static [&'static str])],
-    /// Empty: report on the tasks, which only puncover-rs can do.
+    /// Empty: report on the tasks.
     targets: &'static [&'static str],
 }
 
@@ -87,7 +86,7 @@ pub fn generate(output: &Path) -> Result<(), String> {
     })
 }
 
-/// The examples that need no report, and so no Puncover.
+/// The examples that need no report.
 pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String> {
     let prefix = env::var("STACKCHECK_GCC_PREFIX").ok();
     let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
@@ -123,13 +122,12 @@ pub fn single(name: &str, output: &Path, options: &[&str]) -> Result<(), String>
 fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
     let prefix = env::var("STACKCHECK_GCC_PREFIX").ok();
     let gcc = format!("{}gcc", prefix.as_deref().unwrap_or("arm-none-eabi-"));
-    let puncover = env::var("STACKCHECK_PUNCOVER").unwrap_or_else(|_| "puncover".into());
     let io = |e: std::io::Error| e.to_string();
     let mut cpu = vec!["-mcpu=cortex-m4", "-mthumb"];
     if scenario.targets.is_empty() {
         cpu.extend(["-mfloat-abi=hard", "-mfpu=fpv4-sp-d16"]);
     }
-    // Keeps this machine's paths out of the files. Puncover's Windows build
+    // Keeps this machine's paths out of the files. --compat=windows
     // only understands paths that start with a drive letter.
     let root = if cfg!(windows) {
         "C:/stackcheck"
@@ -166,44 +164,48 @@ fn build(scenario: &Scenario, output: &Path) -> Result<(), String> {
             .args(order.iter().map(|unit| format!("{unit}.o")))
             .args(["-o", &elf]))?;
 
-        // Puncover appends to an existing report, so start clean.
+        // It is added to an existing report, so start clean.
         let report = build.join(format!("{name}.json"));
         if report.exists() {
             fs::remove_file(&report).map_err(io)?;
         }
-        if scenario.targets.is_empty() {
-            report_tasks(&build, name, prefix.as_deref())?;
-            continue;
-        }
-        let mut command = Command::new(&puncover);
-        command.current_dir(&build);
-        if let Some(prefix) = &prefix {
-            command.args(["--gcc-tools-base", prefix]);
-        }
-        command
-            .args([elf.as_str(), "--build-dir", ".", "--generate-report"])
-            .args(["--non-interactive", "--report-tag", name])
-            .args(["--report-filename", name]);
-        for target in scenario.targets {
-            command.args(["--report-max-static-stack-usage", target]);
-        }
-        run(&mut command)?;
+        make_report(&build, name, scenario.targets, prefix.as_deref())?;
     }
     Ok(())
 }
 
-fn report_tasks(build: &Path, name: &str, prefix: Option<&str>) -> Result<(), String> {
+/// With targets, the report has the known mistakes of old reports, because
+/// these examples show what StackCheck finds in them.
+fn make_report(
+    build: &Path,
+    name: &str,
+    targets: &[&str],
+    prefix: Option<&str>,
+) -> Result<(), String> {
     let path = |file: String| build.join(file).display().to_string();
     let mut args = vec![
         path(format!("{name}.elf")),
         "--generate-report".into(),
-        "--report-tasks".into(),
         "--non-interactive".into(),
         format!("--build-dir={}", build.display()),
         format!("--report-filename={}", path(name.into())),
     ];
+    if targets.is_empty() {
+        args.push("--report-tasks".into());
+    } else {
+        args.push(format!(
+            "--compat={}",
+            if cfg!(windows) { "windows" } else { "posix" }
+        ));
+        args.push(format!("--report-tag={name}"));
+    }
+    args.extend(
+        targets
+            .iter()
+            .map(|t| format!("--report-max-static-stack-usage={t}")),
+    );
     args.extend(prefix.map(|p| format!("--gcc-tools-base={p}")));
-    stackcheck::puncover::cli::run(&args)
+    stackcheck::web::cli::run(&args)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

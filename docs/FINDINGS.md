@@ -1,19 +1,21 @@
 # Findings
 
-Measured on 22 December 2026 with Arm GNU Toolchain 11.3.Rel1 and Puncover 0.8.0
-on Windows. Cases 1 to 3 rebuild with `cargo run --example generate`.
+Measured on 22 December 2026 with Arm GNU Toolchain 11.3.Rel1 on Windows. "The
+original" is the tool that `stackcheck-pages` is a port of, in version 0.8.0;
+[THIRD-PARTY.md](../THIRD-PARTY.md) names it. Cases 1 to 3 rebuild with
+`cargo run --example generate`, which now makes the same reports with `--compat`.
 
 ## 1. Repeated names: link order changes the answer
 
-`examples/name-collision`. Puncover builds its stack report as a dictionary keyed
-by display name ([source](https://github.com/HBehrens/puncover/blob/0.8.0/puncover/collector.py#L731-L769)),
+`examples/name-collision`. The original builds its stack report as a dictionary keyed
+by display name,
 so the last function with a given name wins. Reversing two object files changes
-`process` from 80 B to 240 B. Puncover's main branch at commit `971cbfd` gives the
+`process` from 80 B to 240 B. Its main branch at commit `971cbfd` gives the
 same two numbers. No warning is printed.
 
 ## 2. Same file name in two folders: wrong size, unique name
 
-`examples/same-file-name`. Puncover matches `.su` lines to functions by file name
+`examples/same-file-name`. The original matches `.su` lines to functions by file name
 without the folder. With `a/util.c` and `b/util.c`, one function receives the
 other's size and the other receives none.
 
@@ -23,16 +25,15 @@ other's size and the other receives none.
 ## 3. Optimised clones: callees vanish
 
 `examples/dropped-callee`. At `-O2`, GCC may split or specialise a function into
-`work.constprop.0` or `work.part.0`. Puncover fails to give these a size, treats
+`work.constprop.0` or `work.part.0`. The original fails to give these a size, treats
 that as zero, and leaves them out of the deepest path. The report does not even
 show `???`.
 
 `a_task` is reported as 16 B; the path below it alone needs 208 B. StackCheck
 finds this by decoding the calls in the machine code (`UNDERREPORTED`).
 
-Puncover pull request [#159](https://github.com/HBehrens/puncover/pull/159)
-proposes a fix for `.isra` and similar names. It was open when this was written
-and has not been tested here.
+A fix for `.isra` and similar names was proposed there. It was open when this was
+written and has not been tested here.
 
 ## Real code: FreeRTOS kernel V11.1.0
 
@@ -43,15 +44,15 @@ Cortex-M4F port with a small two-task application. Every function was requested.
 | `-O0` | 189 | 150 | 0 | 0 | 39 |
 | `-O2` | 160 | 100 | 44 | 2 | 14 |
 
-The unknown ones reach `memcpy` or `memset`, whose stack Puncover leaves out
+The unknown ones reach `memcpy` or `memset`, whose stack the original leaves out
 without saying so.
 
 All 44 involve a compiler clone. One was checked by hand in the disassembly:
 `consumer -> xQueueReceive -> xTaskResumeAll -> xTaskIncrementTick.part.0` uses
-16 + 48 + 40 + 36 = 140 B, and Puncover reports 112 B.
+16 + 48 + 40 + 36 = 140 B, and the original reports 112 B.
 
-Puncover reads paths differently on Linux. Repeating the `-O2` build on Windows
-with Puncover's Linux path rule gave 43 underreported functions instead of 44,
+The original reads paths differently on Linux. Repeating the `-O2` build on Windows
+with its Linux path rule gave 43 underreported functions instead of 44,
 and the three example cases failed in the same way. No Linux machine was used.
 
 This is one application and one compiler. It does not show how often a real
@@ -111,7 +112,7 @@ not proof that none exists; commercial tools were not tested.
 `stackcheck check` calculates the same without a report: the deepest calls come from the
 machine code, with frames from `.su` files, or upper limits where there are none. For the
 sensor logger at five levels, with and without the mistakes, all 10 results (status, stack
-and bytes needed of every task) were the same as with a report from puncover-rs. The Nordic
+and bytes needed of every task) were the same as with a report from stackcheck-pages. The Nordic
 firmware has no `.su` files; there, three of six threads are `UNKNOWN_FRAME`, because two
 functions of Zephyr's memory pool use a stack that the code alone does not settle.
 
@@ -769,11 +770,11 @@ Every number taken from `.su` files alone is too low by up to 16 B for each such
 function.
 
 Seven such functions and three ordinary ones were built at `-O0`, `-Os` and `-O2`
-for Cortex-M0, Cortex-M4 and ARM7. puncover-rs corrected all seven in all nine
+for Cortex-M0, Cortex-M4 and ARM7. stackcheck-pages corrected all seven in all nine
 builds and left the others alone. No function in the two FreeRTOS builds needed it.
 
 StackCheck counts what the first instructions of a Thumb function certainly push,
-so it reports `UNDERREPORTED` for most of these in Puncover's reports. It misses
+so it reports `UNDERREPORTED` for most of these in reports that lack them. It misses
 frames set through a register on Cortex-M0, and ARM code.
 
 ## Accepted results

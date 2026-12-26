@@ -1,4 +1,4 @@
-//! Command line of `puncover-rs`. Accepts the options of Puncover 0.8.0.
+//! Command line of `stackcheck-pages`. Accepts the options of version 0.8.0 of the original.
 
 use super::collector::Collector;
 use super::tools::GccTools;
@@ -14,11 +14,11 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 const HELP: &str = "\
-puncover-rs - code size, static variables and stack use of ELF firmware
-A Rust port of Puncover by Heiko Behrens.
+stackcheck-pages - code size, static variables and stack use of ELF firmware
+Contains third-party work under the MIT license; see THIRD-PARTY.md.
 
 USAGE
-  puncover-rs FIRMWARE.elf [options]
+  stackcheck-pages FIRMWARE.elf [options]
 
 ANALYSIS
   --gcc-tools-base PREFIX   path of your tools up to the tool name, such as
@@ -28,7 +28,7 @@ ANALYSIS
   --add-dynamic-calls CALLER->CALLEE
                             count a call made through a function pointer;
                             repeatable, names may be written file.c:name
-  --compat[=windows|posix]  behave like Puncover 0.8.0, mistakes included
+  --compat[=windows|posix]  repeat an older version, 0.8.0, mistakes included
                             (it reads paths differently on Windows)
 
 WEB PAGES
@@ -55,7 +55,7 @@ REPORT
   --report-type json
 
   -c, --config FILE         YAML file with the same option names
-                            (default: puncover_config.yaml if it exists)
+                            (default: stackcheck_pages.yaml if it exists)
   --version, --help
 ";
 
@@ -128,10 +128,14 @@ impl Options {
                     values.push((option.to_owned(), value));
                 }
                 None if !name.starts_with('-') => values.push(("elf".to_owned(), arg.clone())),
-                _ => return err(format!("unknown option {name}; see puncover-rs --help")),
+                _ => {
+                    return err(format!(
+                        "unknown option {name}; see stackcheck-pages --help"
+                    ))
+                }
             }
         }
-        let standard = "puncover_config.yaml";
+        let standard = "stackcheck_pages.yaml";
         let found = config.is_none() && Path::new(standard).is_file();
         if found {
             config = Some(standard.to_owned());
@@ -251,11 +255,11 @@ pub fn run(args: &[String]) -> Result<String> {
         return Ok(HELP.to_owned());
     }
     if args.iter().any(|a| a == "--version") {
-        return Ok(format!("puncover-rs {}\n", env!("CARGO_PKG_VERSION")));
+        return Ok(format!("stackcheck-pages {}\n", env!("CARGO_PKG_VERSION")));
     }
     let options = Options::parse(args)?;
     let Some(elf) = options.get("elf").map(PathBuf::from) else {
-        return err("give the firmware ELF file; see puncover-rs --help");
+        return err("give the firmware ELF file; see stackcheck-pages --help");
     };
     if options.get("report-type").is_some_and(|t| t != "json") {
         return err("--report-type supports only json");
@@ -318,7 +322,7 @@ pub fn run(args: &[String]) -> Result<String> {
             }
         }
     }
-    // Puncover's default: two folders above the ELF, or the current folder.
+    // The original's default: two folders above the ELF, or the current folder.
     let root = match options.get("src-root") {
         Some(root) => PathBuf::from(root),
         None => match elf.parent().and_then(Path::parent) {
@@ -394,7 +398,7 @@ fn save_pages(model: &Collector, folder: &str) -> Result<String> {
     if let Some(own) = save::own_folder(model) {
         text += &format!(
             "Note: the pages name folders of a computer, such as {}. To leave them out, use \
-             puncover-rs --save-pages, with the folder of your sources as --src-root.\n",
+             stackcheck-pages --save-pages, with the folder of your sources as --src-root.\n",
             clean(&own)
         );
     }
@@ -527,7 +531,7 @@ fn write_report(collector: &Collector, options: &Options, elf: &Path, path: &str
     let mut root = match std::fs::read(path) {
         Ok(bytes) => match json::parse(&bytes).map_err(|e| Error(format!("{path}: {e}")))? {
             Value::Object(members) => members,
-            _ => return err(format!("{path} exists and is not a Puncover report")),
+            _ => return err(format!("{path} exists and is not a stack report")),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return err(format!("cannot read {path}: {e}")),
@@ -535,7 +539,7 @@ fn write_report(collector: &Collector, options: &Options, elf: &Path, path: &str
     let mut body = vec![("timestamp".to_owned(), export::timestamp().into())];
     let fixed = collector.mode == Mode::Fixed;
     if fixed {
-        let tool = concat!("puncover-rs ", env!("CARGO_PKG_VERSION"));
+        let tool = concat!("stackcheck-pages ", env!("CARGO_PKG_VERSION"));
         body.push(("tool".to_owned(), tool.into()));
     }
     let requests = options.all("report-max-static-stack-usage");

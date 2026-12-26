@@ -1,7 +1,7 @@
 //! Where all the flash and RAM went, as a tree of folders, files and names.
 //! Every byte is counted once, so the sum is what the firmware needs.
 
-use crate::elf::{puncover_name, Elf};
+use crate::elf::{plain_name, Elf};
 use crate::mcu::{self, Part};
 use crate::{lines, units};
 use std::collections::BTreeMap;
@@ -103,7 +103,7 @@ fn names(elf: &Elf) -> Vec<(u32, u32, Vec<String>)> {
                     .chain(source.map(str::to_owned))
                     .collect(),
             };
-            path.push(puncover_name(name).to_owned());
+            path.push(plain_name(name).to_owned());
             (address, size, path)
         })
         .collect()

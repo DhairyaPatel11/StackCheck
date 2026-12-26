@@ -25,7 +25,7 @@ cd StackCheck
 cargo install --locked --path .
 ```
 
-This installs two programs, `stackcheck` and `puncover-rs`. `cargo uninstall stackcheck` removes
+This installs two programs, `stackcheck` and `stackcheck-pages`. `cargo uninstall stackcheck` removes
 both. It is developed and tested on Windows; the tests also run on Linux in CI.
 
 ## Try it
@@ -46,7 +46,7 @@ stackcheck check build --mcu STM32F407VG
 ```
 
 finds all firmware in the folder and runs every check on it: tasks, interrupts, the main
-stack, DMA buffers, the heap, the start and memory. It needs no report, no Puncover and no GCC.
+stack, DMA buffers, the heap, the start and memory. It needs no report and no GCC.
 
 ```text
 [FAIL] build/O2/firmware.elf
@@ -94,7 +94,7 @@ result means and what to do. If a result is all right in your firmware,
 | Why is this function in my firmware? | [`why`](docs/CHECKS.md#why-is-this-in-my-firmware) |
 | It is too big to link: what takes the space? | [`map`](docs/CHECKS.md#when-the-firmware-is-too-big-to-link) |
 | Where can I save memory? | [`advise`](docs/AGENTS.md) |
-| Can I trust this Puncover report? | [`verify`](docs/REPORTS.md) |
+| Can I trust this stack report? | [`verify`](docs/REPORTS.md) |
 
 ## See it in the browser
 
@@ -129,8 +129,8 @@ names, sizes and, with GCC tools, instructions of your firmware. Home folders su
 - [The checks in detail](docs/CHECKS.md), with a table of all results
 - [In CI and editors](docs/CI.md): GitHub, GitLab, VS Code, scripts
 - [With an AI agent](docs/AGENTS.md)
-- [puncover-rs](docs/PUNCOVER-RS.md): this project also contains
-  [Puncover](https://github.com/HBehrens/puncover) in Rust, with the same pages and reports
+- [stackcheck-pages](docs/PAGES.md): the pages about code size and stack use on their own, and
+  stack reports as JSON
 - [What was tested, and how sure each check is](docs/FINDINGS.md)
 - [What scripts can rely on](docs/INTERFACE.md), and [what is next](docs/ROADMAP.md)
 
@@ -145,8 +145,7 @@ the checks of tasks and interrupts.
 
 ## Development
 
-On Windows, one script runs every check, and installs Puncover into `.tools`
-the first time:
+On Windows, one script runs every check:
 
 ```text
 powershell -ExecutionPolicy Bypass -File tools\check.ps1
@@ -161,8 +160,8 @@ cargo run --example generate
 ```
 
 The second command compiles the examples with real tools and checks public
-firmware. It needs ARM GCC, Puncover 0.8.0 and internet access; see
-[examples/generate.rs](examples/generate.rs) for the two settings. The third
+firmware. It needs ARM GCC and internet access; see
+[examples/generate.rs](examples/generate.rs) for the setting. The third
 rebuilds the included examples.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the
@@ -170,5 +169,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the
 
 ## License
 
-[MIT](LICENSE). puncover-rs is based on Puncover by Heiko Behrens; see
+[MIT](LICENSE). Parts are based on third-party work under the same license; see
 [THIRD-PARTY.md](THIRD-PARTY.md).

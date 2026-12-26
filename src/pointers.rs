@@ -346,7 +346,7 @@ impl Pointers {
     fn address(&self, wanted: &str, option: &str) -> Result<u32> {
         let plain = |label: &str| {
             let name = label.rsplit_once(':').map_or(label, |(_, name)| name);
-            name == wanted || crate::elf::puncover_name(name) == wanted
+            name == wanted || crate::elf::plain_name(name) == wanted
         };
         let exact: Vec<u32> = self.matching(|label| label == wanted);
         let found = if exact.is_empty() {

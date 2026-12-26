@@ -1,4 +1,4 @@
-//! Runs the real program on real GCC and Puncover output in `examples/build`.
+//! Runs the real program on real GCC output and reports in `examples/build`.
 
 use stackcheck::json::{self, Value};
 use std::path::PathBuf;

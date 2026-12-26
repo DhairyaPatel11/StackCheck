@@ -11,12 +11,11 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-On Windows, `tools\check.ps1` also runs a real ARM GCC and compares puncover-rs with
-Puncover 0.8.0.
+On Windows, `tools\check.ps1` also runs a real ARM GCC.
 
 - Standard library only, and no `unsafe`.
 - A new result needs a test that triggers it and one that does not.
 - When a value is not certain, fail the check or say that it is unknown.
 - [What scripts rely on](docs/INTERFACE.md) stays the same; a test compares it with the program.
-- `--compat` must keep matching Puncover 0.8.0.
+- `--compat` must keep its results: the stored examples were made with them.
 - Numbers in the documentation must be measured; say how.

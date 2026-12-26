@@ -402,7 +402,7 @@ pub fn inspection(elf: &Elf, json: bool) -> String {
     };
     list("Same name, different code:", &exact, false);
     list(
-        "Same name once Puncover drops compiler suffixes:",
+        "Same name in a report, which drops compiler suffixes:",
         &clones,
         true,
     );

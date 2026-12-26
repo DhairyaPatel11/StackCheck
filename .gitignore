@@ -4,7 +4,7 @@
 # Built by hand; the examples that tests need are in examples/build
 *.o
 
-# Puncover, installed by tools/check.ps1
+# Tools installed for this project only
 /.tools
 __pycache__/
 

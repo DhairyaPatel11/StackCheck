@@ -190,7 +190,7 @@ fn gaps_value(collector: &Collector, gaps: &Gaps) -> Value {
     ])
 }
 
-/// All functions and variables, as Puncover writes them after 0.8.0.
+/// All functions and variables, as the original writes them after 0.8.0.
 pub fn symbols(collector: &Collector) -> (Value, Value) {
     let list = |kind: Kind| -> Value {
         let symbols = collector.symbols.iter().filter(|s| s.kind == Some(kind));

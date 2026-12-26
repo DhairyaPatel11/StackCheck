@@ -1,7 +1,7 @@
 # Third-party work in this project
 
-`src/puncover` is a Rust port of Puncover, and `src/puncover/static` holds files
-that Puncover ships. All of it is under the MIT license, printed below.
+`src/web` and the program `stackcheck-pages` are a Rust port of
+[Puncover](https://github.com/HBehrens/puncover) 0.8.0, and `src/web/static` holds files that Puncover ships. All of it is under the MIT license, printed below.
 
 - Puncover - Copyright (c) 2014-present Heiko Behrens
 - Bootstrap 3.3.7, with its Glyphicons font - Copyright (c) 2011-2016 Twitter, Inc.

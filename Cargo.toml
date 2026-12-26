@@ -8,7 +8,7 @@ description = "Finds stacks that are too small, unsafe interrupts and other faul
 license = "MIT"
 repository = "https://github.com/DhairyaPatel11/StackCheck"
 readme = "README.md"
-keywords = ["embedded", "firmware", "stack", "elf", "puncover"]
+keywords = ["embedded", "firmware", "stack", "elf", "cortex-m"]
 categories = ["command-line-utilities", "development-tools", "embedded"]
 exclude = [".github", ".claude", "CLAUDE.md", "docs/images"]
 

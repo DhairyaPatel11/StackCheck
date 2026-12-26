@@ -7,7 +7,7 @@
 use crate::calls::CallGraph;
 use crate::constants::run::{Call, Machine, Sure, Watcher};
 use crate::constants::Known;
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::interrupts::FAILURE;
 use crate::su::StackUsage;
 use crate::verify::{Issue, Status};
@@ -286,7 +286,7 @@ impl Watcher for Notes<'_> {
             Known::Const(value) => Some(value),
             _ => None,
         };
-        let name = puncover_name(self.name(to)).to_owned();
+        let name = plain_name(self.name(to)).to_owned();
         let name = name.strip_prefix("MPU_").unwrap_or(&name);
         match name {
             "pvPortMalloc" => return self.ask(from, number(0), sure),
@@ -309,7 +309,7 @@ impl Watcher for Notes<'_> {
                     }
                     _ if sure != Sure::Ahead => {
                         self.given_back = true;
-                        let by = puncover_name(self.name(from)).to_owned();
+                        let by = plain_name(self.name(from)).to_owned();
                         self.freed.objects |= OBJECTS.contains(&by.as_str());
                         self.freed.memory |= !KERNEL.contains(&by.as_str());
                     }
@@ -361,7 +361,7 @@ impl Watcher for Notes<'_> {
         });
         self.creators.push(creator);
         // These follow each other, and only a full heap would stop them.
-        let caller = puncover_name(self.name(from));
+        let caller = plain_name(self.name(from));
         let own = match (name, caller) {
             ("xTaskCreate", "prvCreateIdleTasks" | "vTaskStartScheduler")
                 if entry.map_or(true, |a| self.name(a) == "prvIdleTask") =>
@@ -410,11 +410,7 @@ impl Watcher for Notes<'_> {
 
 /// The heap's own data for each request, and what is lost at the start or end.
 fn kind(elf: &Elf) -> (u32, u32) {
-    let exists = |name: &str| {
-        elf.variables
-            .values()
-            .any(|(_, n)| puncover_name(n) == name)
-    };
+    let exists = |name: &str| elf.variables.values().any(|(_, n)| plain_name(n) == name);
     // heap_1 gives nothing back, so it needs no data. heap_2 and heap_4 do.
     match exists("xNextFreeByte") {
         true => (0, 16),
@@ -458,7 +454,7 @@ fn follow<'a>(
             tired = true;
             break;
         }
-        if ["prvIdleTask", "prvTimerTask"].contains(&puncover_name(machine.watcher.name(task))) {
+        if ["prvIdleTask", "prvTimerTask"].contains(&plain_name(machine.watcher.name(task))) {
             continue;
         }
         machine.watcher.given_back = false;
@@ -485,7 +481,7 @@ fn may_still_call(
     run: &Run<'_>,
     targets: &[&str],
 ) -> bool {
-    let name = |a: &u32| puncover_name(run.machine.watcher.name(*a)).to_owned();
+    let name = |a: &u32| plain_name(run.machine.watcher.name(*a)).to_owned();
     let kernel = |a: &u32| {
         let name = name(a);
         KERNEL.contains(&name.as_str()) || TIMERS.contains(&name.as_str())
@@ -545,7 +541,7 @@ pub fn check(elf: &Elf, skipped: &[String]) -> Result<Option<Heap>> {
             whole
         });
     }
-    let find = |name: &str| functions.values().find(|f| puncover_name(&f.name) == name);
+    let find = |name: &str| functions.values().find(|f| plain_name(&f.name) == name);
     if find("pvPortMalloc").is_none() {
         return Ok(None);
     }
@@ -557,7 +553,7 @@ pub fn check(elf: &Elf, skipped: &[String]) -> Result<Option<Heap>> {
     }
     let mut found = Heap::default();
     let place = elf.variables.iter();
-    let place = place.filter(|(_, (_, name))| puncover_name(name) == "ucHeap");
+    let place = place.filter(|(_, (_, name))| plain_name(name) == "ucHeap");
     let (header, lost) = kind(elf);
     // With heap_5, `ucHeap` may be one of several regions.
     let regions = find("vPortDefineHeapRegions").is_some();
@@ -650,7 +646,7 @@ pub fn check(elf: &Elf, skipped: &[String]) -> Result<Option<Heap>> {
     let asking = |a: &u32| {
         reach(vec![*a])
             .iter()
-            .any(|a| puncover_name(names[a]) == "pvPortMalloc")
+            .any(|a| plain_name(names[a]) == "pvPortMalloc")
     };
     let gaps: Vec<&str> = run
         .machine

@@ -6,7 +6,7 @@ use crate::calls::CallGraph;
 use crate::constants;
 use crate::constants::growth;
 pub use crate::constants::growth::{Growth, Limit};
-use crate::elf::{puncover_name, Elf, Function};
+use crate::elf::{plain_name, Elf, Function};
 use crate::places::along;
 use crate::tasks::{Row, Rtos, Tasks};
 use crate::verify::{Issue, Status};
@@ -122,7 +122,7 @@ pub fn check(elf: &Elf, tasks: &Tasks, graph: &CallGraph<'_>, rows: &mut [Row]) 
         let mut found: Option<Use> = None;
         while let Some(at) = queue.pop_front() {
             for to in graph.callees(at) {
-                let called = puncover_name(name(to));
+                let called = plain_name(name(to));
                 if wanted(called) {
                     let guarded = locking(at);
                     if found.is_none() || !guarded {

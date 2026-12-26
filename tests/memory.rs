@@ -4,7 +4,7 @@ mod common;
 use common::{elf, func, with_processor, BASE};
 use stackcheck::elf::Elf;
 use stackcheck::mcu::{self, Verdict};
-use stackcheck::puncover::{advice, collector::Collector, server, Mode};
+use stackcheck::web::{advice, collector::Collector, server, Mode};
 
 const RAM: u32 = 0x2000_0000;
 const NOBITS: u32 = 8;
@@ -209,7 +209,7 @@ fn pages_show_the_choice_and_escape_it() {
         .1
         .contains("\"RP2040\" selected"));
     assert_eq!(get(&c, "/advice/").0, 200);
-    // Puncover has neither page.
+    // The original has neither page.
     let old = Collector::new(Mode::Compat { windows: false }, false);
     assert_eq!(get(&old, "/memory/").0, 404);
     assert_eq!(get(&old, "/advice/").0, 404);

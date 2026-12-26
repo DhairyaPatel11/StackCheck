@@ -1,15 +1,15 @@
 //! Slower checks that need outside tools. Run them with
 //! `cargo test --test external -- --ignored`.
 
-use stackcheck::puncover::{
+use stackcheck::tasks::find;
+use stackcheck::verify::{verify, Issue, Status};
+use stackcheck::web::{
     advice,
     collector::{Collector, Symbol},
     estimate::ESTIMATED,
     tools::GccTools,
     Mode,
 };
-use stackcheck::tasks::find;
-use stackcheck::verify::{verify, Issue, Status};
 use stackcheck::{
     deepest, digest::sha256, elf::Elf, heap, interrupts, lines, pointers, pointers::Given,
     report::Report, startup, su::StackUsage,
@@ -23,9 +23,9 @@ mod generate;
 #[path = "../examples/judge.rs"]
 mod judge;
 
-/// Compiles the examples now, with whatever GCC and Puncover are installed.
+/// Compiles the examples now, with whatever GCC is installed.
 #[test]
-#[ignore = "needs ARM GCC and Puncover; see examples/generate.rs"]
+#[ignore = "needs ARM GCC"]
 fn real_toolchain() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("toolchain");
     generate::generate(&dir).unwrap();
@@ -56,9 +56,9 @@ fn real_toolchain() {
     for build in ["normal", "reversed"] {
         assert_eq!(status("name-collision", build, "sensor_task").0, Status::Ok);
     }
-    // Which copy of util.c Puncover picks depends on directory order.
+    // Which copy of util.c the report picks depends on directory order.
     assert_ne!(status("same-file-name", "firmware", "a_task").0, Status::Ok);
-    // Whether Puncover finds the size of the optimised copy (200 B and more)
+    // Whether the report has the size of the optimised copy (200 B and more)
     // depends on the compiler. StackCheck must be right in both cases.
     let (dropped, bytes) = status("dropped-callee", "firmware", "a_task");
     let expected = if bytes < 200 {
@@ -66,7 +66,7 @@ fn real_toolchain() {
     } else {
         Status::OverBudget
     };
-    assert_eq!(dropped, expected, "Puncover reported {bytes} B");
+    assert_eq!(dropped, expected, "the report says {bytes} B");
 }
 
 /// Handlers of `examples/interrupts` say in their name what is wrong with them.
@@ -330,10 +330,10 @@ fn public_firmware() {
     });
 }
 
-/// The port, in its normal mode, gets right what Puncover gets wrong here.
+/// `stackcheck-pages`, without `--compat`, gets these right.
 #[test]
-#[ignore = "needs ARM GCC and Puncover; see examples/generate.rs"]
-fn puncover_rs_on_the_examples() {
+#[ignore = "needs ARM GCC"]
+fn stackcheck_pages_on_the_examples() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("port");
     generate::generate(&dir).unwrap();
     let analyse = |scenario: &str, build: &str, requests: &[&str]| -> Vec<(Status, u64)> {
@@ -341,7 +341,7 @@ fn puncover_rs_on_the_examples() {
         let elf = folder.join(format!("{build}.elf"));
         let output = folder.join(format!("{build}-port"));
         let _ = std::fs::remove_file(output.with_extension("json"));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_puncover-rs"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_stackcheck-pages"));
         command
             .arg(&elf)
             .args(["--generate-report", "--non-interactive"]);
