@@ -62,6 +62,26 @@ fn every_problem_is_in_every_output() {
         let (gcc, same) = run(&["check", &path, "--format", "gcc"]);
         assert_eq!((gcc.lines().count(), same), (expected, code), "{example}");
 
+        let (gitlab, same) = run(&["check", &path, "--format", "gitlab"]);
+        assert_eq!(same, code);
+        let list = parse(gitlab.as_bytes()).unwrap();
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), expected, "{example}");
+        let mut fingerprints: Vec<&str> = Vec::new();
+        for result in list {
+            let text = |name: &str| result.get(name).unwrap().as_str().unwrap();
+            assert!(text("description").contains(text("check_name")));
+            assert_eq!(text("severity"), "major");
+            let place = result.get("location").unwrap();
+            assert_eq!(place.get("path").unwrap().as_str(), Some(&*path));
+            let begin = place.get("lines").unwrap().get("begin").unwrap();
+            assert_eq!(begin.as_u64(), Some(1));
+            fingerprints.push(text("fingerprint"));
+        }
+        fingerprints.sort_unstable();
+        fingerprints.dedup();
+        assert_eq!(fingerprints.len(), expected, "{example}");
+
         let (sarif, same) = run(&["check", &path, "--format", "sarif"]);
         assert_eq!(same, code);
         let log = parse(sarif.as_bytes()).unwrap();

@@ -194,8 +194,8 @@ USAGE
 
 OUTPUT (all checks above except inspect, advise, mcp, explain and stamp)
   --format text|json|markdown|github    (--json is short for --format json)
-  check also has --format sarif, for code scanning, and --format gcc, for the
-  list of problems in an editor. Files and lines need firmware built with -g.
+  check also has --format sarif, for code scanning, --format gitlab, for merge
+  requests, and --format gcc, for the list of problems in an editor. Files and lines need firmware built with -g.
 
 EXIT CODES
   0  checks passed    1  validation failed    2  invalid or unsupported input
@@ -495,6 +495,7 @@ fn run_check(rest: &[String]) -> Result<Outcome> {
     let other: Option<fn(&folder::Checks) -> String> = match args.option("--format") {
         Some("sarif") => Some(render::sarif),
         Some("gcc") => Some(render::gcc),
+        Some("gitlab") => Some(render::gitlab),
         _ => None,
     };
     if other.is_some() && args.option("--json").is_some() {

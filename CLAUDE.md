@@ -2,7 +2,7 @@
 
 Two Rust programs: `stackcheck` checks Puncover stack reports against ARM
 firmware, and `puncover-rs` is a port of Puncover (docs/PUNCOVER-RS.md).
-Read README.md for use, docs/FINDINGS.md for why each check exists, and
+Read README.md and docs/CHECKS.md for use, docs/FINDINGS.md for why each check exists, and
 docs/ROADMAP.md for what is next.
 
 ## Commands

@@ -96,7 +96,7 @@ and 13 did not.
 ## Tasks
 
 `--report-tasks` adds the entry function of every FreeRTOS and Zephyr task to the
-report, for `stackcheck tasks`. See [the README](../README.md#check-every-task).
+report, for `stackcheck tasks`. See [the checks in detail](CHECKS.md#check-every-task).
 
 ## Memory, interrupts, pointers and advice
 

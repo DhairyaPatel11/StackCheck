@@ -4,7 +4,7 @@ mod formats;
 mod sizes;
 mod why;
 
-pub use formats::{gcc, sarif};
+pub use formats::{gcc, gitlab, sarif};
 pub use sizes::{large, sizes};
 pub use why::{keepers, short_path, why, why_json, MEANING, NOTHING};
 

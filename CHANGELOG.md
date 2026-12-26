@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `check --format gitlab`: a code quality report, for the results in GitLab's merge requests.
+- The README is short, and starts with installing. The details are in `docs/CHECKS.md`,
+  `docs/REPORTS.md`, `docs/CI.md` and `docs/AGENTS.md`.
 - `docs/INTERFACE.md`: what scripts can rely on. `explain` also knows `REMOVED`, `FITS`, `KNOWN`,
   `PARTLY` and `OPEN`.
 - On the web pages, each function has the tree of its calls with the stack at each step. The

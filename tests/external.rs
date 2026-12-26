@@ -1198,6 +1198,10 @@ fn results_name_the_line() {
                 "::error file=a.c,line=5,title=StackCheck RISKY_IN_ISR::",
             ),
             (
+                "gitlab",
+                r#""location": {"path": "a.c", "lines": {"begin": 5}}"#,
+            ),
+            (
                 "sarif",
                 r#""artifactLocation": {"uri": "a.c"}, "region": {"startLine": 5}"#,
             ),

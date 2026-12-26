@@ -44,6 +44,7 @@
 | v0.37 | Waits that GCC made into an empty endless loop | done |
 | v0.38 | A tree of the calls on the page of each function | done |
 | v0.39 | A list of what scripts can rely on, compared with the program | done |
+| v0.40 | Results in GitLab's merge requests, and a short README | done |
 | later | Other architectures in StackCheck | only if users ask |
 | v1.0 | Stable output, real users | |
 

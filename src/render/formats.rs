@@ -1,12 +1,14 @@
 //! Results of `check` for other programs: SARIF 2.1.0, which GitHub and many
-//! editors show, and lines like those of GCC.
+//! editors show, the code quality report of GitLab, and lines like those of GCC.
 
 use super::clean;
+use crate::accepted::comparable;
+use crate::digest::sha256;
 use crate::explain;
 use crate::folder::{Checked, Checks};
 use crate::json::{object, Value};
 use crate::places::Place;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -75,6 +77,62 @@ fn address(path: &str) -> String {
     out
 }
 
+/// The file that a result belongs to: without a place, it is the firmware.
+fn file_of(firmware: &Checked, place: Option<&Place>) -> String {
+    let path = Path::new(&firmware.path);
+    let file = match place {
+        Some(place) => place.file.clone(),
+        None if path.is_absolute() => path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        None => firmware.path.clone(),
+    };
+    file.replace('\\', "/").trim_start_matches("./").to_owned()
+}
+
+/// GitLab compares two reports by fingerprint, so it must stay the same while
+/// the problem does: addresses and lines are not in it.
+pub fn gitlab(checks: &Checks) -> String {
+    let mut results: Vec<Value> = Vec::new();
+    let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+    for firmware in &checks.firmware {
+        for found in all(firmware) {
+            let place = found.place.filter(|p| p.found);
+            let path = firmware.path.replace('\\', "/");
+            let same = format!("{}\n{path}\n{}", found.code, comparable(&found.message));
+            let count = seen.entry(same.clone()).or_default();
+            *count += 1;
+            let line = place.map_or(1, |place| u64::from(place.line));
+            results.push(object([
+                (
+                    "description",
+                    format!(
+                        "[{}] {} Firmware: {}",
+                        found.code,
+                        found.message,
+                        clean(&firmware.path)
+                    )
+                    .into(),
+                ),
+                ("check_name", found.code.into()),
+                (
+                    "fingerprint",
+                    sha256(format!("{same}\n{count}").as_bytes()).into(),
+                ),
+                ("severity", "major".into()),
+                (
+                    "location",
+                    object([
+                        ("path", clean(&file_of(firmware, place)).into()),
+                        ("lines", object([("begin", line.into())])),
+                    ]),
+                ),
+            ]));
+        }
+    }
+    format!("{}\n", Value::Array(results))
+}
+
 pub fn sarif(checks: &Checks) -> String {
     let text = |text: &str| object([("text", text.into())]);
     let mut codes = BTreeSet::new();
@@ -84,21 +142,10 @@ pub fn sarif(checks: &Checks) -> String {
             codes.insert(found.code);
             // Every result needs a file. Without a line it is the firmware.
             let place = found.place.filter(|p| p.found);
-            let name = || {
-                Path::new(&firmware.path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy())
-            };
-            let file = match place {
-                Some(place) => place.file.clone(),
-                None if Path::new(&firmware.path).is_absolute() => {
-                    name().map_or_else(String::new, |n| n.into_owned())
-                }
-                None => firmware.path.clone(),
-            };
+            let file = file_of(firmware, place);
             let mut location = vec![(
                 "artifactLocation".to_owned(),
-                object([("uri", address(file.trim_start_matches("./")).into())]),
+                object([("uri", address(&file).into())]),
             )];
             // GitHub wants a line in any case; 1 stands for the whole file.
             let line = place.map_or(1, |place| u64::from(place.line));

@@ -60,7 +60,7 @@ pub struct Covered {
 
 /// A message without what every build changes: addresses. Sizes stay, so a
 /// stack that gets even smaller is not covered.
-fn comparable(message: &str) -> String {
+pub(crate) fn comparable(message: &str) -> String {
     let words: Vec<&str> = message.split_whitespace().collect();
     let text = words.join(" ");
     let mut out = String::with_capacity(text.len());
