@@ -39,6 +39,6 @@ body:
     id: version
     attributes:
       label: Commit of StackCheck, and your system
-      placeholder: e3b9d0a, Windows 11
+      placeholder: 1a2b3c4, Windows 11
     validations:
       required: true
